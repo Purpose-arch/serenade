@@ -2,7 +2,6 @@ name: Serenade Build & Check
 
 on:
   push:
-    branches: [ main ]
     tags: [ "v*" ]
   pull_request:
     branches: [ main ]
@@ -10,6 +9,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -56,7 +59,7 @@ jobs:
 
       - name: Enforce 800-line Kotlin file limit
         run: |
-          BAD=$(find . -name '*.kt' -not -path '*/build/*' -exec wc -l {} + | awk '$1 >= 800 && $2 != "total" {print}')
+          BAD=$(find . -name '*.kt' -not -path '*/build/*' -not -path './.ref/*' -exec wc -l {} + | awk '$1 >= 800 && $2 != "total" {print}')
           if [ -n "$BAD" ]; then
             echo "Files >= 800 lines found:"
             echo "$BAD"
@@ -118,6 +121,15 @@ jobs:
           sha256sum "${OUT_NAME}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Upload Release APK artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: serenade-release-apk
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -128,3 +140,16 @@ jobs:
           files: |
             dist/*.apk
             dist/SHA256SUMS.txt
+
+      - name: Delete old beta pre-releases
+        if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, 'beta')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CURRENT_TAG="${GITHUB_REF_NAME}"
+          OLD_TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
+            --jq ".[] | select(.isPrerelease == true and (.tagName | contains(\"beta\")) and .tagName != \"${CURRENT_TAG}\") | .tagName")
+          for TAG in $OLD_TAGS; do
+            echo "Deleting old beta pre-release: $TAG"
+            gh release delete "$TAG" --yes --cleanup-tag || true
+          done

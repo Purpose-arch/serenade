@@ -130,7 +130,7 @@ fun SettingsScreen(
                 SereneGroupRow(
                     index = 1,
                     count = 2,
-                    title = "позиция адресной строки",
+                    title = "адресная строка",
                     subtitle = if (settings.addressBarPosition == AddressBarPosition.TOP) "сверху" else "снизу",
                     trailing = {
                         SereneGlassSwitch(
@@ -146,13 +146,12 @@ fun SettingsScreen(
             }
 
             item { Spacer(Modifier.height(10.dp)) }
-            item { SereneSectionHeader("поиск и приватность") }
+            item { SereneSectionHeader("приватность") }
             item {
                 SereneGroupRow(
                     index = 0,
                     count = 4,
-                    title = "подсказки омнибокса",
-                    subtitle = "история fts5 и закладки",
+                    title = "подсказки в поиске",
                     trailing = {
                         SereneGlassSwitch(
                             checked = settings.suggestionsEnabled,
@@ -166,7 +165,6 @@ fun SettingsScreen(
                     index = 1,
                     count = 4,
                     title = "только https",
-                    subtitle = "кроме localhost и lan",
                     trailing = {
                         SereneGlassSwitch(
                             checked = settings.httpsOnlyEnabled,
@@ -179,11 +177,11 @@ fun SettingsScreen(
                 SereneGroupRow(
                     index = 2,
                     count = 4,
-                    title = "блокировать сторонние cookies",
+                    title = "сторонние cookies",
                     trailing = {
                         SereneGlassSwitch(
-                            checked = settings.blockThirdPartyCookies,
-                            onCheckedChange = { v -> onUpdateSettings { it.copy(blockThirdPartyCookies = v) } },
+                            checked = !settings.blockThirdPartyCookies,
+                            onCheckedChange = { allow -> onUpdateSettings { it.copy(blockThirdPartyCookies = !allow) } },
                         )
                     },
                 )
@@ -192,8 +190,7 @@ fun SettingsScreen(
                 SereneGroupRow(
                     index = 3,
                     count = 4,
-                    title = "тёмный режим страниц",
-                    subtitle = "algorithmic darkening",
+                    title = "тёмный режим сайтов",
                     trailing = {
                         SereneGlassSwitch(
                             checked = settings.algorithmicDarkeningDefault,
@@ -204,13 +201,12 @@ fun SettingsScreen(
             }
 
             item { Spacer(Modifier.height(10.dp)) }
-            item { SereneSectionHeader("блокировщик рекламы (тихий)") }
+            item { SereneSectionHeader("фильтры") }
             item {
                 SereneGroupRow(
                     index = 0,
                     count = 1,
-                    title = "adblock-rust (4 слоя)",
-                    subtitle = "без счётчиков и иконок на баре",
+                    title = "блокировка рекламы",
                     trailing = {
                         SereneGlassSwitch(
                             checked = settings.adblockEnabled,
@@ -267,14 +263,14 @@ fun SettingsScreen(
                 SereneGroupRow(
                     index = 0,
                     count = 1,
-                    title = "обновить фильтры сейчас",
+                    title = "обновить фильтры",
                     onClick = onRefreshFiltersNow,
                 )
             }
 
             if (userscripts.isNotEmpty()) {
                 item { Spacer(Modifier.height(10.dp)) }
-                item { SereneSectionHeader("юзерскрипты (world_isolated)") }
+                item { SereneSectionHeader("скрипты") }
                 itemsIndexed(userscripts, key = { _, s -> s.id }) { idx, script ->
                     SereneGroupRow(
                         index = idx,
@@ -305,13 +301,12 @@ fun SettingsScreen(
             }
 
             item { Spacer(Modifier.height(10.dp)) }
-            item { SereneSectionHeader("система") }
+            item { SereneSectionHeader("приложение") }
             item {
                 SereneGroupRow(
                     index = 0,
                     count = 2,
                     title = "проверить обновления",
-                    subtitle = "github releases",
                     onClick = onCheckUpdates,
                 )
             }
@@ -320,7 +315,6 @@ fun SettingsScreen(
                     index = 1,
                     count = 2,
                     title = "serenade://flags",
-                    subtitle = "диагностика движка",
                     onClick = onOpenFlags,
                 )
             }

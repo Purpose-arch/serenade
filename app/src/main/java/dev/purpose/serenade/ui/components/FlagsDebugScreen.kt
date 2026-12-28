@@ -80,10 +80,10 @@ fun FlagsDebugScreen(
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(SereneTokens.GroupGap)) {
             item { SereneSectionHeader("engine") }
-            item { SereneGroupRow(0, 4, "webview version", subtitle = caps.webViewVersion) }
+            item { SereneGroupRow(0, 4, "webview", subtitle = caps.webViewVersion) }
             item { SereneGroupRow(1, 4, "android api", subtitle = caps.sdkInt.toString()) }
-            item { SereneGroupRow(2, 4, "lru live webviews", subtitle = "$liveWebViews / 4") }
-            item { SereneGroupRow(3, 4, "adblock-rust stats", subtitle = statsJson) }
+            item { SereneGroupRow(2, 4, "активных webview", subtitle = "$liveWebViews / 4") }
+            item { SereneGroupRow(3, 4, "фильтры", subtitle = statsJson) }
 
             item { Spacer(Modifier.height(10.dp)) }
             item { SereneSectionHeader("capabilities") }
@@ -95,7 +95,7 @@ fun FlagsDebugScreen(
             item { SereneGroupRow(5, 6, "back_forward_cache", subtitle = caps.bfCache.toString()) }
 
             item { Spacer(Modifier.height(10.dp)) }
-            item { SereneSectionHeader("experimental toggles") }
+            item { SereneSectionHeader("эксперименты") }
             item {
                 SereneGroupRow(
                     index = 0,
@@ -113,7 +113,7 @@ fun FlagsDebugScreen(
                 SereneGroupRow(
                     index = 1,
                     count = 2,
-                    title = "prefetch (bypasses shouldInterceptRequest)",
+                    title = "предзагрузка",
                     trailing = {
                         SereneGlassSwitch(
                             checked = settings.prefetchEnabled,

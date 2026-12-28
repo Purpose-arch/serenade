@@ -1,6 +1,13 @@
 package dev.purpose.serenade.media.update
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.util.Log
+import androidx.core.content.FileProvider
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,36 +18,50 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 @Serializable
+data class GitHubReleaseAsset(
+    val name: String = "",
+    @SerialName("browser_download_url") val browserDownloadUrl: String = "",
+)
+
+@Serializable
 data class GitHubReleaseInfo(
     @SerialName("tag_name") val tagName: String,
     @SerialName("html_url") val htmlUrl: String,
     val name: String = "",
-)
+    val assets: List<GitHubReleaseAsset> = emptyList(),
+) {
+    val apkDownloadUrl: String?
+        get() = assets.firstOrNull { asset ->
+            asset.name.endsWith(".apk", ignoreCase = true) &&
+                asset.name.contains("arm64", ignoreCase = true)
+        }?.browserDownloadUrl
+            ?: assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }?.browserDownloadUrl
+}
 
 /**
- * Quiet GitHub Releases update checker (manual or max once per 24h).
- * Pass the configured release API endpoint from app settings / BuildConfig.
+ * GitHub Releases auto-updater: checks latest release, downloads arm64 APK, and opens installer.
  */
 object GitHubUpdateChecker {
     private const val TAG = "serenade.update"
     private val json = Json { ignoreUnknownKeys = true }
+
+    private fun httpClient(timeoutSeconds: Long = 15): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+        .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
 
     suspend fun checkLatest(
         currentVersion: String,
         endpointUrl: String,
     ): GitHubReleaseInfo? = withContext(Dispatchers.IO) {
         if (endpointUrl.isBlank()) return@withContext null
-        val client = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .build()
-
         runCatching {
             val req = Request.Builder()
                 .url(endpointUrl)
                 .header("Accept", "application/vnd.github+json")
                 .build()
-            client.newCall(req).execute().use { resp ->
+            httpClient().newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string().orEmpty()
                 val release = json.decodeFromString<GitHubReleaseInfo>(body)
@@ -49,6 +70,68 @@ object GitHubUpdateChecker {
         }.onFailure { err ->
             Log.d(TAG, "Update check skipped: ${err.message}")
         }.getOrNull()
+    }
+
+    suspend fun downloadApk(
+        context: Context,
+        downloadUrl: String,
+        tagName: String,
+    ): File? = withContext(Dispatchers.IO) {
+        if (downloadUrl.isBlank()) return@withContext null
+        runCatching {
+            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val safeTag = tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val target = File(dir, "serenade-$safeTag.apk")
+            val req = Request.Builder()
+                .url(downloadUrl)
+                .header("Accept", "application/octet-stream")
+                .build()
+            httpClient(timeoutSeconds = 60).newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body ?: return@use null
+                body.byteStream().use { input ->
+                    target.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            target.takeIf { it.exists() && it.length() > 0L }
+        }.onFailure { err ->
+            Log.w(TAG, "APK download failed: ${err.message}")
+        }.getOrNull()
+    }
+
+    fun installApk(context: Context, apkFile: File): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(settingsIntent) }
+            return false
+        }
+
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile,
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(installIntent)
+            true
+        }.onFailure { err ->
+            Log.w(TAG, "APK install failed: ${err.message}")
+        }.getOrDefault(false)
     }
 
     fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {

@@ -8,6 +8,16 @@ import android.view.ViewGroup
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +42,7 @@ import dev.purpose.serenade.BuildConfig
 import dev.purpose.serenade.adblock.FilterUpdateWorker
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.SereneGlassToastHost
+import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.engine.AuthTabLauncher
 import dev.purpose.serenade.engine.HardenedWebSettings
 import dev.purpose.serenade.engine.SerenadeWebChromeClient
@@ -225,7 +236,7 @@ fun BrowserScreen(
             }
         }
 
-        // Prism Morph Menu (`⋯`)
+        // Animated Menu (`⋯`)
         PrismMorphMenu(
             visible = state.overlay == ActiveOverlay.PRISM_MENU,
             anchorRect = menuAnchor,
@@ -256,7 +267,7 @@ fun BrowserScreen(
             onOpenSettings = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
         )
 
-        // Bottom keyboard-anchored Omnibox A
+        // Animated keyboard-anchored Omnibox with single-back dismissal
         BottomOmniboxSheet(
             visible = state.overlay == ActiveOverlay.OMNIBOX,
             initialText = if (activeTab.isNewTab) "" else activeTab.url,
@@ -267,8 +278,20 @@ fun BrowserScreen(
             onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
         )
 
-        // 3D Depth Stack Tab Switcher
-        if (state.overlay == ActiveOverlay.TABS) {
+        // Animated 3D Depth Stack Tab Switcher
+        AnimatedVisibility(
+            visible = state.overlay == ActiveOverlay.TABS,
+            enter = fadeIn(tween(SereneMotion.OVERLAY_FADE_MS, easing = SereneMotion.EaseOutCubic)) +
+                scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = SereneMotion.SearchOpenSpring,
+                ),
+            exit = fadeOut(tween(SereneMotion.STATE_DURATION_MS, easing = SereneMotion.EaseInCubic)) +
+                scaleOut(
+                    targetScale = 0.95f,
+                    animationSpec = SereneMotion.SearchCloseSpring,
+                ),
+        ) {
             DepthStackTabSwitcher(
                 tabs = state.tabs,
                 activeTabId = state.activeTabId,
@@ -284,54 +307,81 @@ fun BrowserScreen(
             )
         }
 
-        when (state.overlay) {
-            ActiveOverlay.ARCHIVE -> ArchiveSheet(
-                items = closedTabs,
-                onRestore = { entry -> viewModel.restoreClosedTab(entry) },
-                onClearAll = { scope.launch { viewModel.repository.clearClosedTabs() } },
-                onClose = { viewModel.setOverlay(ActiveOverlay.TABS) },
-            )
-            ActiveOverlay.BOOKMARKS -> BookmarksSheet(
-                items = bookmarks,
-                onOpenUrl = { u -> viewModel.navigateActive(u) },
-                onDelete = { u -> scope.launch { viewModel.repository.toggleBookmark(u, "") } },
-                onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-            )
-            ActiveOverlay.HISTORY -> HistorySheet(
-                items = history,
-                onOpenUrl = { u -> viewModel.navigateActive(u) },
-                onClearAll = { scope.launch { viewModel.repository.clearHistory() } },
-                onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-            )
-            ActiveOverlay.DOWNLOADS -> DownloadsSheet(
-                items = downloads,
-                onDelete = { id -> scope.launch { viewModel.repository.deleteDownload(id) } },
-                onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-            )
-            ActiveOverlay.SETTINGS -> SettingsScreen(
-                settings = settings,
-                filterLists = filterLists,
-                userscripts = userscripts,
-                onUpdateSettings = { t -> viewModel.updateSettings(t) },
-                onToggleFilterList = { id, en -> scope.launch { viewModel.repository.setFilterListEnabled(id, en) } },
-                onAddCustomFilterList = { url -> scope.launch { viewModel.repository.addCustomFilterList("", url) } },
-                onRefreshFiltersNow = { FilterUpdateWorker.triggerNow(context) },
-                onToggleUserscript = { id, en -> scope.launch { viewModel.repository.setUserscriptEnabled(id, en) } },
-                onDeleteUserscript = { id -> scope.launch { viewModel.repository.deleteUserscript(id) } },
-                onCheckUpdates = {
-                    viewModel.checkForUpdates(BuildConfig.GITHUB_REPO_SLUG, BuildConfig.VERSION_NAME)
-                },
-                onOpenFlags = { viewModel.setOverlay(ActiveOverlay.FLAGS) },
-                onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-            )
-            ActiveOverlay.FLAGS -> FlagsDebugScreen(
-                settings = settings,
-                liveWebViews = viewModel.webViewPool.liveCount(),
-                adblockManager = viewModel.adblockManager,
-                onUpdateSettings = { t -> viewModel.updateSettings(t) },
-                onClose = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
-            )
-            else -> Unit
+        // Animated full-screen sheets (FlClash tab/page slide + fade)
+        val sheetOverlay = when (state.overlay) {
+            ActiveOverlay.ARCHIVE,
+            ActiveOverlay.BOOKMARKS,
+            ActiveOverlay.HISTORY,
+            ActiveOverlay.DOWNLOADS,
+            ActiveOverlay.SETTINGS,
+            ActiveOverlay.FLAGS,
+            -> state.overlay
+            else -> null
+        }
+        AnimatedContent(
+            targetState = sheetOverlay,
+            transitionSpec = {
+                val enter = slideInHorizontally(
+                    animationSpec = tween(SereneMotion.TAB_SLIDE_MS, easing = SereneMotion.EaseOutCubic),
+                    initialOffsetX = { it / 6 },
+                ) + fadeIn(tween(SereneMotion.OVERLAY_FADE_MS, easing = SereneMotion.EaseOutCubic))
+                val exit = slideOutHorizontally(
+                    animationSpec = tween(SereneMotion.OVERLAY_FADE_MS, easing = SereneMotion.EaseInCubic),
+                    targetOffsetX = { it / 8 },
+                ) + fadeOut(tween(SereneMotion.STATE_DURATION_MS, easing = SereneMotion.EaseInCubic))
+                enter togetherWith exit
+            },
+            label = "sheetOverlayTransition",
+        ) { overlay ->
+            when (overlay) {
+                ActiveOverlay.ARCHIVE -> ArchiveSheet(
+                    items = closedTabs,
+                    onRestore = { entry -> viewModel.restoreClosedTab(entry) },
+                    onClearAll = { scope.launch { viewModel.repository.clearClosedTabs() } },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.TABS) },
+                )
+                ActiveOverlay.BOOKMARKS -> BookmarksSheet(
+                    items = bookmarks,
+                    onOpenUrl = { u -> viewModel.navigateActive(u) },
+                    onDelete = { u -> scope.launch { viewModel.repository.toggleBookmark(u, "") } },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
+                ActiveOverlay.HISTORY -> HistorySheet(
+                    items = history,
+                    onOpenUrl = { u -> viewModel.navigateActive(u) },
+                    onClearAll = { scope.launch { viewModel.repository.clearHistory() } },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
+                ActiveOverlay.DOWNLOADS -> DownloadsSheet(
+                    items = downloads,
+                    onDelete = { id -> scope.launch { viewModel.repository.deleteDownload(id) } },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
+                ActiveOverlay.SETTINGS -> SettingsScreen(
+                    settings = settings,
+                    filterLists = filterLists,
+                    userscripts = userscripts,
+                    onUpdateSettings = { t -> viewModel.updateSettings(t) },
+                    onToggleFilterList = { id, en -> scope.launch { viewModel.repository.setFilterListEnabled(id, en) } },
+                    onAddCustomFilterList = { url -> scope.launch { viewModel.repository.addCustomFilterList("", url) } },
+                    onRefreshFiltersNow = { FilterUpdateWorker.triggerNow(context) },
+                    onToggleUserscript = { id, en -> scope.launch { viewModel.repository.setUserscriptEnabled(id, en) } },
+                    onDeleteUserscript = { id -> scope.launch { viewModel.repository.deleteUserscript(id) } },
+                    onCheckUpdates = {
+                        viewModel.checkForUpdates(BuildConfig.GITHUB_REPO_SLUG, BuildConfig.VERSION_NAME)
+                    },
+                    onOpenFlags = { viewModel.setOverlay(ActiveOverlay.FLAGS) },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
+                ActiveOverlay.FLAGS -> FlagsDebugScreen(
+                    settings = settings,
+                    liveWebViews = viewModel.webViewPool.liveCount(),
+                    adblockManager = viewModel.adblockManager,
+                    onUpdateSettings = { t -> viewModel.updateSettings(t) },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
+                )
+                else -> Unit
+            }
         }
 
         BrowserDialogsHost(

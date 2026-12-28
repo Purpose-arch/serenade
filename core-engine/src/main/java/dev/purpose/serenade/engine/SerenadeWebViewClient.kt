@@ -47,11 +47,16 @@ class SerenadeWebViewClient(
         request: WebResourceRequest,
     ): WebResourceResponse? {
         val reqUrl = request.url?.toString().orEmpty()
-        if (request.isForMainFrame && adblockManager.isPhishingDomain(request.url?.host)) {
+        val reqHost = request.url?.host?.lowercase().orEmpty()
+        if (request.isForMainFrame && adblockManager.isPhishingDomain(reqHost)) {
             val html = "<html><body style='background:#000;color:#e5e7eb;font-family:sans-serif;padding:48px 24px;'>" +
                 "<h2 style='font-weight:500;'>заблокировано</h2>" +
                 "<p style='color:#9ca3af;'>домен найден в локальном списке фишинга</p></body></html>"
             return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray()))
+        }
+        // Never let adblock filter lists break Cloudflare Turnstile or Google Sign-In
+        if (isAuthOrChallengeHost(reqHost)) {
+            return null
         }
         return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { reqUrl })
     }
@@ -61,11 +66,8 @@ class SerenadeWebViewClient(
         val url = uri.toString()
         val scheme = uri.scheme?.lowercase().orEmpty()
 
-        // Google OAuth -> Auth Tab
-        if (AuthTabLauncher.isGoogleOAuthUrl(url)) {
-            onOAuthDetected(url)
-            return true
-        }
+        // Keep Google OAuth inside Serenade's WebView so site cookies, CSRF tokens,
+        // and session state match seamlessly (wv token is stripped in HardenedWebSettings).
 
         // Handle intent:// cleanly with fallback URL
         if (scheme == "intent") {
@@ -215,7 +217,23 @@ class SerenadeWebViewClient(
         return true
     }
 
+    private fun isAuthOrChallengeHost(host: String): Boolean {
+        if (host.isBlank()) return false
+        return AUTH_CHALLENGE_SUFFIXES.any { suffix ->
+            host == suffix || host.endsWith(".$suffix")
+        }
+    }
+
     companion object {
         private const val TAG = "serenade.wvc"
+        private val AUTH_CHALLENGE_SUFFIXES = listOf(
+            "challenges.cloudflare.com",
+            "turnstile.cloudflare.com",
+            "accounts.google.com",
+            "apis.google.com",
+            "oauth2.googleapis.com",
+            "gstatic.com",
+            "recaptcha.net",
+        )
     }
 }

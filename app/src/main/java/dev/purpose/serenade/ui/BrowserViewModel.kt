@@ -414,24 +414,42 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(pendingSslError = err) }
 
     fun checkForUpdates(repoSlugOrUrl: String, currentVersion: String) {
-        val trimmed = repoSlugOrUrl.trim()
-        if (trimmed.isBlank()) {
-            showToast("обновления не настроены")
-            return
-        }
+        val trimmed = repoSlugOrUrl.trim().ifBlank { "Purpose-arch/serenade" }
         val endpointUrl = if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
             trimmed
         } else {
-            val parts = listOf("api", "github", "com").joinToString(".")
-            "https://$parts/repos/${trimmed.trim('/')}/releases/latest"
+            "https://api.github.com/repos/${trimmed.trim('/')}/releases/latest"
         }
         viewModelScope.launch {
+            showToast("проверка обновлений...")
             val info = GitHubUpdateChecker.checkLatest(currentVersion, endpointUrl)
             if (info != null) {
+                val apkUrl = info.apkDownloadUrl
                 showToast(
-                    message = "обновление ${info.tagName}",
-                    actionLabel = "открыть",
-                    onAction = { openNewTab(info.htmlUrl) },
+                    message = "доступна ${info.tagName}",
+                    actionLabel = if (apkUrl != null) "обновить" else "открыть",
+                    onAction = {
+                        if (apkUrl != null) {
+                            viewModelScope.launch {
+                                showToast("загрузка ${info.tagName}...")
+                                val apkFile = GitHubUpdateChecker.downloadApk(
+                                    context = getApplication(),
+                                    downloadUrl = apkUrl,
+                                    tagName = info.tagName,
+                                )
+                                if (apkFile != null) {
+                                    val started = GitHubUpdateChecker.installApk(getApplication(), apkFile)
+                                    if (!started) {
+                                        showToast("разрешите установку из этого источника")
+                                    }
+                                } else {
+                                    showToast("не удалось скачать обновление")
+                                }
+                            }
+                        } else {
+                            openNewTab(info.htmlUrl)
+                        }
+                    },
                 )
             } else {
                 showToast("установлена последняя версия")

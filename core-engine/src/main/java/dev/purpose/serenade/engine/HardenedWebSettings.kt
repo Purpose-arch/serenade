@@ -35,7 +35,7 @@ object HardenedWebSettings {
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.mediaPlaybackRequiresUserGesture = false
         settings.setSupportMultipleWindows(true)
-        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.javaScriptCanOpenWindowsAutomatically = true
         settings.setSupportZoom(true)
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
@@ -74,7 +74,11 @@ object HardenedWebSettings {
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
         } else {
-            settings.userAgentString = null
+            val defaultUa = WebSettings.getDefaultUserAgent(webView.context)
+            settings.userAgentString = defaultUa
+                .replace("; wv)", ")")
+                .replace("; wv;", ";")
+                .replace(" wv ", " ")
         }
     }
 
