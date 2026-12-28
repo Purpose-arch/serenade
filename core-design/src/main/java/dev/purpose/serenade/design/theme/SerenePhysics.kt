@@ -16,25 +16,26 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 object SereneDockPhysics {
-    const val PressGrowthRatio = 1f / 8f
-    const val MaxPressGrowthPx = 16f
-    const val JellySpeedScale = 3f
-    const val JellyStretchMax = 0.20f
-    const val JellyBrakeScale = 25f
-    const val JellySquashMax = 0.15f
-    const val OverdragLimit = 0.35f
-    const val FlingProjectionSec = 0.10f
+    const val PressGrowthRatio = 1f / 20f
+    const val MaxPressGrowthPx = 6f
+    const val JellySpeedScale = 4f
+    const val JellyStretchMax = 0.04f
+    const val JellyBrakeScale = 30f
+    const val JellySquashMax = 0.03f
+    const val OverdragLimit = 0.25f
+    const val FlingProjectionSec = 0.08f
 
-    val FollowSpring = SpringParams(dampingRatio = 0.90f, stiffness = 1024f)
-    val StackSnapSpring = SpringParams(dampingRatio = 0.86f, stiffness = 240f)
-    val StackScrollSpring = SpringParams(dampingRatio = 0.94f, stiffness = 420f)
-    val TravelSpring = SpringParams(dampingRatio = 0.85f, stiffness = 247f)
+    // Classic Safari critically-damped springs (zero jelly wobble)
+    val FollowSpring = SpringParams(dampingRatio = 1.0f, stiffness = 1000f)
+    val StackSnapSpring = SpringParams(dampingRatio = 0.94f, stiffness = 380f)
+    val StackScrollSpring = SpringParams(dampingRatio = 0.98f, stiffness = 460f)
+    val TravelSpring = SpringParams(dampingRatio = 0.98f, stiffness = 420f)
 
     fun stickyPullPx(
         touchPos: Float,
         centerPos: Float,
         sizePx: Float,
-        maxPullFraction: Float = 0.16f,
+        maxPullFraction: Float = 0.08f,
         reachFraction: Float = 0.75f,
     ): Float {
         if (touchPos.isNaN() || sizePx <= 1f) return 0f
@@ -57,7 +58,7 @@ object SereneDockPhysics {
         val speedStretch = JellyStretchMax * saturate(abs(velocity) / JellySpeedScale)
         val braking = max(0f, -acceleration * sign(velocity))
         val brakeSquash = JellySquashMax * saturate(braking / JellyBrakeScale)
-        return (speedStretch - brakeSquash).coerceIn(-0.18f, 0.24f)
+        return (speedStretch - brakeSquash).coerceIn(-0.04f, 0.05f)
     }
 
     fun projectFlingIndex(

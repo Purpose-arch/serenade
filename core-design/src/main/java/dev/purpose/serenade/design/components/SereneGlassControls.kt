@@ -92,18 +92,19 @@ fun <T> SereneLiquidSegmentedControl(
     val currentSelected by rememberUpdatedState(selected)
     val currentOnSelect by rememberUpdatedState(onSelect)
 
-    val selectedIndex = items.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val selectedIndex = items.indexOfFirst { it.first == selected }
+    val hasSelection = selectedIndex >= 0
     val count = items.size
     var innerWidthPx by remember { mutableIntStateOf(0) }
     var isDragging by remember { mutableStateOf(false) }
-    var dragIndex by remember { mutableIntStateOf(selectedIndex) }
-    var dragFraction by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
-    val animFraction = remember { Animatable(selectedIndex.toFloat()) }
+    var dragIndex by remember { mutableIntStateOf(selectedIndex.coerceAtLeast(0)) }
+    var dragFraction by remember { mutableFloatStateOf(selectedIndex.coerceAtLeast(0).toFloat()) }
+    val animFraction = remember { Animatable(selectedIndex.coerceAtLeast(0).toFloat()) }
     val pillSpring = remember { spring<Float>(dampingRatio = 0.80f, stiffness = 480f) }
     val reducedMotion = rememberPrefersReducedMotion()
 
     LaunchedEffect(selectedIndex, isDragging, reducedMotion) {
-        if (!isDragging) {
+        if (!isDragging && selectedIndex >= 0) {
             dragIndex = selectedIndex
             if (reducedMotion) {
                 animFraction.snapTo(selectedIndex.toFloat())
@@ -191,7 +192,7 @@ fun <T> SereneLiquidSegmentedControl(
                     }
                 },
         ) {
-            if (innerWidthPx > 0) {
+            if (innerWidthPx > 0 && (hasSelection || isDragging)) {
                 Box(
                     modifier = Modifier
                         .offset {

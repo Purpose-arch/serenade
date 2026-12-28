@@ -198,8 +198,8 @@ fun DepthStackTabSwitcher(
                                     dragOffsetAnim.animateTo(
                                         targetValue = 0f,
                                         animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                                            stiffness = Spring.StiffnessMedium,
+                                            dampingRatio = 0.94f,
+                                            stiffness = 380f,
                                         ),
                                     )
                                     draggingCardId = null
@@ -217,8 +217,8 @@ fun DepthStackTabSwitcher(
                             dragOffsetAnim.animateTo(
                                 targetValue = 0f,
                                 animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium,
+                                    dampingRatio = 0.94f,
+                                    stiffness = 380f,
                                 ),
                             )
                             draggingCardId = null
@@ -245,29 +245,31 @@ fun DepthStackTabSwitcher(
                         .graphicsLayer {
                             val d = scrollSpring.value - index
                             val e = enterProgress.value
-                            val riseOffset = (1f - e) * 44f * density
-                            cameraDistance = 12f * density
+                            val riseOffset = (1f - e) * 32f * density
+                            // Classic Safari iOS 7-14 top-hinge vertical 3D card stack
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                            cameraDistance = 14f * density
                             if (d >= 0f) {
-                                translationY = -d.pow(0.86f) * 58f * density * e + riseOffset
-                                val s = (1f - d * 0.068f * e).coerceAtLeast(0.72f)
+                                translationY = -d.pow(0.88f) * 62f * density * e + riseOffset
+                                val s = (1f - d * 0.055f * e).coerceAtLeast(0.76f)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = (d * 5.2f * e).coerceAtMost(18f)
-                                alpha = (1f - d * 0.22f).coerceAtLeast(0.18f) * e
+                                rotationX = -(d * 5.5f * e).coerceAtMost(11f)
+                                alpha = (1f - d * 0.18f).coerceAtLeast(0.24f) * e
                             } else {
                                 val a = -d
-                                translationY = a * 265f * density * e + riseOffset
-                                val s = 1f + (a * 0.03f * e).coerceAtMost(0.05f)
+                                translationY = a * 240f * density * e + riseOffset
+                                val s = (1f + a * 0.02f * e).coerceAtMost(1.03f)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = -(a * 4.5f * e).coerceAtMost(10f)
-                                alpha = (1f - a * 0.82f).coerceAtLeast(0f) * e
+                                rotationX = -(a * 6.5f * e).coerceAtMost(11f)
+                                alpha = (1f - a * 0.78f).coerceAtLeast(0f) * e
                             }
 
                             if (draggingCardId == tab.id) {
                                 val ox = dragOffsetAnim.value
                                 translationX = ox
-                                rotationZ = ox * 0.045f
+                                rotationZ = (ox * 0.025f).coerceIn(-7f, 7f)
                                 alpha *= (1f - abs(ox) / widthPx).coerceIn(0f, 1f)
                             }
                         }

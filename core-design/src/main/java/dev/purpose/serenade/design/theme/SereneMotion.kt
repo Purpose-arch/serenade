@@ -19,51 +19,52 @@ object SereneMotionState {
 }
 
 /**
- * Motion tokens ported directly from FlClash:
- * - Search springs: `ui/scaffold/scaffold_search_motion.dart`
- * - Curves & durations: `current_outbound_toggle.dart`, `proxies/common.dart`, `home.dart`
+ * Classic Safari (iOS 7–14) motion tokens:
+ * - Critically damped springs (ζ = 0.94–1.0) — zero cartoon overshoot or jelly wobble.
+ * - Asymmetric timing: exits are tighter and faster than entrances.
+ * - Exact reference baselines from amerhukic/Browser & UISpringTimingParameters.
  */
 object SereneMotion {
-    // Flutter Curves equivalents used in FlClash
-    val EaseOut = CubicBezierEasing(0.0f, 0.0f, 0.58f, 1.0f)
+    // Classic iOS / CoreAnimation easing curves
+    val EaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
     val EaseInOut = CubicBezierEasing(0.42f, 0.0f, 0.58f, 1.0f)
-    val EaseOutCubic = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1.0f)
+    val EaseOutCubic = CubicBezierEasing(0.25f, 0.95f, 0.35f, 1.0f)
     val EaseInCubic = CubicBezierEasing(0.55f, 0.055f, 0.675f, 0.19f)
-    val EaseOutBack = CubicBezierEasing(0.175f, 0.885f, 0.32f, 1.275f)
-    val BloomCurve = CubicBezierEasing(0.3f, 1.25f, 0.5f, 1.0f)
-    val ButterEase = EaseOutCubic
+    val EaseOutBack = EaseOutCubic // Zero cartoon bounce overshoot
+    val BloomCurve = EaseOut
+    val ButterEase = EaseOut
 
-    // FlClash durations (ms)
-    const val STATE_DURATION_MS = 150
-    const val OVERLAY_FADE_MS = 200
-    const val COLLAPSE_DURATION_MS = 250
-    const val TAB_SLIDE_MS = 300
-    const val EXPAND_DURATION_MS = 320
-    const val BLOOM_CLOSE_MS = 420
-    const val SEARCH_SETTLE_MS = 450
-    const val OUTBOUND_MORPH_MS = 450
-    const val BLOOM_SPAN_MS = 500
+    // Classic Safari durations (ms)
+    const val STATE_DURATION_MS = 120
+    const val OVERLAY_FADE_MS = 180
+    const val COLLAPSE_DURATION_MS = 200
+    const val TAB_SLIDE_MS = 280
+    const val EXPAND_DURATION_MS = 260
+    const val BLOOM_CLOSE_MS = 190
+    const val SEARCH_SETTLE_MS = 280
+    const val OUTBOUND_MORPH_MS = 260
+    const val BLOOM_SPAN_MS = 260
 
-    // FlClash exact springs from scaffold_search_motion.dart
-    val SearchOpenSpring = spring<Float>(dampingRatio = 0.75f, stiffness = 390f)
-    val SearchCloseSpring = spring<Float>(dampingRatio = 0.75f, stiffness = 600f)
-    val SearchMorphSpring = spring<Float>(dampingRatio = 0.77f, stiffness = 241f)
-    val SearchOpenOffsetSpring = spring<IntOffset>(dampingRatio = 0.75f, stiffness = 390f)
-    val SearchCloseOffsetSpring = spring<IntOffset>(dampingRatio = 0.75f, stiffness = 600f)
+    // Classic Safari critically-damped springs (no wobble)
+    val SearchOpenSpring = spring<Float>(dampingRatio = 1.0f, stiffness = 440f)
+    val SearchCloseSpring = spring<Float>(dampingRatio = 1.0f, stiffness = 540f)
+    val SearchMorphSpring = spring<Float>(dampingRatio = 0.98f, stiffness = 420f)
+    val SearchOpenOffsetSpring = spring<IntOffset>(dampingRatio = 1.0f, stiffness = 440f)
+    val SearchCloseOffsetSpring = spring<IntOffset>(dampingRatio = 1.0f, stiffness = 540f)
 
     // Color & surface specs
-    val ColorTween = tween<Color>(durationMillis = OVERLAY_FADE_MS, easing = EaseOutCubic)
-    val AdaptiveBarColorTween = tween<Color>(durationMillis = OUTBOUND_MORPH_MS, easing = EaseOutCubic)
+    val ColorTween = tween<Color>(durationMillis = OVERLAY_FADE_MS, easing = EaseOut)
+    val AdaptiveBarColorTween = tween<Color>(durationMillis = OUTBOUND_MORPH_MS, easing = EaseOut)
 
-    // UI physics specs
-    val SpatialFast = spring<Float>(dampingRatio = 0.75f, stiffness = 480f)
-    val PanelResize = spring<Float>(dampingRatio = 0.80f, stiffness = 390f)
-    val SoftResize = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 320f)
-    val PressReturn = spring<Float>(dampingRatio = 0.72f, stiffness = 420f)
+    // UI physics specs (calm, precise, interruptible)
+    val SpatialFast = spring<Float>(dampingRatio = 0.96f, stiffness = 540f)
+    val PanelResize = spring<Float>(dampingRatio = 0.98f, stiffness = 420f)
+    val SoftResize = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f)
+    val PressReturn = spring<Float>(dampingRatio = 0.94f, stiffness = 560f)
 
-    // Reusable overlay / sheet transitions aligned to FlClash timings
+    // Reusable overlay / sheet transitions (exit faster than enter)
     fun <T> enterSpec(durationMillis: Int = TAB_SLIDE_MS) =
-        tween<T>(durationMillis = durationMillis, easing = EaseOutCubic)
+        tween<T>(durationMillis = durationMillis, easing = EaseOut)
 
     fun <T> exitSpec(durationMillis: Int = OVERLAY_FADE_MS) =
         tween<T>(durationMillis = durationMillis, easing = EaseInCubic)

@@ -40,7 +40,6 @@ class SerenadeWebViewClient(
     private var lastUpgradedHttpUrl: String? = null
     private var lastSslOrigin: String? = null
     private val dominantColorJs by lazy { EngineBootstrap.loadJsAsset(context, "dominant_color.js") }
-    private val pipHookJs by lazy { EngineBootstrap.loadJsAsset(context, "rutube_pip_hook.js") }
     private val spaObserverJs by lazy { EngineBootstrap.loadJsAsset(context, "spa_observer.js") }
     private val blobHookJs by lazy { EngineBootstrap.loadJsAsset(context, "blob_download_hook.js") }
     private val gmPolyfillJs by lazy { EngineBootstrap.loadJsAsset(context, "gm_polyfill.js") }
@@ -58,7 +57,9 @@ class SerenadeWebViewClient(
             return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray()))
         }
         // Never let adblock filter lists break Cloudflare Turnstile, hCaptcha, reCAPTCHA or OAuth
+        // Also disable algorithmic darkening immediately if an embedded challenge iframe loads!
         if (HardenedWebSettings.isAuthOrChallengeUrl(reqUrl) || HardenedWebSettings.isAuthOrChallengeHost(reqHost)) {
+            view.post { HardenedWebSettings.applyDarkening(view, false) }
             return null
         }
         return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { reqUrl })
@@ -152,7 +153,6 @@ class SerenadeWebViewClient(
     private fun injectCoreScripts(view: WebView, url: String) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         if (dominantColorJs.isNotBlank()) view.evaluateJavascript(dominantColorJs, null)
-        if (pipHookJs.isNotBlank()) view.evaluateJavascript(pipHookJs, null)
         if (spaObserverJs.isNotBlank()) view.evaluateJavascript(spaObserverJs, null)
         if (blobHookJs.isNotBlank()) view.evaluateJavascript(blobHookJs, null)
         if (gmPolyfillJs.isNotBlank()) view.evaluateJavascript(gmPolyfillJs, null)

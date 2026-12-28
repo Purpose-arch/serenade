@@ -142,7 +142,7 @@ fun BottomOmniboxSheet(
             }
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 240, easing = SereneMotion.EaseOutCubic),
+                animationSpec = SereneMotion.SearchOpenSpring,
             )
         } else if (isRendered) {
             imeWasVisible = false
@@ -150,7 +150,7 @@ fun BottomOmniboxSheet(
             keyboardController?.hide()
             progress.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 180, easing = SereneMotion.EaseOutCubic),
+                animationSpec = SereneMotion.SearchCloseSpring,
             )
             isRendered = false
         }

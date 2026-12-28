@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -105,7 +106,9 @@ fun SettingsScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds(),
             verticalArrangement = Arrangement.spacedBy(SereneTokens.GroupGap),
         ) {
             item { SereneSectionHeader("оформление") }
@@ -143,23 +146,11 @@ fun SettingsScreen(
                     onSelect = { mode -> onUpdateSettings { it.copy(themeMode = mode) } },
                 )
             }
-            item { Spacer(Modifier.height(4.dp)) }
-            item {
-                SereneLiquidSegmentedControl(
-                    items = listOf(
-                        "FULL" to "аним. full",
-                        "REDUCED" to "reduced",
-                        "OFF" to "off",
-                    ),
-                    selected = settings.animationPreset,
-                    onSelect = { anim -> onUpdateSettings { it.copy(animationPreset = anim) } },
-                )
-            }
             item { Spacer(Modifier.height(6.dp)) }
             item {
                 SereneGroupRow(
                     index = 0,
-                    count = 3,
+                    count = 2,
                     title = "liquid glass",
                     trailing = {
                         SereneGlassSwitch(
@@ -172,7 +163,7 @@ fun SettingsScreen(
             item {
                 SereneGroupRow(
                     index = 1,
-                    count = 3,
+                    count = 2,
                     title = "адресная строка",
                     subtitle = if (settings.addressBarPosition == AddressBarPosition.TOP) "сверху" else "снизу",
                     trailing = {
@@ -182,22 +173,6 @@ fun SettingsScreen(
                                 onUpdateSettings {
                                     it.copy(addressBarPosition = if (bottom) AddressBarPosition.BOTTOM else AddressBarPosition.TOP)
                                 }
-                            },
-                        )
-                    },
-                )
-            }
-            item {
-                SereneGroupRow(
-                    index = 2,
-                    count = 3,
-                    title = "язык wikipedia (!w)",
-                    subtitle = settings.appLanguage,
-                    trailing = {
-                        SereneGlassSwitch(
-                            checked = settings.appLanguage.startsWith("en", ignoreCase = true),
-                            onCheckedChange = { en ->
-                                onUpdateSettings { it.copy(appLanguage = if (en) "en" else "ru") }
                             },
                         )
                     },
