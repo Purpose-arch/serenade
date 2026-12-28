@@ -16,27 +16,27 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 object SereneDockPhysics {
-    const val PressGrowthRatio = 1f / 20f
-    const val MaxPressGrowthPx = 6f
-    const val JellySpeedScale = 4f
-    const val JellyStretchMax = 0.04f
-    const val JellyBrakeScale = 30f
-    const val JellySquashMax = 0.03f
-    const val OverdragLimit = 0.25f
-    const val FlingProjectionSec = 0.08f
+    const val PressGrowthRatio = 1f / 16f
+    const val MaxPressGrowthPx = 8f
+    const val JellySpeedScale = 3.2f
+    const val JellyStretchMax = 0.075f
+    const val JellyBrakeScale = 24f
+    const val JellySquashMax = 0.055f
+    const val OverdragLimit = 0.32f
+    const val FlingProjectionSec = 0.11f
 
-    // Classic Safari critically-damped springs (zero jelly wobble)
-    val FollowSpring = SpringParams(dampingRatio = 1.0f, stiffness = 1000f)
-    val StackSnapSpring = SpringParams(dampingRatio = 0.94f, stiffness = 380f)
-    val StackScrollSpring = SpringParams(dampingRatio = 0.98f, stiffness = 460f)
-    val TravelSpring = SpringParams(dampingRatio = 0.98f, stiffness = 420f)
+    // Responsive, alive springs (subtle natural bounce, crisp settling)
+    val FollowSpring = SpringParams(dampingRatio = 0.88f, stiffness = 920f)
+    val StackSnapSpring = SpringParams(dampingRatio = 0.76f, stiffness = 320f)
+    val StackScrollSpring = SpringParams(dampingRatio = 0.86f, stiffness = 420f)
+    val TravelSpring = SpringParams(dampingRatio = 0.80f, stiffness = 360f)
 
     fun stickyPullPx(
         touchPos: Float,
         centerPos: Float,
         sizePx: Float,
-        maxPullFraction: Float = 0.08f,
-        reachFraction: Float = 0.75f,
+        maxPullFraction: Float = 0.11f,
+        reachFraction: Float = 0.72f,
     ): Float {
         if (touchPos.isNaN() || sizePx <= 1f) return 0f
         val delta = touchPos - centerPos
@@ -58,7 +58,7 @@ object SereneDockPhysics {
         val speedStretch = JellyStretchMax * saturate(abs(velocity) / JellySpeedScale)
         val braking = max(0f, -acceleration * sign(velocity))
         val brakeSquash = JellySquashMax * saturate(braking / JellyBrakeScale)
-        return (speedStretch - brakeSquash).coerceIn(-0.04f, 0.05f)
+        return (speedStretch - brakeSquash).coerceIn(-0.06f, 0.085f)
     }
 
     fun projectFlingIndex(
@@ -76,7 +76,7 @@ object SereneDockPhysics {
 
     fun pressGrowth(longestSidePx: Float): Float {
         if (longestSidePx <= 1f) return 0f
-        return min(PressGrowthRatio * 0.35f, MaxPressGrowthPx / longestSidePx)
+        return min(PressGrowthRatio * 0.55f, MaxPressGrowthPx / longestSidePx)
     }
 }
 

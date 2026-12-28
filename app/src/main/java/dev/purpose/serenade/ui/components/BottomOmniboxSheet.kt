@@ -180,12 +180,12 @@ fun BottomOmniboxSheet(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .graphicsLayer {
                     val inv = 1f - p
-                    translationY = inv * 24f * density
-                    val scale = 0.97f + 0.03f * p
+                    translationY = inv * 38f * density
+                    val scale = (0.94f + 0.06f * p).coerceIn(0.90f, 1.02f)
                     scaleX = scale
                     scaleY = scale
                     transformOrigin = TransformOrigin(0.5f, 1f)
-                    alpha = p
+                    alpha = p.coerceIn(0f, 1f)
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },

@@ -3,6 +3,8 @@ package dev.purpose.serenade.design.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
@@ -18,9 +20,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,8 +48,8 @@ data class SereneToastData(
 )
 
 /**
- * Floating bottom CircleShape Liquid Glass pill toast (e.g. "закрыто · вернуть",
- * "открыть в youtube?"). Auto-dismisses with a subtle haptic detent.
+ * Floating iOS 15-style toast pill with symmetric spring enter/exit animations.
+ * Retains the last toast payload during exit so content never disappears mid-fade.
  */
 @Composable
 fun SereneGlassToastHost(
@@ -52,9 +59,11 @@ fun SereneGlassToastHost(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    var retainedToast by remember { mutableStateOf(toast) }
 
     LaunchedEffect(toast?.id) {
         if (toast != null) {
+            retainedToast = toast
             view.performSereneSegmentTick()
             delay(toast.durationMs)
             onDismiss()
@@ -70,34 +79,48 @@ fun SereneGlassToastHost(
     ) {
         AnimatedVisibility(
             visible = toast != null,
-            enter = fadeIn(androidx.compose.animation.core.tween(180, easing = SereneMotion.ButterEase)) +
-                slideInVertically(initialOffsetY = { it / 2 }),
-            exit = fadeOut(androidx.compose.animation.core.tween(160)) +
-                slideOutVertically(targetOffsetY = { it / 2 }),
+            enter = fadeIn(SereneMotion.SearchOpenSpring) +
+                scaleIn(initialScale = 0.92f, animationSpec = SereneMotion.SearchOpenSpring) +
+                slideInVertically(
+                    animationSpec = SereneMotion.SearchOpenOffsetSpring,
+                    initialOffsetY = { it / 2 },
+                ),
+            exit = fadeOut(SereneMotion.SearchCloseSpring) +
+                scaleOut(targetScale = 0.94f, animationSpec = SereneMotion.SearchCloseSpring) +
+                slideOutVertically(
+                    animationSpec = SereneMotion.SearchCloseOffsetSpring,
+                    targetOffsetY = { it / 2 },
+                ),
         ) {
-            val active = toast ?: return@AnimatedVisibility
+            val active = retainedToast ?: return@AnimatedVisibility
             Row(
                 modifier = Modifier
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 42.dp)
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = SereneShapes.Capsule,
+                        ambientColor = Color.Black.copy(alpha = 0.25f),
+                        spotColor = Color.Black.copy(alpha = 0.25f),
+                    )
                     .sereneGlass(
                         shape = SereneShapes.Capsule,
-                        fillColor = palette.surfaceElevated.copy(alpha = 0.94f),
+                        fillColor = palette.surfaceElevated.copy(alpha = 0.95f),
                         rimTop = palette.rimTop,
                         rimBottom = palette.rimBottom,
-                        rimWidth = 0.75.dp,
-                        specularTopAlpha = 0.10f,
+                        rimWidth = 0.6.dp,
+                        specularTopAlpha = 0.08f,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = onDismiss,
                     )
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = active.message,
+                    text = active.message.lowercase(),
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.textPrimary,
                     maxLines = 1,
@@ -111,7 +134,7 @@ fun SereneGlassToastHost(
                         color = palette.textSecondary,
                     )
                     Text(
-                        text = active.actionLabel,
+                        text = active.actionLabel.lowercase(),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = palette.accent,
                         maxLines = 1,

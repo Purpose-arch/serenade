@@ -24,6 +24,7 @@ class SerenadeWebViewClient(
     private val tabId: String,
     private val adblockManager: AdblockManager,
     private val isHttpsOnlyEnabled: () -> Boolean,
+    private val isBarAtBottom: () -> Boolean = { false },
     private val onPageStartedCallback: (url: String) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String) -> Unit,
     private val onDominantColorSampled: (hexColor: String) -> Unit,
@@ -56,10 +57,13 @@ class SerenadeWebViewClient(
                 "<p style='color:#9ca3af;'>домен найден в локальном списке фишинга</p></body></html>"
             return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray()))
         }
-        // Never let adblock filter lists break Cloudflare Turnstile, hCaptcha, reCAPTCHA or OAuth
-        // Also disable algorithmic darkening immediately if an embedded challenge iframe loads!
+        // Never let adblock filter lists break Cloudflare Turnstile, hCaptcha, reCAPTCHA or OAuth.
+        // Only disable algorithmic darkening when the MAIN frame itself is an auth/challenge page,
+        // NOT when a subresource (like gstatic.com fonts or cloudflareinsights) loads on a normal site!
         if (HardenedWebSettings.isAuthOrChallengeUrl(reqUrl) || HardenedWebSettings.isAuthOrChallengeHost(reqHost)) {
-            view.post { HardenedWebSettings.applyDarkening(view, false) }
+            if (request.isForMainFrame) {
+                view.post { HardenedWebSettings.applyDarkening(view, false) }
+            }
             return null
         }
         return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { reqUrl })
@@ -174,9 +178,12 @@ class SerenadeWebViewClient(
         }
     }
 
-    fun sampleTopColor(view: WebView) {
+    fun sampleTopColor(view: WebView) = sampleEdgeColor(view)
+
+    fun sampleEdgeColor(view: WebView) {
+        val edge = if (isBarAtBottom()) "bottom" else "top"
         view.evaluateJavascript(
-            "typeof window.__serenadeSampleTopColor==='function'?window.__serenadeSampleTopColor():''",
+            "(function(){window.__serenadeBarEdge='$edge';return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
         ) { raw ->
             val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
             if (cleaned.startsWith("#") && cleaned.length == 7) {

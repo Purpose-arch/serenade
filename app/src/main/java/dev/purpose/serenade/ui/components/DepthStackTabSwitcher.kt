@@ -110,10 +110,7 @@ fun DepthStackTabSwitcher(
     LaunchedEffect(Unit) {
         enterProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = 300,
-                easing = SereneMotion.EaseOutCubic,
-            ),
+            animationSpec = SereneMotion.TabStackEnterSpring,
         )
     }
 
@@ -144,7 +141,7 @@ fun DepthStackTabSwitcher(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.94f))
+            .background(if (palette.isDark) Color.Black else Color(0xFF1C1C1E))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -197,10 +194,7 @@ fun DepthStackTabSwitcher(
                                 scope.launch {
                                     dragOffsetAnim.animateTo(
                                         targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = 0.94f,
-                                            stiffness = 380f,
-                                        ),
+                                        animationSpec = SereneMotion.CardSwipeBack,
                                     )
                                     draggingCardId = null
                                 }
@@ -216,10 +210,7 @@ fun DepthStackTabSwitcher(
                         scope.launch {
                             dragOffsetAnim.animateTo(
                                 targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.94f,
-                                    stiffness = 380f,
-                                ),
+                                animationSpec = SereneMotion.CardSwipeBack,
                             )
                             draggingCardId = null
                         }
@@ -245,41 +236,44 @@ fun DepthStackTabSwitcher(
                         .graphicsLayer {
                             val d = scrollSpring.value - index
                             val e = enterProgress.value
-                            val riseOffset = (1f - e) * 32f * density
-                            // Classic Safari iOS 7-14 top-hinge vertical 3D card stack
+                            val velocityTilt = (scrollSpring.velocity * 0.9f).coerceIn(-4.5f, 4.5f)
+                            val riseOffset = (1f - e) * 44f * density
+                            // Living 3D top-hinge vertical depth stack with velocity-reactive tilt
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
-                            cameraDistance = 14f * density
+                            cameraDistance = 13f * density
                             if (d >= 0f) {
-                                translationY = -d.pow(0.88f) * 62f * density * e + riseOffset
-                                val s = (1f - d * 0.055f * e).coerceAtLeast(0.76f)
+                                translationY = -d.pow(0.86f) * 66f * density * e + riseOffset
+                                val s = (1f - d * 0.055f * e).coerceAtLeast(0.75f)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = -(d * 5.5f * e).coerceAtMost(11f)
-                                alpha = (1f - d * 0.18f).coerceAtLeast(0.24f) * e
+                                rotationX = (-(d * 6.2f * e) + velocityTilt).coerceIn(-15f, 10f)
+                                alpha = ((1f - d * 0.17f).coerceAtLeast(0.24f) * e).coerceIn(0f, 1f)
                             } else {
                                 val a = -d
-                                translationY = a * 240f * density * e + riseOffset
-                                val s = (1f + a * 0.02f * e).coerceAtMost(1.03f)
+                                translationY = a * 248f * density * e + riseOffset
+                                val s = (1f + a * 0.025f * e).coerceAtMost(1.04f)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = -(a * 6.5f * e).coerceAtMost(11f)
-                                alpha = (1f - a * 0.78f).coerceAtLeast(0f) * e
+                                rotationX = (-(a * 7.2f * e) + velocityTilt).coerceIn(-15f, 10f)
+                                alpha = ((1f - a * 0.72f).coerceAtLeast(0f) * e).coerceIn(0f, 1f)
                             }
 
                             if (draggingCardId == tab.id) {
                                 val ox = dragOffsetAnim.value
                                 translationX = ox
-                                rotationZ = (ox * 0.025f).coerceIn(-7f, 7f)
+                                rotationZ = (ox * 0.032f).coerceIn(-9f, 9f)
                                 alpha *= (1f - abs(ox) / widthPx).coerceIn(0f, 1f)
                             }
+                            shadowElevation = 22f * density
+                            shape = SereneShapes.Outer
+                            clip = true
                         }
-                        .clip(SereneShapes.Outer)
-                        .background(if (tab.isPrivate) Color(0xFF0A0A0D) else Color(0xFF141417))
+                        .background(if (tab.isPrivate) Color(0xFF141416) else Color(0xFF1C1C1E))
                         .then(
                             if (tab.isPrivate) {
-                                Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), SereneShapes.Outer)
+                                Modifier.border(0.75.dp, Color.White.copy(alpha = 0.28f), SereneShapes.Outer)
                             } else {
-                                Modifier.border(0.75.dp, palette.rimTop, SereneShapes.Outer)
+                                Modifier.border(0.5.dp, Color(0xFF38383A), SereneShapes.Outer)
                             },
                         )
                         .clickable(
@@ -289,26 +283,26 @@ fun DepthStackTabSwitcher(
                         ),
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Card header
+                        // Frosted card header bar with crisp hairline divider
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(40.dp)
-                                .background(Color.White.copy(alpha = 0.04f))
-                                .padding(horizontal = 14.dp),
+                                .height(38.dp)
+                                .background(if (tab.isPrivate) Color(0xFF262629) else Color(0xFF2C2C2E))
+                                .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 imageVector = if (tab.isPrivate) SerenadeIcons.PrivateTab else SerenadeIcons.Lock,
                                 contentDescription = null,
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(14.dp),
+                                tint = Color(0xFFEBEBF5).copy(alpha = 0.62f),
+                                modifier = Modifier.size(13.dp),
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(7.dp))
                             Text(
                                 text = (tab.title.ifBlank { tab.displayDomain.ifBlank { "new tab" } }).lowercase(),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = palette.textPrimary,
+                                color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -316,32 +310,39 @@ fun DepthStackTabSwitcher(
                             if (tab.isAudioPlaying) {
                                 Box(
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(30.dp)
                                         .clickable { onToggleMute(tab.id) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = if (tab.isAudioMuted) SerenadeIcons.VolumeOff else SerenadeIcons.VolumeOn,
                                         contentDescription = "mute",
-                                        tint = palette.textPrimary,
-                                        modifier = Modifier.size(18.dp),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(24.dp)
+                                    .background(Color.White.copy(alpha = 0.14f), SereneShapes.Capsule)
                                     .clickable { onCloseTab(tab.id) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = SerenadeIcons.Close,
                                     contentDescription = "close",
-                                    tint = palette.textSecondary,
-                                    modifier = Modifier.size(18.dp),
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(13.dp),
                                 )
                             }
                         }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.5.dp)
+                                .background(Color(0xFF38383A)),
+                        )
 
                         // Preview area
                         Box(

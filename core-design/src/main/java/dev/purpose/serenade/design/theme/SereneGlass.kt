@@ -45,17 +45,16 @@ object SereneGlassTokens {
 }
 
 /**
- * Refined Liquid Glass surface using `drawWithCache`.
- * Soft translucent fill + delicate vertical sheen + contour-aligned gradient stroke
- * (zero straight top hairline artifacts). Gracefully falls back to crisp matte when disabled.
+ * Classic Safari frosted chrome surface using `drawWithCache`.
+ * Clean translucent fill with a crisp 0.5dp hairline border — zero neon sheen/glint slop.
  */
 fun Modifier.sereneGlass(
     shape: Shape,
     fillColor: Color,
     rimTop: Color,
     rimBottom: Color,
-    rimWidth: Dp = SereneGlassTokens.RimWidthDefault,
-    specularTopAlpha: Float = SereneGlassTokens.SPECULAR_TOP_DEFAULT,
+    rimWidth: Dp = 0.5.dp,
+    specularTopAlpha: Float = 0f,
 ): Modifier {
     val glassOn = SereneGlassState.enabled
     return this
@@ -63,27 +62,14 @@ fun Modifier.sereneGlass(
         .background(color = fillColor, shape = shape)
         .drawWithCache {
             val outline = shape.createOutline(size, layoutDirection, this)
-            val strokePx = rimWidth.toPx()
+            val strokePx = rimWidth.coerceAtMost(0.75.dp).toPx()
             val rimBrush = if (glassOn) {
                 Brush.verticalGradient(colors = listOf(rimTop, rimBottom))
             } else {
                 null
             }
-            val sheenBrush = if (glassOn && specularTopAlpha > 0f) {
-                Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = specularTopAlpha),
-                    1f to Color.Transparent,
-                    startY = 0f,
-                    endY = size.height,
-                )
-            } else {
-                null
-            }
             onDrawWithContent {
                 drawContent()
-                if (sheenBrush != null) {
-                    drawOutline(outline = outline, brush = sheenBrush)
-                }
                 if (rimBrush != null) {
                     drawOutline(
                         outline = outline,

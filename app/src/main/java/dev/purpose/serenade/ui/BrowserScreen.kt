@@ -11,6 +11,8 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +22,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,8 +41,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -112,6 +119,20 @@ fun BrowserScreen(
         controller.isAppearanceLightNavigationBars = useLightIcons
     }
 
+    LaunchedEffect(settings.addressBarPosition, activeTab.id, activeTab.isNewTab) {
+        if (activeTab.isNewTab) return@LaunchedEffect
+        val wv = viewModel.webViewPool.getExisting(activeTab.id) ?: return@LaunchedEffect
+        val edge = if (settings.addressBarPosition == AddressBarPosition.BOTTOM) "bottom" else "top"
+        wv.evaluateJavascript(
+            "(function(){window.__serenadeBarEdge='$edge';return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
+        ) { raw ->
+            val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
+            if (cleaned.startsWith("#") && cleaned.length == 7) {
+                viewModel.onDominantColor(activeTab.id, cleaned)
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -120,8 +141,10 @@ fun BrowserScreen(
         if (activeTab.isNewTab) {
             NewTabScreen(
                 isPrivate = activeTab.isPrivate,
+                position = settings.addressBarPosition,
                 onSearchClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
                 onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
+                onMenuAnchorPositioned = { rect -> menuAnchor = rect },
                 onSwipeToTabs = { viewModel.setOverlay(ActiveOverlay.TABS) },
                 onSwipeTab = { delta -> viewModel.cycleTab(delta) },
             )
@@ -210,11 +233,21 @@ fun BrowserScreen(
                                             fun postMessage(payload: String) {
                                                 runCatching {
                                                     val obj = JSONObject(payload)
-                                                    if (obj.optString("type") == "spa_route") {
-                                                        val url = obj.optString("url", "")
-                                                        val color = obj.optString("color", "")
-                                                        webView.post {
-                                                            viewModel.onSpaRoute(activeTab.id, url, color)
+                                                    when (obj.optString("type")) {
+                                                        "spa_route" -> {
+                                                            val url = obj.optString("url", "")
+                                                            val color = obj.optString("color", "")
+                                                            webView.post {
+                                                                viewModel.onSpaRoute(activeTab.id, url, color)
+                                                            }
+                                                        }
+                                                        "edge_color" -> {
+                                                            val color = obj.optString("color", "").lowercase()
+                                                            if (color.startsWith("#") && color.length == 7) {
+                                                                webView.post {
+                                                                    viewModel.onDominantColor(activeTab.id, color)
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -227,6 +260,9 @@ fun BrowserScreen(
                                         tabId = activeTab.id,
                                         adblockManager = viewModel.adblockManager,
                                         isHttpsOnlyEnabled = { viewModel.settings.value.httpsOnlyEnabled },
+                                        isBarAtBottom = {
+                                            viewModel.settings.value.addressBarPosition == AddressBarPosition.BOTTOM
+                                        },
                                         onPageStartedCallback = { u -> viewModel.onPageStarted(activeTab.id, u) },
                                         onPageFinishedCallback = { u, t ->
                                             viewModel.onPageFinished(activeTab.id, u, t)
@@ -358,18 +394,18 @@ fun BrowserScreen(
             onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
         )
 
-        // Smooth 3D Depth Stack Tab Switcher
+        // Smooth 3D Depth Stack Tab Switcher (symmetric zoom in & back)
         AnimatedVisibility(
             visible = state.overlay == ActiveOverlay.TABS,
-            enter = fadeIn(tween(260, easing = SereneMotion.EaseOutCubic)) +
+            enter = fadeIn(SereneMotion.TabStackEnterSpring) +
                 scaleIn(
-                    initialScale = 0.96f,
-                    animationSpec = tween(280, easing = SereneMotion.EaseOutCubic),
+                    initialScale = 0.93f,
+                    animationSpec = SereneMotion.TabStackEnterSpring,
                 ),
-            exit = fadeOut(tween(200, easing = SereneMotion.EaseOutCubic)) +
+            exit = fadeOut(SereneMotion.TabStackExitSpring) +
                 scaleOut(
-                    targetScale = 0.97f,
-                    animationSpec = tween(200, easing = SereneMotion.EaseOutCubic),
+                    targetScale = 0.93f,
+                    animationSpec = SereneMotion.TabStackExitSpring,
                 ),
         ) {
             DepthStackTabSwitcher(
@@ -387,7 +423,7 @@ fun BrowserScreen(
             )
         }
 
-        // Smooth full-screen sheets (push/pop slide + fade)
+        // Authentic iOS 15 navigation push/pop full-screen sheets
         val sheetOverlay = when (state.overlay) {
             ActiveOverlay.ARCHIVE,
             ActiveOverlay.BOOKMARKS,
@@ -403,70 +439,125 @@ fun BrowserScreen(
             transitionSpec = {
                 if (targetState != null) {
                     val enter = slideInHorizontally(
-                        animationSpec = tween(320, easing = SereneMotion.EaseOutCubic),
-                        initialOffsetX = { (it * 0.28f).toInt() },
-                    ) + fadeIn(tween(240, easing = SereneMotion.EaseOutCubic))
-                    val exit = fadeOut(tween(180, easing = SereneMotion.EaseOutCubic))
+                        animationSpec = SereneMotion.IosSheetEnterSpring,
+                        initialOffsetX = { it },
+                    ) + fadeIn(tween(200, easing = SereneMotion.EaseOutCubic))
+                    val exit = fadeOut(tween(180, easing = SereneMotion.EaseInCubic))
                     enter togetherWith exit
                 } else {
                     val enter = fadeIn(tween(180, easing = SereneMotion.EaseOutCubic))
                     val exit = slideOutHorizontally(
-                        animationSpec = tween(240, easing = SereneMotion.EaseOutCubic),
-                        targetOffsetX = { (it * 0.28f).toInt() },
-                    ) + fadeOut(tween(200, easing = SereneMotion.EaseOutCubic))
+                        animationSpec = SereneMotion.IosSheetExitSpring,
+                        targetOffsetX = { it },
+                    ) + fadeOut(tween(220, easing = SereneMotion.EaseInCubic))
                     enter togetherWith exit
                 }
             },
             label = "sheetOverlayTransition",
         ) { overlay ->
-            when (overlay) {
-                ActiveOverlay.ARCHIVE -> ArchiveSheet(
-                    items = closedTabs,
-                    onRestore = { entry -> viewModel.restoreClosedTab(entry) },
-                    onClearAll = { scope.launch { viewModel.repository.clearClosedTabs() } },
-                    onClose = { viewModel.setOverlay(ActiveOverlay.TABS) },
-                )
-                ActiveOverlay.BOOKMARKS -> BookmarksSheet(
-                    items = bookmarks,
-                    onOpenUrl = { u -> viewModel.navigateActive(u) },
-                    onDelete = { u -> scope.launch { viewModel.repository.toggleBookmark(u, "") } },
-                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-                )
-                ActiveOverlay.HISTORY -> HistorySheet(
-                    items = history,
-                    onOpenUrl = { u -> viewModel.navigateActive(u) },
-                    onClearAll = { scope.launch { viewModel.repository.clearHistory() } },
-                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-                )
-                ActiveOverlay.DOWNLOADS -> DownloadsSheet(
-                    items = downloads,
-                    onDelete = { id -> scope.launch { viewModel.repository.deleteDownload(id) } },
-                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-                )
-                ActiveOverlay.SETTINGS -> SettingsScreen(
-                    settings = settings,
-                    filterLists = filterLists,
-                    userscripts = userscripts,
-                    onUpdateSettings = { t -> viewModel.updateSettings(t) },
-                    onToggleFilterList = { id, en -> scope.launch { viewModel.repository.setFilterListEnabled(id, en) } },
-                    onAddCustomFilterList = { url -> scope.launch { viewModel.repository.addCustomFilterList("", url) } },
-                    onRefreshFiltersNow = { FilterUpdateWorker.triggerNow(context) },
-                    onToggleUserscript = { id, en -> scope.launch { viewModel.repository.setUserscriptEnabled(id, en) } },
-                    onDeleteUserscript = { id -> scope.launch { viewModel.repository.deleteUserscript(id) } },
-                    onCheckUpdates = {
-                        viewModel.checkForUpdates(BuildConfig.GITHUB_REPO_SLUG, BuildConfig.VERSION_NAME)
+            if (overlay == null) return@AnimatedContent
+            val backTarget = when (overlay) {
+                ActiveOverlay.ARCHIVE -> ActiveOverlay.TABS
+                ActiveOverlay.FLAGS -> ActiveOverlay.SETTINGS
+                else -> ActiveOverlay.NONE
+            }
+            val scopeSwipe = rememberCoroutineScope()
+            val densityObj = LocalDensity.current
+            val edgeWidthPx = with(densityObj) { 28.dp.toPx() }
+            val screenWidthPx = with(densityObj) {
+                LocalConfiguration.current.screenWidthDp.dp.toPx().coerceAtLeast(1f)
+            }
+            val dragX = remember(overlay) { Animatable(0f) }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(overlay, screenWidthPx) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { start ->
+                                if (start.x > edgeWidthPx) return@detectHorizontalDragGestures
+                            },
+                            onDragCancel = {
+                                scopeSwipe.launch {
+                                    dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                                }
+                            },
+                            onDragEnd = {
+                                val progress = dragX.value / screenWidthPx
+                                if (progress > 0.30f) {
+                                    scopeSwipe.launch {
+                                        dragX.animateTo(screenWidthPx, spring(dampingRatio = 0.92f, stiffness = 480f))
+                                        viewModel.setOverlay(backTarget)
+                                    }
+                                } else {
+                                    scopeSwipe.launch {
+                                        dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                                    }
+                                }
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                if (change.position.x <= edgeWidthPx || dragX.value > 0f) {
+                                    change.consume()
+                                    val next = (dragX.value + dragAmount).coerceIn(0f, screenWidthPx)
+                                    scopeSwipe.launch { dragX.snapTo(next) }
+                                }
+                            },
+                        )
+                    }
+                    .graphicsLayer {
+                        translationX = dragX.value
+                        shadowElevation = if (dragX.value > 1f) 18f * density else 0f
                     },
-                    onOpenFlags = { viewModel.setOverlay(ActiveOverlay.FLAGS) },
-                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-                )
-                ActiveOverlay.FLAGS -> FlagsDebugScreen(
-                    settings = settings,
-                    liveWebViews = viewModel.webViewPool.liveCount(),
-                    adblockManager = viewModel.adblockManager,
-                    onUpdateSettings = { t -> viewModel.updateSettings(t) },
-                    onClose = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
-                )
-                else -> Unit
+            ) {
+                when (overlay) {
+                    ActiveOverlay.ARCHIVE -> ArchiveSheet(
+                        items = closedTabs,
+                        onRestore = { entry -> viewModel.restoreClosedTab(entry) },
+                        onClearAll = { scope.launch { viewModel.repository.clearClosedTabs() } },
+                        onClose = { viewModel.setOverlay(ActiveOverlay.TABS) },
+                    )
+                    ActiveOverlay.BOOKMARKS -> BookmarksSheet(
+                        items = bookmarks,
+                        onOpenUrl = { u -> viewModel.navigateActive(u) },
+                        onDelete = { u -> scope.launch { viewModel.repository.toggleBookmark(u, "") } },
+                        onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                    )
+                    ActiveOverlay.HISTORY -> HistorySheet(
+                        items = history,
+                        onOpenUrl = { u -> viewModel.navigateActive(u) },
+                        onClearAll = { scope.launch { viewModel.repository.clearHistory() } },
+                        onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                    )
+                    ActiveOverlay.DOWNLOADS -> DownloadsSheet(
+                        items = downloads,
+                        onDelete = { id -> scope.launch { viewModel.repository.deleteDownload(id) } },
+                        onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                    )
+                    ActiveOverlay.SETTINGS -> SettingsScreen(
+                        settings = settings,
+                        filterLists = filterLists,
+                        userscripts = userscripts,
+                        onUpdateSettings = { t -> viewModel.updateSettings(t) },
+                        onToggleFilterList = { id, en -> scope.launch { viewModel.repository.setFilterListEnabled(id, en) } },
+                        onAddCustomFilterList = { url -> scope.launch { viewModel.repository.addCustomFilterList("", url) } },
+                        onRefreshFiltersNow = { FilterUpdateWorker.triggerNow(context) },
+                        onToggleUserscript = { id, en -> scope.launch { viewModel.repository.setUserscriptEnabled(id, en) } },
+                        onDeleteUserscript = { id -> scope.launch { viewModel.repository.deleteUserscript(id) } },
+                        onCheckUpdates = {
+                            viewModel.checkForUpdates(BuildConfig.GITHUB_REPO_SLUG, BuildConfig.VERSION_NAME)
+                        },
+                        onOpenFlags = { viewModel.setOverlay(ActiveOverlay.FLAGS) },
+                        onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                    )
+                    ActiveOverlay.FLAGS -> FlagsDebugScreen(
+                        settings = settings,
+                        liveWebViews = viewModel.webViewPool.liveCount(),
+                        adblockManager = viewModel.adblockManager,
+                        onUpdateSettings = { t -> viewModel.updateSettings(t) },
+                        onClose = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
+                    )
+                    else -> Unit
+                }
             }
         }
 

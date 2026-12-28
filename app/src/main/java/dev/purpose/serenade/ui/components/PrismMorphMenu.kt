@@ -101,7 +101,7 @@ fun PrismMorphMenu(
                 val now = withFrameNanos { it }
                 val elapsed = (now - startNanos) / 1_000_000_000.0
                 animTimeS = elapsed
-                if (elapsed >= PrismPopupPhysics.OPEN_DURATION_S + 0.06) break
+                if (elapsed >= PrismPopupPhysics.OPEN_DURATION_S + 0.14) break
             }
         } else if (isRendered) {
             isClosing = true
@@ -111,7 +111,7 @@ fun PrismMorphMenu(
                 val now = withFrameNanos { it }
                 val elapsed = (now - startNanos) / 1_000_000_000.0
                 animTimeS = elapsed
-                if (elapsed >= PrismPopupPhysics.DISMISS_DURATION_S + 0.02) break
+                if (elapsed >= PrismPopupPhysics.DISMISS_DURATION_S + 0.06) break
             }
             isRendered = false
             isClosing = false
@@ -123,7 +123,7 @@ fun PrismMorphMenu(
     if (!isRendered) return
 
     val palette = LocalSerenePalette.current
-    val cardRadiusPx = 24f * density
+    val cardRadiusPx = 22f * density
     val frame = if (!isClosing) {
         PrismPopupPhysics.computeOpenFrame(
             timeS = animTimeS,
@@ -146,8 +146,11 @@ fun PrismMorphMenu(
     val safeCardW = cardRect.width.coerceAtLeast(1f)
     val safeCardH = cardRect.height.coerceAtLeast(1f)
     val morphShape = RoundedCornerShape(
-        (frame.radiusPx / density).coerceIn(10f, 32f).dp,
+        (frame.radiusPx / density).coerceIn(14f, 28f).dp,
     )
+
+    val screenHeightPx = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * density
+    val anchorAtBottom = anchorRect != null && anchorRect.center.y > screenHeightPx * 0.5f
 
     Box(
         modifier = Modifier
@@ -162,9 +165,17 @@ fun PrismMorphMenu(
     ) {
         Box(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 56.dp, end = 12.dp)
+                .align(if (anchorAtBottom) Alignment.BottomEnd else Alignment.TopEnd)
+                .then(
+                    if (anchorAtBottom) {
+                        Modifier
+                            .padding(bottom = 80.dp, end = 12.dp)
+                    } else {
+                        Modifier
+                            .statusBarsPadding()
+                            .padding(top = 56.dp, end = 12.dp)
+                    },
+                )
                 .width(248.dp)
                 .onGloballyPositioned { coords ->
                     val b = coords.localToRoot(Offset.Zero)
@@ -184,28 +195,37 @@ fun PrismMorphMenu(
                     transformOrigin = TransformOrigin(0.5f, 0.5f)
                     translationX = frame.platter.center.x - cardRect.center.x
                     translationY = frame.platter.center.y - cardRect.center.y
-                    scaleX = (frame.platter.width / safeCardW).coerceIn(0.18f, 1.08f)
-                    scaleY = (frame.platter.height / safeCardH).coerceIn(0.18f, 1.08f)
+                    scaleX = (frame.platter.width / safeCardW).coerceIn(0.16f, 1.06f)
+                    scaleY = (frame.platter.height / safeCardH).coerceIn(0.16f, 1.06f)
                     alpha = frame.fillAlpha.coerceIn(0f, 1f)
+                    shadowElevation = 24f * density
+                    shape = morphShape
+                    clip = true
                 }
                 .sereneGlass(
                     shape = morphShape,
-                    fillColor = palette.surfaceElevated.copy(alpha = 0.94f),
+                    fillColor = palette.surfaceElevated.copy(alpha = 0.96f),
                     rimTop = palette.rimTop,
                     rimBottom = palette.rimBottom,
-                    rimWidth = 0.8.dp,
-                    specularTopAlpha = 0.12f,
+                    rimWidth = 0.75.dp,
+                    specularTopAlpha = 0.08f,
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {},
                 )
-                .padding(12.dp),
+                .padding(vertical = 10.dp, horizontal = 10.dp),
         ) {
+            val staggerDir = if (anchorAtBottom) 1f else -1f
             Column(
                 modifier = Modifier.graphicsLayer {
+                    val settled = frame.progress.coerceIn(0.0, 1.0).toFloat()
                     alpha = if (hasMeasuredCard) frame.contentAlpha.coerceIn(0f, 1f) else 0f
+                    translationY = (1f - settled) * 10f * density * staggerDir
+                    val innerScale = frame.contentScale.coerceIn(0.88f, 1.03f)
+                    scaleX = innerScale
+                    scaleY = innerScale
                 },
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {

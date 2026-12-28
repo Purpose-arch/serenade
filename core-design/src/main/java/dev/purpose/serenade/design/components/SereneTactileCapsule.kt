@@ -31,27 +31,27 @@ import kotlinx.coroutines.launch
 
 /**
  * Tactile Liquid Glass capsule modifier:
- * - soft grow-on-press (`1.03–1.06f`)
- * - radial touch-following glow
+ * - soft grow-on-press (`1.03–1.07f`)
+ * - silky radial touch-following glow with animated fade
  * - volume-preserving `tanh` rubber stretch along drag axis
- * - spring return (`dampingRatio = 0.72f`, `stiffness = 420f`)
+ * - organic spring return (`SereneMotion.PressReturn`)
  * Uses [PointerEventPass.Initial] so `clickable`, haptics, and accessibility continue working.
  */
 fun Modifier.sereneTactileCapsule(
     enabled: Boolean = true,
     shape: Shape,
     pressScale: Float = 1.055f,
-    maxDragDp: Float = 6f,
+    maxDragDp: Float = 7f,
     glowColor: Color = Color.White,
-    glowAlpha: Float = 0.18f,
+    glowAlpha: Float = 0.22f,
 ): Modifier = composed {
     if (!enabled) return@composed this
     val reducedMotion = rememberPrefersReducedMotion()
     val scope = rememberCoroutineScope()
     val scale = remember { Animatable(1f) }
+    val glow = remember { Animatable(0f) }
     val stretchOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var touchPoint by remember { mutableStateOf(Offset.Unspecified) }
-    var glowIntensity by remember { mutableFloatStateOf(0f) }
 
     this
         .graphicsLayer {
@@ -65,22 +65,23 @@ fun Modifier.sereneTactileCapsule(
                 translationX = 0f
                 translationY = 0f
             } else {
-                val stretch = 1f + 0.055f * tanh((mag / (maxPx.coerceAtLeast(1f) * 2.5f)).toDouble()).toFloat()
+                val stretch = 1f + 0.068f * tanh((mag / (maxPx.coerceAtLeast(1f) * 2.2f)).toDouble()).toFloat()
                 val horizontalBias = abs(d.x) >= abs(d.y)
                 scaleX = s * if (horizontalBias) stretch else (1f / stretch)
                 scaleY = s * if (horizontalBias) (1f / stretch) else stretch
-                translationX = (maxPx * tanh((d.x / (maxPx * 3f)).toDouble())).toFloat()
-                translationY = (maxPx * tanh((d.y / (maxPx * 3f)).toDouble())).toFloat()
+                translationX = (maxPx * tanh((d.x / (maxPx * 2.6f)).toDouble())).toFloat()
+                translationY = (maxPx * tanh((d.y / (maxPx * 2.6f)).toDouble())).toFloat()
             }
         }
         .drawWithContent {
             drawContent()
-            if (!reducedMotion && glowIntensity > 0.01f && touchPoint != Offset.Unspecified) {
+            val g = glow.value
+            if (!reducedMotion && g > 0.01f && touchPoint != Offset.Unspecified) {
                 val outline = shape.createOutline(size, layoutDirection, this)
-                val radius = size.maxDimension * 0.72f
+                val radius = size.maxDimension * 0.78f
                 val brush = Brush.radialGradient(
                     colors = listOf(
-                        glowColor.copy(alpha = glowAlpha * glowIntensity),
+                        glowColor.copy(alpha = glowAlpha * g),
                         Color.Transparent,
                     ),
                     center = touchPoint,
@@ -97,11 +98,9 @@ fun Modifier.sereneTactileCapsule(
                 )
                 val startPos = down.position
                 touchPoint = startPos
-                glowIntensity = 1f
                 if (!reducedMotion) {
-                    scope.launch {
-                        scale.animateTo(pressScale, SereneMotion.PressReturn)
-                    }
+                    scope.launch { glow.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 620f)) }
+                    scope.launch { scale.animateTo(pressScale, SereneMotion.TactilePress) }
                 }
                 try {
                     while (true) {
@@ -116,10 +115,15 @@ fun Modifier.sereneTactileCapsule(
                         }
                     }
                 } finally {
-                    glowIntensity = 0f
                     if (!reducedMotion) {
+                        scope.launch { glow.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 340f)) }
                         scope.launch { scale.animateTo(1f, SereneMotion.PressReturn) }
-                        scope.launch { stretchOffset.animateTo(Offset.Zero, spring(dampingRatio = 0.72f, stiffness = 420f)) }
+                        scope.launch {
+                            stretchOffset.animateTo(
+                                Offset.Zero,
+                                spring(dampingRatio = 0.66f, stiffness = 390f),
+                            )
+                        }
                     }
                 }
             }

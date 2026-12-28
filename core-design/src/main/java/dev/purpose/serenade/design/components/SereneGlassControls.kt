@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +57,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -73,13 +75,20 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
+private val IosSegmentedOuterShape = RoundedCornerShape(9.dp)
+private val IosSegmentedThumbShape = RoundedCornerShape(7.dp)
+
+/**
+ * iOS 15-inspired segmented control: sleek rounded track, spring-gliding thumb,
+ * and subtle hairline separators between inactive adjacent segments.
+ */
 @Composable
 fun <T> SereneLiquidSegmentedControl(
     items: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = SereneTokens.SegmentedHeight,
+    height: Dp = 34.dp,
     enabled: Boolean = true,
 ) {
     val palette = LocalSerenePalette.current
@@ -100,7 +109,7 @@ fun <T> SereneLiquidSegmentedControl(
     var dragIndex by remember { mutableIntStateOf(selectedIndex.coerceAtLeast(0)) }
     var dragFraction by remember { mutableFloatStateOf(selectedIndex.coerceAtLeast(0).toFloat()) }
     val animFraction = remember { Animatable(selectedIndex.coerceAtLeast(0).toFloat()) }
-    val pillSpring = remember { spring<Float>(dampingRatio = 0.80f, stiffness = 480f) }
+    val pillSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 460f) }
     val reducedMotion = rememberPrefersReducedMotion()
 
     LaunchedEffect(selectedIndex, isDragging, reducedMotion) {
@@ -116,20 +125,18 @@ fun <T> SereneLiquidSegmentedControl(
 
     val activeIdx = if (isDragging) dragIndex else selectedIndex
     val dragSlopPx = with(density) { 6.dp.toPx() }
+    val trackColor = if (palette.isDark) Color(0x2E767680) else Color(0x1F767680)
+    val thumbColor = if (palette.isDark) Color(0xFF636366) else Color.White
+    val dividerColor = if (palette.isDark) Color(0x40FFFFFF) else Color(0x293C3C43)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = height)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .sereneRowSurface(
-                shape = SereneShapes.Capsule,
-                fillColor = palette.surfaceSubtle,
-                borderColor = palette.rimTop.copy(alpha = 0.45f),
-                borderWidth = 0.6.dp,
-            )
-            .clip(SereneShapes.Capsule)
-            .padding(4.dp),
+            .clip(IosSegmentedOuterShape)
+            .background(trackColor, IosSegmentedOuterShape)
+            .padding(2.dp),
     ) {
         val slotWidthPx = if (innerWidthPx > 0) (innerWidthPx.toFloat() / count) else 1f
         val slotWidthDp = with(density) { slotWidthPx.toDp() }
@@ -137,7 +144,7 @@ fun <T> SereneLiquidSegmentedControl(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height((height - 8.dp).coerceAtLeast(32.dp))
+                .height((height - 4.dp).coerceAtLeast(28.dp))
                 .onSizeChanged { innerWidthPx = it.width }
                 .pointerInput(count, enabled) {
                     if (!enabled) return@pointerInput
@@ -201,14 +208,12 @@ fun <T> SereneLiquidSegmentedControl(
                         }
                         .width(slotWidthDp)
                         .fillMaxHeight()
-                        .sereneGlass(
-                            shape = SereneShapes.Capsule,
-                            fillColor = if (palette.isDark) Color(0x3DFFFFFF) else Color.White,
-                            rimTop = palette.rimTop,
-                            rimBottom = palette.rimBottom,
-                            rimWidth = 0.7.dp,
-                            specularTopAlpha = if (palette.isDark) 0.10f else 0.04f,
-                        ),
+                        .shadow(
+                            elevation = if (palette.isDark) 1.5.dp else 2.5.dp,
+                            shape = IosSegmentedThumbShape,
+                            clip = false,
+                        )
+                        .background(thumbColor, IosSegmentedThumbShape),
                 )
             }
 
@@ -218,8 +223,11 @@ fun <T> SereneLiquidSegmentedControl(
             ) {
                 items.forEachIndexed { index, (_, label) ->
                     val isActive = index == activeIdx
+                    val showRightDivider = index < count - 1 &&
+                        index != activeIdx &&
+                        (index + 1) != activeIdx
                     val textColor by animateColorAsState(
-                        targetValue = if (isActive) palette.textPrimary else palette.textSecondary,
+                        targetValue = if (isActive) palette.textPrimary else palette.textPrimary.copy(alpha = 0.72f),
                         animationSpec = SereneMotion.ColorTween,
                         label = "segText",
                     )
@@ -231,11 +239,22 @@ fun <T> SereneLiquidSegmentedControl(
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
                             color = textColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (showRightDivider) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .width(0.5.dp)
+                                    .height(14.dp)
+                                    .background(dividerColor),
+                            )
+                        }
                     }
                 }
             }
@@ -243,6 +262,9 @@ fun <T> SereneLiquidSegmentedControl(
     }
 }
 
+/**
+ * Classic iOS 15 capsule switch (`51×31dp`) with subtle horizontal thumb stretch on press.
+ */
 @Composable
 fun SereneGlassSwitch(
     checked: Boolean,
@@ -256,36 +278,30 @@ fun SereneGlassSwitch(
     val currentChecked by rememberUpdatedState(checked)
     val currentOnChange by rememberUpdatedState(onCheckedChange)
 
+    val offTrack = if (palette.isDark) Color(0xFF39393D) else Color(0xFFE9E9EB)
     val trackColor by animateColorAsState(
-        targetValue = if (checked) palette.accent else palette.surfaceSubtle,
+        targetValue = if (checked) palette.success else offTrack,
         animationSpec = SereneMotion.ColorTween,
         label = "swTrack",
     )
-    val checkedProgress by animateFloatAsState(
-        targetValue = if (checked) 1f else 0f,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 460f),
-        label = "swProg",
+    val thumbWidth by animateDpAsState(
+        targetValue = if (pressed) 33.dp else 27.dp,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.80f, stiffness = 560f),
+        label = "swWidth",
     )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 0.dp,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 460f),
+        targetValue = when {
+            checked && pressed -> 14.dp
+            checked -> 20.dp
+            else -> 0.dp
+        },
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 520f),
         label = "swOff",
     )
-    val thumbWidth by animateDpAsState(
-        targetValue = if (pressed && !reducedMotion) 29.dp else 24.dp,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.80f, stiffness = 520f),
-        label = "swW",
-    )
-    val thumbFill = if (checked && AdaptiveColorUtils.isLightSurface(palette.accent)) {
-        Color.Black
-    } else {
-        Color.White
-    }
-    val effectiveOffset = (thumbOffset - (thumbWidth - 24.dp) * checkedProgress).coerceIn(0.dp, 22.dp)
 
     Box(
         modifier = modifier
-            .size(width = 52.dp, height = 30.dp)
+            .size(width = 51.dp, height = 31.dp)
             .semantics {
                 role = Role.Switch
                 toggleableState = ToggleableState(checked)
@@ -319,21 +335,14 @@ fun SereneGlassSwitch(
                     }
                 }
             }
-            .padding(3.dp),
+            .padding(2.dp),
     ) {
         Box(
             modifier = Modifier
-                .offset(x = effectiveOffset)
-                .size(width = thumbWidth, height = 24.dp)
+                .offset(x = thumbOffset)
+                .size(width = thumbWidth, height = 27.dp)
                 .shadow(elevation = 2.dp, shape = SereneShapes.Capsule)
-                .sereneGlass(
-                    shape = SereneShapes.Capsule,
-                    fillColor = thumbFill,
-                    rimTop = Color.White.copy(alpha = if (thumbFill == Color.Black) 0.25f else 1f),
-                    rimBottom = Color(0x22000000),
-                    rimWidth = 0.5.dp,
-                    specularTopAlpha = 0.14f,
-                ),
+                .background(Color.White, SereneShapes.Capsule),
         )
     }
 }
@@ -418,36 +427,29 @@ fun SereneGlassPrimaryButton(
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
-            .height(SereneTokens.IconButtonSize)
+            .height(36.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .semantics { role = Role.Button }
             .sereneTactileCapsule(
                 enabled = enabled,
-                shape = SereneShapes.Capsule,
-                pressScale = 1.06f,
+                shape = RoundedCornerShape(10.dp),
+                pressScale = 1.04f,
                 glowColor = Color.White,
-                glowAlpha = 0.22f,
+                glowAlpha = 0.18f,
             )
-            .sereneGlass(
-                shape = SereneShapes.Capsule,
-                fillColor = containerColor,
-                rimTop = Color(0x66FFFFFF),
-                rimBottom = Color(0x14000000),
-                rimWidth = 0.65.dp,
-                specularTopAlpha = 0.12f,
-            )
+            .background(containerColor, RoundedCornerShape(10.dp))
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick,
             )
-            .padding(horizontal = 22.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             color = contentColor,
             maxLines = 1,
         )
@@ -481,21 +483,21 @@ fun SereneGlassPillChip(
     )
     Row(
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 36.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .semantics { role = Role.Button }
             .sereneTactileCapsule(
                 enabled = enabled,
                 shape = SereneShapes.Capsule,
-                pressScale = 1.055f,
+                pressScale = 1.04f,
                 glowColor = accentColor,
-                glowAlpha = 0.16f,
+                glowAlpha = 0.14f,
             )
             .sereneRowSurface(
                 shape = SereneShapes.Capsule,
                 fillColor = bg,
                 borderColor = border,
-                borderWidth = 0.75.dp,
+                borderWidth = 0.65.dp,
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

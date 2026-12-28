@@ -1,16 +1,28 @@
-// SPA soft-navigation observer for YouTube, Rutube, and JanitorAI.
+// SPA soft-navigation and debounced edge-color observer.
 (function () {
   if (window.__serenadeSpaInstalled) return;
   window.__serenadeSpaInstalled = true;
 
-  let timer = null;
+  var routeTimer = null;
+  var scrollTimer = null;
+  var lastEdgeColor = '';
+
+  function sampleEdge() {
+    if (typeof window.__serenadeSampleEdgeColor === 'function') {
+      return window.__serenadeSampleEdgeColor(window.__serenadeBarEdge || 'top');
+    }
+    if (typeof window.__serenadeSampleTopColor === 'function') {
+      return window.__serenadeSampleTopColor();
+    }
+    return '';
+  }
+
   function notifyRoute() {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
+    if (routeTimer) clearTimeout(routeTimer);
+    routeTimer = setTimeout(function () {
       try {
-        const color = typeof window.__serenadeSampleTopColor === 'function'
-          ? window.__serenadeSampleTopColor()
-          : '';
+        var color = sampleEdge();
+        if (color) lastEdgeColor = color;
         if (window.SerenadePageBridge && typeof window.SerenadePageBridge.postMessage === 'function') {
           window.SerenadePageBridge.postMessage(JSON.stringify({
             type: 'spa_route',
@@ -22,22 +34,42 @@
     }, 150);
   }
 
-  const origPush = history.pushState;
-  const origReplace = history.replaceState;
+  function notifyScrollColor() {
+    if (scrollTimer) clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(function () {
+      try {
+        var color = sampleEdge();
+        if (color && color !== lastEdgeColor) {
+          lastEdgeColor = color;
+          if (window.SerenadePageBridge && typeof window.SerenadePageBridge.postMessage === 'function') {
+            window.SerenadePageBridge.postMessage(JSON.stringify({
+              type: 'edge_color',
+              color: color,
+            }));
+          }
+        }
+      } catch (_) {}
+    }, 180);
+  }
+
+  var origPush = history.pushState;
+  var origReplace = history.replaceState;
   history.pushState = function () {
-    const r = origPush.apply(this, arguments);
+    var r = origPush.apply(this, arguments);
     notifyRoute();
     return r;
   };
   history.replaceState = function () {
-    const r = origReplace.apply(this, arguments);
+    var r = origReplace.apply(this, arguments);
     notifyRoute();
     return r;
   };
   window.addEventListener('popstate', notifyRoute);
+  window.addEventListener('scroll', notifyScrollColor, { passive: true });
+  window.addEventListener('resize', notifyScrollColor, { passive: true });
 
   if (typeof MutationObserver !== 'undefined') {
-    const observer = new MutationObserver(() => {
+    var observer = new MutationObserver(function () {
       if (observer.__lastHref !== location.href) {
         observer.__lastHref = location.href;
         notifyRoute();

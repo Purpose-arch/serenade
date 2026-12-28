@@ -5,20 +5,24 @@ import androidx.compose.ui.geometry.Rect
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Classic Safari popover physics for the `⋯` menu and monochrome dialogs.
- * Crisp anchored scale (0.86 → 1.0) with critically damped springs — zero droplet dip or jelly wobble.
+ * Analytic liquid-droplet morph physics for the `⋯` popover menu and dialogs.
+ * Both opening and reverse (closing) travel along a smooth, mirrored arc between
+ * the circular anchor button and the rounded menu card.
  */
 object PrismPopupPhysics {
-    const val OPEN_DURATION_S = 0.240
-    const val DISMISS_DURATION_S = 0.160
+    const val OPEN_DURATION_S = 0.360
+    const val DISMISS_DURATION_S = 0.255
 
-    val openSpring = DampedSpring(1.0, 540.0, 0.94, 0.0, 1.0)
-    val closeSpring = DampedSpring(1.0, 760.0, 1.0, 0.0, 1.0)
+    val openSpring = DampedSpring(1.0, 390.0, 0.76, 0.0, 1.0)
+    val closeSpring = DampedSpring(1.0, 520.0, 0.88, 0.0, 1.0)
+    private val cornerSpring = DampedSpring(1.0, 440.0, 0.84, 0.0, 1.0)
+    private val cornerCloseSpring = DampedSpring(1.0, 490.0, 0.88, 0.0, 1.0)
 
     fun easeOut(t: Double): Double = 1.0 - (1.0 - t.coerceIn(0.0, 1.0)).pow(3.0)
 
@@ -53,28 +57,34 @@ object PrismPopupPhysics {
     ): MorphFrameState {
         val progress = openSpring.x(timeS)
         val settled = progress.coerceIn(0.0, 1.0)
-        val scale = lerp(0.86, 1.0, progress).toFloat()
-        val w = max(1f, card.width * scale)
-        val h = max(1f, card.height * scale)
+        val cornerP = cornerSpring.x(timeS).coerceIn(0.0, 1.0)
 
-        val targetCenter = card.center
-        val startCenter = if (anchor != null) {
-            Offset(
-                x = lerp(anchor.center.x.toDouble(), card.center.x.toDouble(), 0.55).toFloat(),
-                y = lerp(anchor.center.y.toDouble(), card.center.y.toDouble(), 0.65).toFloat(),
-            )
-        } else {
-            card.center
-        }
-        val center = lerpOffset(startCenter, targetCenter, settled.toFloat())
+        val originW = anchor?.width?.coerceAtLeast(24f * density) ?: (card.width * 0.65f)
+        val originH = anchor?.height?.coerceAtLeast(24f * density) ?: (card.height * 0.65f)
+        val originRadius = min(originW, originH) * 0.5f
+
+        val w = max(1f, lerp(originW.toDouble(), card.width.toDouble(), progress).toFloat())
+        val h = max(1f, lerp(originH.toDouble(), card.height.toDouble(), progress).toFloat())
+        val radiusPx = lerp(originRadius.toDouble(), cardRadiusPx.toDouble(), cornerP).toFloat()
+
+        val startCenter = anchor?.center ?: Offset(card.center.x, card.center.y - 18f * density)
+        val arcOffset = (sin(settled * Math.PI) * 6.0 * density).toFloat()
+        val direction = if (anchor != null && anchor.center.y > card.center.y) -1f else 1f
+        val center = Offset(
+            x = lerp(startCenter.x.toDouble(), card.center.x.toDouble(), progress).toFloat(),
+            y = lerp(startCenter.y.toDouble(), card.center.y.toDouble(), progress).toFloat() + arcOffset * direction,
+        )
+
+        val contentReveal = ((settled - 0.14) / 0.66).coerceIn(0.0, 1.0)
+        val contentScale = lerp(0.90, 1.0, progress).toFloat().coerceIn(0.80f, 1.03f)
         return MorphFrameState(
             platter = Rect(center.x - w / 2f, center.y - h / 2f, center.x + w / 2f, center.y + h / 2f),
-            radiusPx = cardRadiusPx,
+            radiusPx = max(cardRadiusPx * 0.5f, radiusPx),
             progress = progress,
-            contentAlpha = (settled * 1.85).coerceIn(0.0, 1.0).toFloat(),
-            contentScale = scale,
-            scrimAlpha = settled.toFloat(),
-            fillAlpha = (settled * 2.4).coerceIn(0.0, 1.0).toFloat(),
+            contentAlpha = easeOut(contentReveal).toFloat(),
+            contentScale = contentScale,
+            scrimAlpha = easeOut((timeS / 0.220).coerceIn(0.0, 1.0)).toFloat(),
+            fillAlpha = easeOut((timeS / 0.085).coerceIn(0.0, 1.0)).toFloat(),
         )
     }
 
@@ -88,29 +98,34 @@ object PrismPopupPhysics {
     ): MorphFrameState {
         val from = startOpening?.platter ?: card
         val p = closeSpring.x(timeS).coerceIn(0.0, 1.0)
+        val cornerP = cornerCloseSpring.x(timeS).coerceIn(0.0, 1.0)
         val remaining = (1.0 - p).toFloat()
-        val scale = lerp(1.0, 0.88, p).toFloat()
-        val w = max(1f, from.width * scale)
-        val h = max(1f, from.height * scale)
 
-        val endCenter = if (anchor != null) {
-            Offset(
-                x = lerp(from.center.x.toDouble(), anchor.center.x.toDouble(), 0.35).toFloat(),
-                y = lerp(from.center.y.toDouble(), anchor.center.y.toDouble(), 0.35).toFloat(),
-            )
-        } else {
-            from.center
-        }
-        val center = lerpOffset(from.center, endCenter, p.toFloat())
-        val fade = (1.0 - easeOut((timeS / DISMISS_DURATION_S).coerceIn(0.0, 1.0))).toFloat()
+        val endW = anchor?.width?.coerceAtLeast(24f * density) ?: (from.width * 0.72f)
+        val endH = anchor?.height?.coerceAtLeast(24f * density) ?: (from.height * 0.72f)
+        val endRadius = min(endW, endH) * 0.5f
+        val endCenter = anchor?.center ?: Offset(from.center.x, from.center.y - 12f * density)
+
+        val w = max(1f, lerp(from.width.toDouble(), endW.toDouble(), p).toFloat())
+        val h = max(1f, lerp(from.height.toDouble(), endH.toDouble(), p).toFloat())
+        val radiusPx = lerp((startOpening?.radiusPx ?: cardRadiusPx).toDouble(), endRadius.toDouble(), cornerP).toFloat()
+
+        // Mirrored subtle return arc back into the anchor button
+        val arcOffset = (sin(p * Math.PI) * 5.0 * density).toFloat()
+        val direction = if (anchor != null && anchor.center.y > from.center.y) -1f else 1f
+        val linearCenter = lerpOffset(from.center, endCenter, p.toFloat())
+        val center = Offset(linearCenter.x, linearCenter.y + arcOffset * direction)
+
+        val contentFade = (1.0 - easeOut((timeS / (DISMISS_DURATION_S * 0.48)).coerceIn(0.0, 1.0))).toFloat()
+        val shellFade = (1.0 - easeIn((timeS / DISMISS_DURATION_S).coerceIn(0.0, 1.0))).toFloat()
         return MorphFrameState(
             platter = Rect(center.x - w / 2f, center.y - h / 2f, center.x + w / 2f, center.y + h / 2f),
-            radiusPx = cardRadiusPx,
+            radiusPx = max(endRadius * 0.8f, radiusPx),
             progress = 1.0 - p,
-            contentAlpha = (startOpening?.contentAlpha ?: 1f) * fade,
-            contentScale = scale,
+            contentAlpha = (startOpening?.contentAlpha ?: 1f) * contentFade,
+            contentScale = lerp(1.0, 0.90, p).toFloat(),
             scrimAlpha = remaining,
-            fillAlpha = fade,
+            fillAlpha = (startOpening?.fillAlpha ?: 1f) * shellFade,
         )
     }
 }

@@ -8,7 +8,7 @@ data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
     val url: String = SearchResolver.NEW_TAB_URL,
     val title: String = "",
-    val dominantColorHex: String = "#000000",
+    val dominantColorHex: String = "",
     val isPrivate: Boolean = false,
     val isLoading: Boolean = false,
     val isAudioPlaying: Boolean = false,

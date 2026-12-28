@@ -51,6 +51,7 @@ import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.AdaptiveColorUtils
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
+import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.SereneTokens
@@ -82,9 +83,11 @@ fun AdaptiveAddressBar(
     onMenuAnchorPositioned: (Rect) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalSerenePalette.current
     val view = LocalView.current
-    val parsedColor = remember(sampledColorHex, darkeningActive) {
-        val raw = AdaptiveColorUtils.parseHexColor(sampledColorHex) ?: Color.Black
+    val fallbackSurface = if (darkeningActive || palette.isDark) Color(0xFF14151A) else Color(0xFFF2F3F5)
+    val parsedColor = remember(sampledColorHex, darkeningActive, fallbackSurface) {
+        val raw = AdaptiveColorUtils.parseHexColor(sampledColorHex) ?: fallbackSurface
         AdaptiveColorUtils.applyDarkModeClamp(raw, darkeningActive)
     }
     val animatedBg by animateColorAsState(
@@ -152,24 +155,35 @@ fun AdaptiveAddressBar(
                         rimTop = barColors.capsuleRimTop,
                         rimBottom = barColors.capsuleRimBottom,
                         rimWidth = 0.7.dp,
-                        specularTopAlpha = 0.06f,
+                        specularTopAlpha = 0.08f,
                     )
                     .drawWithContent {
                         drawContent()
                         if (isLoading) {
-                            val startX = size.width * (shimmerProgress - 0.35f)
-                            val endX = size.width * (shimmerProgress + 0.35f)
+                            val startX = size.width * (shimmerProgress - 0.38f)
+                            val endX = size.width * (shimmerProgress + 0.38f)
                             drawRect(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        barColors.ink.copy(alpha = 0.18f),
+                                        barColors.ink.copy(alpha = 0.16f),
                                         Color.Transparent,
                                     ),
                                     start = Offset(startX, 0f),
                                     end = Offset(endX, size.height),
                                 ),
                             )
+                            val progressWidth = size.width * 0.42f
+                            val leftX = (size.width + progressWidth) * shimmerProgress - progressWidth
+                            val drawLeft = leftX.coerceIn(0f, size.width)
+                            val drawRight = (leftX + progressWidth).coerceIn(0f, size.width)
+                            if (drawRight > drawLeft) {
+                                drawRect(
+                                    color = if (barColors.lightStatusBarIcons) Color(0xFF007AFF) else Color(0xFF0A84FF),
+                                    topLeft = Offset(drawLeft, size.height - 1.5.dp.toPx()),
+                                    size = androidx.compose.ui.geometry.Size(drawRight - drawLeft, 1.5.dp.toPx()),
+                                )
+                            }
                         }
                     }
                     .pointerInput(position) {

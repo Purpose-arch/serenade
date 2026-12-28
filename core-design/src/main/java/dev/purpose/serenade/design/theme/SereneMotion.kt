@@ -19,54 +19,64 @@ object SereneMotionState {
 }
 
 /**
- * Classic Safari (iOS 7–14) motion tokens:
- * - Critically damped springs (ζ = 0.94–1.0) — zero cartoon overshoot or jelly wobble.
- * - Asymmetric timing: exits are tighter and faster than entrances.
- * - Exact reference baselines from amerhukic/Browser & UISpringTimingParameters.
+ * Serenade living motion tokens:
+ * - Organic, responsive springs (ζ = 0.76–0.84 on interactive entrances for gentle life;
+ *   ζ = 0.86–0.92 on exits so reverse transitions feel equally composed and unhurried).
+ * - Classic iOS 15 push/pop horizontal springs for navigation sheets.
+ * - GPU-friendly specs designed to stay smooth at 60/120/165 Hz.
  */
 object SereneMotion {
-    // Classic iOS / CoreAnimation easing curves
-    val EaseOut = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+    // Expressive easing curves
+    val EaseOut = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
     val EaseInOut = CubicBezierEasing(0.42f, 0.0f, 0.58f, 1.0f)
-    val EaseOutCubic = CubicBezierEasing(0.25f, 0.95f, 0.35f, 1.0f)
-    val EaseInCubic = CubicBezierEasing(0.55f, 0.055f, 0.675f, 0.19f)
-    val EaseOutBack = EaseOutCubic // Zero cartoon bounce overshoot
-    val BloomCurve = EaseOut
+    val EaseOutCubic = CubicBezierEasing(0.22f, 0.96f, 0.34f, 1.0f)
+    val EaseInCubic = CubicBezierEasing(0.45f, 0.05f, 0.65f, 0.25f)
+    val EaseOutBack = CubicBezierEasing(0.18f, 1.18f, 0.34f, 1.0f)
+    val BloomCurve = CubicBezierEasing(0.14f, 1.0f, 0.28f, 1.0f)
     val ButterEase = EaseOut
 
-    // Classic Safari durations (ms)
-    const val STATE_DURATION_MS = 120
-    const val OVERLAY_FADE_MS = 180
-    const val COLLAPSE_DURATION_MS = 200
-    const val TAB_SLIDE_MS = 280
-    const val EXPAND_DURATION_MS = 260
-    const val BLOOM_CLOSE_MS = 190
-    const val SEARCH_SETTLE_MS = 280
-    const val OUTBOUND_MORPH_MS = 260
-    const val BLOOM_SPAN_MS = 260
+    // Durations (ms)
+    const val STATE_DURATION_MS = 140
+    const val OVERLAY_FADE_MS = 220
+    const val COLLAPSE_DURATION_MS = 240
+    const val TAB_SLIDE_MS = 320
+    const val EXPAND_DURATION_MS = 320
+    const val BLOOM_CLOSE_MS = 220
+    const val SEARCH_SETTLE_MS = 300
+    const val OUTBOUND_MORPH_MS = 340
+    const val BLOOM_SPAN_MS = 320
 
-    // Classic Safari critically-damped springs (no wobble)
-    val SearchOpenSpring = spring<Float>(dampingRatio = 1.0f, stiffness = 440f)
-    val SearchCloseSpring = spring<Float>(dampingRatio = 1.0f, stiffness = 540f)
-    val SearchMorphSpring = spring<Float>(dampingRatio = 0.98f, stiffness = 420f)
-    val SearchOpenOffsetSpring = spring<IntOffset>(dampingRatio = 1.0f, stiffness = 440f)
-    val SearchCloseOffsetSpring = spring<IntOffset>(dampingRatio = 1.0f, stiffness = 540f)
+    // Living springs — omnibox & search (both open & reverse feel deliberate)
+    val SearchOpenSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 360f)
+    val SearchCloseSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 460f)
+    val SearchMorphSpring = spring<Float>(dampingRatio = 0.80f, stiffness = 380f)
+    val SearchOpenOffsetSpring = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 360f)
+    val SearchCloseOffsetSpring = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 460f)
 
-    // Color & surface specs
+    // Tab stack & iOS 15 navigation push/pop springs
+    val TabStackEnterSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 340f)
+    val TabStackExitSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 440f)
+    val SheetSlideSpring = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 380f)
+    val IosSheetEnterSpring = spring<IntOffset>(dampingRatio = 0.90f, stiffness = 390f)
+    val IosSheetExitSpring = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 440f)
+
+    // Color & surface transitions
     val ColorTween = tween<Color>(durationMillis = OVERLAY_FADE_MS, easing = EaseOut)
     val AdaptiveBarColorTween = tween<Color>(durationMillis = OUTBOUND_MORPH_MS, easing = EaseOut)
 
-    // UI physics specs (calm, precise, interruptible)
-    val SpatialFast = spring<Float>(dampingRatio = 0.96f, stiffness = 540f)
-    val PanelResize = spring<Float>(dampingRatio = 0.98f, stiffness = 420f)
-    val SoftResize = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f)
-    val PressReturn = spring<Float>(dampingRatio = 0.94f, stiffness = 560f)
+    // Interactive UI physics
+    val SpatialFast = spring<Float>(dampingRatio = 0.74f, stiffness = 460f)
+    val PanelResize = spring<Float>(dampingRatio = 0.82f, stiffness = 380f)
+    val SoftResize = spring<Float>(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = 360f)
+    val PressReturn = spring<Float>(dampingRatio = 0.66f, stiffness = 440f)
+    val TactilePress = spring<Float>(dampingRatio = 0.72f, stiffness = 500f)
+    val CardSwipeBack = spring<Float>(dampingRatio = 0.74f, stiffness = 360f)
 
-    // Reusable overlay / sheet transitions (exit faster than enter)
+    // Reusable overlay / sheet transitions
     fun <T> enterSpec(durationMillis: Int = TAB_SLIDE_MS) =
         tween<T>(durationMillis = durationMillis, easing = EaseOut)
 
-    fun <T> exitSpec(durationMillis: Int = OVERLAY_FADE_MS) =
+    fun <T> exitSpec(durationMillis: Int = COLLAPSE_DURATION_MS) =
         tween<T>(durationMillis = durationMillis, easing = EaseInCubic)
 }
 
