@@ -64,6 +64,13 @@ object HardenedWebSettings {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             webView.isForceDarkAllowed = false
         }
+        // On Android 13+, prefer ALGORITHMIC_DARKENING alone to avoid FORCE_DARK conflicts on dark sites with light iframes (e.g. Turnstile).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
+        ) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, enabled)
+            return
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
             WebSettingsCompat.setForceDark(
                 settings,
@@ -121,20 +128,41 @@ object HardenedWebSettings {
         return false
     }
 
+    fun isChallengeHost(host: String): Boolean {
+        val lower = host.lowercase()
+        if (lower.isBlank()) return false
+        return CHALLENGE_SUFFIXES.any { suffix ->
+            lower == suffix || lower.endsWith(".$suffix")
+        }
+    }
+
     fun isAuthOrChallengeHost(host: String): Boolean {
-        if (host.isBlank()) return false
-        return AUTH_CHALLENGE_SUFFIXES.any { suffix ->
-            host == suffix || host.endsWith(".$suffix")
+        val lower = host.lowercase()
+        if (lower.isBlank()) return false
+        if (isChallengeHost(lower)) return true
+        // Match regional Google Accounts redirects (e.g. accounts.google.ru/accounts/SetSID).
+        if (GOOGLE_ACCOUNTS_REGEX.matches(lower)) return true
+        return AUTH_SUFFIXES.any { suffix ->
+            lower == suffix || lower.endsWith(".$suffix")
         }
     }
 
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    private val AUTH_CHALLENGE_SUFFIXES = listOf(
+    private val GOOGLE_ACCOUNTS_REGEX = Regex("^accounts\\.google\\.[a-z.]+$")
+
+    private val CHALLENGE_SUFFIXES = listOf(
         "challenges.cloudflare.com",
         "turnstile.cloudflare.com",
         "static.cloudflareinsights.com",
+        "recaptcha.net",
+        "hcaptcha.com",
+        "arkoselabs.com",
+        "funcaptcha.com",
+    )
+
+    private val AUTH_SUFFIXES = listOf(
         "accounts.google.com",
         "apis.google.com",
         "oauth2.googleapis.com",
@@ -142,10 +170,6 @@ object HardenedWebSettings {
         "myaccount.google.com",
         "lh3.googleusercontent.com",
         "gstatic.com",
-        "recaptcha.net",
-        "hcaptcha.com",
-        "arkoselabs.com",
-        "funcaptcha.com",
         "appleid.apple.com",
     )
 }

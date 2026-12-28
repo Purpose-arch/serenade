@@ -1,6 +1,7 @@
 package dev.purpose.serenade.adblock
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.util.Base64
 import android.util.Log
 import android.webkit.WebResourceRequest
@@ -36,6 +37,7 @@ class AdblockManager(context: Context) {
     private val snapshotFile = File(appContext.filesDir, "adblock/engine.dat")
     private val initialized = AtomicBoolean(false)
     private val json = Json { ignoreUnknownKeys = true }
+    private val debugLog = (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     @Volatile
     var enabled: Boolean = true
@@ -116,6 +118,11 @@ class AdblockManager(context: Context) {
             requestType = type,
         ) ?: return null
 
+        if (debugLog) {
+            val kind = if (verdict.startsWith("data:")) "REDIRECT" else "BLOCK"
+            Log.w(TAG, "$kind type=$type method=${method.ifBlank { "GET" }} url=$url source=$sourceUrl")
+        }
+
         return when {
             verdict.startsWith("data:") -> {
                 val meta = verdict.substringAfter("data:").substringBefore(",")
@@ -156,8 +163,15 @@ class AdblockManager(context: Context) {
         if (!enabled || !AdblockNativeBridge.isLibraryLoaded) return CosmeticResources()
         if (!url.startsWith("http://") && !url.startsWith("https://")) return CosmeticResources()
         val raw = AdblockNativeBridge.nativeCosmeticResources(url) ?: return CosmeticResources()
-        return runCatching { json.decodeFromString<CosmeticResources>(raw) }
+        val parsed = runCatching { json.decodeFromString<CosmeticResources>(raw) }
             .getOrDefault(CosmeticResources())
+        if (debugLog && (parsed.hideSelectors.isNotEmpty() || parsed.injectedScript.isNotBlank())) {
+            Log.i(
+                TAG,
+                "COSMETIC url=$url selectors=${parsed.hideSelectors.size} generichide=${parsed.generichide} scriptLen=${parsed.injectedScript.length}",
+            )
+        }
+        return parsed
     }
 
     fun buildCosmeticCss(url: String): String {
