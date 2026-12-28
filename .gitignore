@@ -52,6 +52,7 @@ task.md
 # Bundled downloaded filter snapshots (optional local cache)
 .cache/
 qa_logs/
+catch_crashes.sh
 
 # OS / Misc
 .DS_Store

@@ -24,7 +24,13 @@ object EngineBootstrap {
 
     fun warmUp(context: Context) {
         val appContext = context.applicationContext
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.STARTUP_FEATURE_SET_DIRECTORY_BASE_PATHS) ||
+        val startupSupported = runCatching {
+            WebViewFeature.isStartupFeatureSupported(
+                appContext,
+                WebViewFeature.STARTUP_FEATURE_SET_DIRECTORY_BASE_PATHS,
+            )
+        }.getOrDefault(false)
+        if (startupSupported ||
             WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
         ) {
             runCatching {
@@ -37,7 +43,14 @@ object EngineBootstrap {
     }
 
     fun inspectCapabilities(context: Context): EngineCapabilitySnapshot {
-        val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(context) }.getOrNull()
+        val appContext = context.applicationContext
+        val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull()
+        val startupAsync = runCatching {
+            WebViewFeature.isStartupFeatureSupported(
+                appContext,
+                WebViewFeature.STARTUP_FEATURE_SET_DIRECTORY_BASE_PATHS,
+            )
+        }.getOrDefault(false)
         return EngineCapabilitySnapshot(
             webViewVersion = pkg?.versionName ?: "unknown",
             sdkInt = Build.VERSION.SDK_INT,
@@ -48,7 +61,7 @@ object EngineBootstrap {
             serviceWorkerCompat = WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE),
             audioMute = WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO),
             bfCache = WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE),
-            startupAsync = WebViewFeature.isFeatureSupported(WebViewFeature.STARTUP_FEATURE_SET_DIRECTORY_BASE_PATHS),
+            startupAsync = startupAsync,
         )
     }
 

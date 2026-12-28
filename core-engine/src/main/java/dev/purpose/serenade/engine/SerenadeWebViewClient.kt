@@ -33,6 +33,8 @@ class SerenadeWebViewClient(
     private val onRenderCrash: (tabId: String) -> Unit,
 ) : WebViewClient() {
 
+    @Volatile
+    private var currentPageUrl: String = ""
     private var lastUpgradedHttpUrl: String? = null
     private val dominantColorJs by lazy { EngineBootstrap.loadJsAsset(context, "dominant_color.js") }
     private val pipHookJs by lazy { EngineBootstrap.loadJsAsset(context, "rutube_pip_hook.js") }
@@ -51,7 +53,7 @@ class SerenadeWebViewClient(
                 "<p style='color:#9ca3af;'>домен найден в локальном списке фишинга</p></body></html>"
             return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray()))
         }
-        return adblockManager.intercept(request, sourceUrl = view.url ?: reqUrl)
+        return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { reqUrl })
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -74,7 +76,7 @@ class SerenadeWebViewClient(
         if (scheme !in setOf("http", "https", "about", "data", "blob", "serenade")) {
             val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val appLabel = uri.scheme ?: "app"
-            if (intent.resolveActivity(context.packageManager) != null) {
+            if (runCatching { intent.resolveActivity(context.packageManager) }.getOrNull() != null) {
                 onExternalAppIntent(appLabel, intent)
             }
             return true
@@ -96,8 +98,9 @@ class SerenadeWebViewClient(
         val intent = runCatching {
             Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME)
         }.getOrNull() ?: return true
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-        val resolved = intent.resolveActivity(context.packageManager)
+        val resolved = runCatching { intent.resolveActivity(context.packageManager) }.getOrNull()
         if (resolved != null) {
             val label = intent.`package`?.substringAfterLast('.') ?: "приложении"
             onExternalAppIntent(label, intent)
@@ -111,16 +114,19 @@ class SerenadeWebViewClient(
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        currentPageUrl = url
         onPageStartedCallback(url)
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
+        currentPageUrl = url
         injectCoreScripts(view, url)
         view.postDelayed({ sampleTopColor(view) }, 120L)
     }
 
     override fun onPageFinished(view: WebView, url: String) {
+        currentPageUrl = url
         injectCoreScripts(view, url)
         sampleTopColor(view)
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())

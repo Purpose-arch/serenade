@@ -118,9 +118,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         EngineBootstrap.warmUp(application)
-        adblockManager.initialize()
         adblockManager.installServiceWorkerInterceptor()
-        viewModelScope.launch {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            adblockManager.initialize()
             repository.ensureDefaultFilterLists()
             FilterUpdateWorker.schedulePeriodic(application)
         }
@@ -474,7 +474,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         showToast(
             message = "открыть в $label?",
             actionLabel = "открыть",
-            onAction = { runCatching { getApplication<Application>().startActivity(intent) } },
+            onAction = {
+                runCatching {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    getApplication<Application>().startActivity(intent)
+                }
+            },
         )
     }
 

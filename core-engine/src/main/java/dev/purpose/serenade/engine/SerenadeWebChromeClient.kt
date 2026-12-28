@@ -151,7 +151,7 @@ class SerenadeWebChromeClient(
         temp.webViewClient = object : android.webkit.WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, req: android.webkit.WebResourceRequest): Boolean {
                 onOpenNewTabUrl(req.url.toString())
-                temp.destroy()
+                temp.post { runCatching { temp.destroy() } }
                 return true
             }
         }

@@ -79,7 +79,13 @@ class MainActivity : ComponentActivity() {
                         onRequestFileChooser = { callback, _ ->
                             fileUploadCallback?.onReceiveValue(null)
                             fileUploadCallback = callback
-                            filePickerLauncher.launch(arrayOf("*/*"))
+                            runCatching {
+                                filePickerLauncher.launch(arrayOf("*/*"))
+                            }.onFailure {
+                                fileUploadCallback?.onReceiveValue(null)
+                                fileUploadCallback = null
+                                return@BrowserScreen false
+                            }
                             true
                         },
                     )
