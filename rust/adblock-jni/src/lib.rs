@@ -48,7 +48,7 @@ fn build_empty_engine_from_snapshot(path: &Path) -> Option<Engine> {
     if bytes.is_empty() {
         return None;
     }
-    let mut engine = Engine::new(true);
+    let mut engine = Engine::new_with_filter_set(FilterSet::new(false));
     if engine.deserialize(&bytes).is_ok() {
         Some(engine)
     } else {
@@ -101,7 +101,7 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
         }
     }
 
-    let mut engine = Engine::from_filter_set(filter_set, true);
+    let mut engine = Engine::new_with_filter_set(filter_set);
 
     if !resources_json.is_null() {
         if let Some(json_str) = read_jstring(&mut env, &resources_json) {
@@ -156,12 +156,13 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     let source_str = read_jstring(&mut env, &source_url).unwrap_or_default();
     let type_str = read_jstring(&mut env, &request_type).unwrap_or_else(|| "other".to_string());
 
-    let Ok(request) = Request::new(&url_str, &source_str, &type_str) else {
+    let Ok(request) = Request::new(&url_str, &source_str, &type_str, "GET") else {
         return std::ptr::null_mut();
     };
 
     let result = engine.check_network_request(&request);
-    if result.matched {
+    let is_blocked = result.filter.is_some() && (result.exception.is_none() || result.important);
+    if is_blocked {
         BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
         if let Some(redirect) = result.redirect {
             return to_jstring(&mut env, &redirect);

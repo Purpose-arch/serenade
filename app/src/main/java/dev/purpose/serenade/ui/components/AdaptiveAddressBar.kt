@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -65,6 +66,7 @@ import kotlin.math.abs
  * - Separate 42.dp circular `⋯` button (48.dp touch target) reporting `boundsInRoot()` for Prism Morph menu.
  * - Bare-style gestures: swipe left/right (switch tabs), swipe toward center (Depth Stack), long-tap (quick actions).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AdaptiveAddressBar(
     domain: String,

@@ -24,7 +24,7 @@ object EngineBootstrap {
 
     fun warmUp(context: Context) {
         val appContext = context.applicationContext
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.STARTUP_FEATURE_SET_DIRECTORY_BASE_PATH) ||
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.STARTUP_FEATURE_SET_DIRECTORY_BASE_PATHS) ||
             WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
         ) {
             runCatching {
@@ -48,7 +48,7 @@ object EngineBootstrap {
             serviceWorkerCompat = WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE),
             audioMute = WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO),
             bfCache = WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE),
-            startupAsync = WebViewFeature.isFeatureSupported(WebViewFeature.STARTUP_FEATURE_SET_DIRECTORY_BASE_PATH),
+            startupAsync = WebViewFeature.isFeatureSupported(WebViewFeature.STARTUP_FEATURE_SET_DIRECTORY_BASE_PATHS),
         )
     }
 

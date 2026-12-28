@@ -115,7 +115,7 @@ class DockSpring(
         isRunning = false
     }
 
-    fun setVelocity(v: Float) {
+    fun updateVelocity(v: Float) {
         velocity = v
         if (abs(v) > velocityTolerance) isRunning = true
     }

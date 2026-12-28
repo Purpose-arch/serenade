@@ -2,6 +2,7 @@ package dev.purpose.serenade.design.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.getValue
@@ -118,7 +119,7 @@ fun Modifier.sereneTactileCapsule(
                     glowIntensity = 0f
                     if (!reducedMotion) {
                         scope.launch { scale.animateTo(1f, SereneMotion.PressReturn) }
-                        scope.launch { stretchOffset.animateTo(Offset.Zero, SereneMotion.PressReturn) }
+                        scope.launch { stretchOffset.animateTo(Offset.Zero, spring(dampingRatio = 0.72f, stiffness = 420f)) }
                     }
                 }
             }

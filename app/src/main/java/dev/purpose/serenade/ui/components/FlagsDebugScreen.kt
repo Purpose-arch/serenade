@@ -80,19 +80,19 @@ fun FlagsDebugScreen(
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(SereneTokens.GroupGap)) {
             item { SereneSectionHeader("engine") }
-            item { SereneGroupRow(0, 4, "webview version", caps.webViewVersion) }
-            item { SereneGroupRow(1, 4, "android api", caps.sdkInt.toString()) }
-            item { SereneGroupRow(2, 4, "lru live webviews", "$liveWebViews / 4") }
-            item { SereneGroupRow(3, 4, "adblock-rust stats", statsJson) }
+            item { SereneGroupRow(0, 4, "webview version", subtitle = caps.webViewVersion) }
+            item { SereneGroupRow(1, 4, "android api", subtitle = caps.sdkInt.toString()) }
+            item { SereneGroupRow(2, 4, "lru live webviews", subtitle = "$liveWebViews / 4") }
+            item { SereneGroupRow(3, 4, "adblock-rust stats", subtitle = statsJson) }
 
             item { Spacer(Modifier.height(10.dp)) }
             item { SereneSectionHeader("capabilities") }
-            item { SereneGroupRow(0, 6, "multi_profile", caps.multiProfile.toString()) }
-            item { SereneGroupRow(1, 6, "algorithmic_darkening", caps.algorithmicDarkening.toString()) }
-            item { SereneGroupRow(2, 6, "document_start_script", caps.documentStartScript.toString()) }
-            item { SereneGroupRow(3, 6, "service_worker_compat", caps.serviceWorkerCompat.toString()) }
-            item { SereneGroupRow(4, 6, "mute_audio", caps.audioMute.toString()) }
-            item { SereneGroupRow(5, 6, "back_forward_cache", caps.bfCache.toString()) }
+            item { SereneGroupRow(0, 6, "multi_profile", subtitle = caps.multiProfile.toString()) }
+            item { SereneGroupRow(1, 6, "algorithmic_darkening", subtitle = caps.algorithmicDarkening.toString()) }
+            item { SereneGroupRow(2, 6, "document_start_script", subtitle = caps.documentStartScript.toString()) }
+            item { SereneGroupRow(3, 6, "service_worker_compat", subtitle = caps.serviceWorkerCompat.toString()) }
+            item { SereneGroupRow(4, 6, "mute_audio", subtitle = caps.audioMute.toString()) }
+            item { SereneGroupRow(5, 6, "back_forward_cache", subtitle = caps.bfCache.toString()) }
 
             item { Spacer(Modifier.height(10.dp)) }
             item { SereneSectionHeader("experimental toggles") }

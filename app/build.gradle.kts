@@ -7,14 +7,14 @@ plugins {
 
 android {
     namespace = "dev.purpose.serenade"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-beta.1"
+        versionCode = 2
+        versionName = "0.1.0-beta.2"
 
         ndk {
             abiFilters += "arm64-v8a"

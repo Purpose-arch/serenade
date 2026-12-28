@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "dev.purpose.serenade.engine"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 24

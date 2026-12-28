@@ -187,8 +187,9 @@ fun BrowserScreen(
                                         viewModel.enqueueDownload(url, fileName, mimeType, userAgent)
                                     }
                                 }
-                                if (activeTab.savedState != null) {
-                                    webView.restoreState(activeTab.savedState)
+                                val saved = activeTab.savedState
+                                if (saved != null) {
+                                    webView.restoreState(saved)
                                 } else {
                                     webView.loadUrl(activeTab.url)
                                 }
