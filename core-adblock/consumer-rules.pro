@@ -1,0 +1,2 @@
+-keep class dev.purpose.serenade.adblock.AdblockNativeBridge { *; }
+-keep class dev.purpose.serenade.adblock.FilterUpdateWorker { *; }

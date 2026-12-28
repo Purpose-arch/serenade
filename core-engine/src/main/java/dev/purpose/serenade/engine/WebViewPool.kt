@@ -1,0 +1,137 @@
+package dev.purpose.serenade.engine
+
+import android.app.Activity
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.os.Bundle
+import android.util.Log
+import android.webkit.WebView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+
+/**
+ * LRU-4 live WebView pool with strict leak-free `MutableContextWrapper` context swapping.
+ * - Never holds an Activity reference inside pooled/hibernated WebViews.
+ * - Never calls process-wide `pauseTimers()` (would freeze active Media3 / PiP tabs!).
+ * - Supports 1 simple private tab via `androidx.webkit` `MULTI_PROFILE` with full wipe on close.
+ */
+class WebViewPool(
+    context: Context,
+    private val maxLiveCount: Int = MAX_LIVE_WEBVIEWS,
+) {
+    private val appContext = context.applicationContext
+    private val pool = LinkedHashMap<String, Entry>(maxLiveCount + 1, 0.75f, true)
+
+    private data class Entry(
+        val wrapper: MutableContextWrapper,
+        val webView: WebView,
+        val isPrivate: Boolean,
+    )
+
+    fun getExisting(tabId: String): WebView? = pool[tabId]?.webView
+
+    fun getOrCreate(
+        tabId: String,
+        isPrivate: Boolean,
+        configure: (WebView) -> Unit,
+    ): WebView {
+        pool[tabId]?.let { return it.webView }
+
+        val wrapper = MutableContextWrapper(appContext)
+        val webView = WebView(wrapper)
+        if (isPrivate && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            runCatching {
+                WebViewCompat.setProfile(webView, PRIVATE_PROFILE_NAME)
+            }.onFailure { err ->
+                Log.w(TAG, "MULTI_PROFILE setProfile warning: ${err.message}")
+            }
+        }
+        configure(webView)
+        pool[tabId] = Entry(wrapper, webView, isPrivate)
+        return webView
+    }
+
+    fun attachToActivity(tabId: String, activity: Activity) {
+        val entry = pool[tabId] ?: return
+        entry.wrapper.baseContext = activity
+        entry.webView.onResume()
+    }
+
+    fun detachFromActivity(tabId: String, keepAliveForMedia: Boolean) {
+        val entry = pool[tabId] ?: return
+        entry.wrapper.baseContext = appContext
+        if (!keepAliveForMedia) {
+            entry.webView.onPause()
+        }
+    }
+
+    /**
+     * Hibernates least-recently-used tabs beyond [maxLiveCount], returning saved state Bundles.
+     */
+    fun trimToLru(activeTabId: String, protectTabIds: Set<String>): Map<String, Bundle> {
+        val saved = mutableMapOf<String, Bundle>()
+        val iterator = pool.entries.iterator()
+        while (pool.size > maxLiveCount && iterator.hasNext()) {
+            val (id, entry) = iterator.next()
+            if (id == activeTabId || id in protectTabIds) continue
+            val bundle = Bundle()
+            runCatching {
+                entry.webView.saveState(bundle)
+                entry.wrapper.baseContext = appContext
+                entry.webView.stopLoading()
+                entry.webView.destroy()
+            }.onFailure { err ->
+                Log.w(TAG, "Error hibernating tab $id: ${err.message}")
+            }
+            saved[id] = bundle
+            iterator.remove()
+        }
+        return saved
+    }
+
+    fun destroyTab(tabId: String, isPrivate: Boolean) {
+        val entry = pool.remove(tabId)
+        if (entry != null) {
+            runCatching {
+                entry.wrapper.baseContext = appContext
+                entry.webView.stopLoading()
+                entry.webView.loadUrl("about:blank")
+                entry.webView.destroy()
+            }
+        }
+        if (isPrivate) {
+            wipePrivateProfile()
+        }
+    }
+
+    fun wipePrivateProfile() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        runCatching {
+            val store = ProfileStore.getInstance()
+            val profile = store.getProfile(PRIVATE_PROFILE_NAME) ?: return
+            profile.cookieManager.removeAllCookies(null)
+            profile.webStorage.deleteAllData()
+            store.deleteProfile(PRIVATE_PROFILE_NAME)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed wiping private profile: ${err.message}")
+        }
+    }
+
+    fun liveCount(): Int = pool.size
+
+    fun setAudioMuted(tabId: String, muted: Boolean) {
+        val webView = pool[tabId]?.webView ?: return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
+            runCatching {
+                WebViewCompat.setAudioMuted(webView, muted)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "serenade.pool"
+        const val MAX_LIVE_WEBVIEWS = 4
+        const val PRIVATE_PROFILE_NAME = "serenade_private_tab"
+    }
+}

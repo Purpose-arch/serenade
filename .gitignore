@@ -1,0 +1,63 @@
+# Gradle / Android
+.gradle/
+build/
+*/build/
+app/build/
+app/.cxx/
+.cxx/
+local.properties
+*.iml
+/.idea/
+.idea/
+captures/
+.externalNativeBuild/
+.navigation/
+output.json
+dist/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Signing / Secrets
+*.jks
+*.keystore
+*.b64
+keystore.properties
+google-services.json
+.env
+.env.*
+
+# Rust / cargo-ndk
+rust/**/target/
+target/
+**/src/main/jniLibs/arm64-v8a/libadblock_jni.so
+**/src/main/jniLibs/armeabi-v7a/libadblock_jni.so
+**/src/main/jniLibs/x86_64/libadblock_jni.so
+app/libs/*.aar
+app/libs/*.aar.bak
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Internal planning / specs (not for public repo)
+TASKS.md
+SERENADE_MASTER_SPEC.md
+task.md
+.gemini/
+.claude/
+
+# Bundled downloaded filter snapshots (optional local cache)
+.cache/
+qa_logs/
+
+# OS / Misc
+.DS_Store
+Thumbs.db
+*.swp
+*~
+*.log
+*.bak
+*.orig

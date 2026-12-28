@@ -1,0 +1,35 @@
+<resources>
+    <string name="app_name">serenade</string>
+    <string name="search_or_url">search or address</string>
+    <string name="share">share</string>
+    <string name="desktop_site">desktop site</string>
+    <string name="dark_mode">dark mode</string>
+    <string name="bookmarks">bookmarks</string>
+    <string name="history">history</string>
+    <string name="downloads">downloads</string>
+    <string name="settings">settings</string>
+    <string name="archive">archive</string>
+    <string name="private_tab">private</string>
+    <string name="closed_undo">closed</string>
+    <string name="undo">undo</string>
+    <string name="clear">clear</string>
+    <string name="empty_list">nothing here yet</string>
+    <string name="paste_and_go">paste &amp; go</string>
+    <string name="copy">copy</string>
+    <string name="paste">paste</string>
+    <string name="open_in_app">open in %1$s?</string>
+    <string name="open">open</string>
+    <string name="cancel">cancel</string>
+    <string name="ok">ok</string>
+    <string name="allow">allow</string>
+    <string name="deny">deny</string>
+    <string name="back">back</string>
+    <string name="proceed_once">continue once</string>
+    <string name="insecure_connection">insecure connection</string>
+    <string name="https_fallback">site has no https</string>
+    <string name="open_http">open http?</string>
+    <string name="tab_crashed">page crashed</string>
+    <string name="reload">reload</string>
+    <string name="pip_no_video">no video found</string>
+    <string name="update_available">update %1$s</string>
+</resources>
