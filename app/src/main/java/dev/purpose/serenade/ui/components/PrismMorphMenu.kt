@@ -1,11 +1,6 @@
 package dev.purpose.serenade.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,30 +16,43 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.R
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
-import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.PrismPopupPhysics
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.sereneGlass
 
 /**
- * Menu popover (`⋯`) with FlClash droplet/spring enter & exit transitions.
+ * Analytic liquid-droplet menu popover (`⋯`):
+ * - Opens by morphing smoothly out of the `⋯` circle's `boundsInRoot()`.
+ * - Waits for layout measurement so there is zero frame-1 jump from `(0, 0)`.
+ * - Closes by retracting smoothly back into the `⋯` circle before unmounting.
  */
 @Composable
 fun PrismMorphMenu(
@@ -63,134 +71,210 @@ fun PrismMorphMenu(
     onShare: () -> Unit,
     onToggleDesktop: () -> Unit,
     onToggleDarkMode: () -> Unit,
+    onOpenTabs: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val palette = LocalSerenePalette.current
-    Box(modifier = Modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(tween(SereneMotion.OVERLAY_FADE_MS, easing = SereneMotion.EaseOut)),
-            exit = fadeOut(tween(SereneMotion.STATE_DURATION_MS, easing = SereneMotion.EaseInCubic)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.34f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
-            )
-        }
+    val density = LocalDensity.current.density
+    var isRendered by remember { mutableStateOf(visible) }
+    var isClosing by remember { mutableStateOf(false) }
+    var animTimeS by remember { mutableDoubleStateOf(0.0) }
+    var hasMeasuredCard by remember { mutableStateOf(false) }
+    var cardRect by remember { mutableStateOf(Rect(0f, 0f, 248f * density, 420f * density)) }
+    var lastOpenFrame by remember { mutableStateOf<PrismPopupPhysics.MorphFrameState?>(null) }
 
-        AnimatedVisibility(
-            visible = visible,
+    BackHandler(enabled = visible) {
+        onDismiss()
+    }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            isRendered = true
+            isClosing = false
+            hasMeasuredCard = false
+            animTimeS = 0.0
+            withFrameNanos { }
+            val startNanos = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                val elapsed = (now - startNanos) / 1_000_000_000.0
+                animTimeS = elapsed
+                if (elapsed >= PrismPopupPhysics.OPEN_DURATION_S + 0.06) break
+            }
+        } else if (isRendered) {
+            isClosing = true
+            animTimeS = 0.0
+            val startNanos = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                val elapsed = (now - startNanos) / 1_000_000_000.0
+                animTimeS = elapsed
+                if (elapsed >= PrismPopupPhysics.DISMISS_DURATION_S + 0.02) break
+            }
+            isRendered = false
+            isClosing = false
+            hasMeasuredCard = false
+            lastOpenFrame = null
+        }
+    }
+
+    if (!isRendered) return
+
+    val palette = LocalSerenePalette.current
+    val cardRadiusPx = 24f * density
+    val frame = if (!isClosing) {
+        PrismPopupPhysics.computeOpenFrame(
+            timeS = animTimeS,
+            card = cardRect,
+            anchor = anchorRect,
+            cardRadiusPx = cardRadiusPx,
+            density = density,
+        ).also { lastOpenFrame = it }
+    } else {
+        PrismPopupPhysics.computeReturnFrame(
+            timeS = animTimeS,
+            card = cardRect,
+            anchor = anchorRect,
+            cardRadiusPx = cardRadiusPx,
+            density = density,
+            startOpening = lastOpenFrame,
+        )
+    }
+
+    val safeCardW = cardRect.width.coerceAtLeast(1f)
+    val safeCardH = cardRect.height.coerceAtLeast(1f)
+    val morphShape = RoundedCornerShape(
+        (frame.radiusPx / density).coerceIn(10f, 32f).dp,
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = if (hasMeasuredCard) frame.scrimAlpha.coerceIn(0f, 1f) else 0f }
+            .background(Color.Black.copy(alpha = 0.34f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+    ) {
+        Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = 56.dp, end = 12.dp),
-            enter = scaleIn(
-                animationSpec = SereneMotion.SearchOpenSpring,
-                initialScale = 0.72f,
-                transformOrigin = TransformOrigin(0.92f, 0.04f),
-            ) + fadeIn(
-                animationSpec = tween(SereneMotion.STATE_DURATION_MS, easing = SereneMotion.EaseOut),
-            ),
-            exit = scaleOut(
-                animationSpec = SereneMotion.SearchCloseSpring,
-                targetScale = 0.78f,
-                transformOrigin = TransformOrigin(0.92f, 0.04f),
-            ) + fadeOut(
-                animationSpec = tween(SereneMotion.STATE_DURATION_MS, easing = SereneMotion.EaseInCubic),
-            ),
+                .padding(top = 56.dp, end = 12.dp)
+                .width(248.dp)
+                .onGloballyPositioned { coords ->
+                    val b = coords.localToRoot(Offset.Zero)
+                    cardRect = Rect(
+                        left = b.x,
+                        top = b.y,
+                        right = b.x + coords.size.width,
+                        bottom = b.y + coords.size.height,
+                    )
+                    hasMeasuredCard = true
+                }
+                .graphicsLayer {
+                    if (!hasMeasuredCard) {
+                        alpha = 0f
+                        return@graphicsLayer
+                    }
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    translationX = frame.platter.center.x - cardRect.center.x
+                    translationY = frame.platter.center.y - cardRect.center.y
+                    scaleX = (frame.platter.width / safeCardW).coerceIn(0.18f, 1.08f)
+                    scaleY = (frame.platter.height / safeCardH).coerceIn(0.18f, 1.08f)
+                    alpha = frame.fillAlpha.coerceIn(0f, 1f)
+                }
+                .sereneGlass(
+                    shape = morphShape,
+                    fillColor = palette.surfaceElevated.copy(alpha = 0.94f),
+                    rimTop = palette.rimTop,
+                    rimBottom = palette.rimBottom,
+                    rimWidth = 0.8.dp,
+                    specularTopAlpha = 0.12f,
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .width(248.dp)
-                    .sereneGlass(
-                        shape = SereneShapes.Outer,
-                        fillColor = palette.surfaceElevated.copy(alpha = 0.94f),
-                        rimTop = palette.rimTop,
-                        rimBottom = palette.rimBottom,
-                        rimWidth = 0.8.dp,
-                        specularTopAlpha = 0.12f,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(12.dp),
+            Column(
+                modifier = Modifier.graphicsLayer {
+                    alpha = if (hasMeasuredCard) frame.contentAlpha.coerceIn(0f, 1f) else 0f
+                },
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        PrismIconAction(SerenadeIcons.Back, canGoBack, Modifier.weight(1f)) {
-                            onBack()
-                            onDismiss()
-                        }
-                        PrismIconAction(SerenadeIcons.Forward, canGoForward, Modifier.weight(1f)) {
-                            onForward()
-                            onDismiss()
-                        }
-                        PrismIconAction(SerenadeIcons.Reload, true, Modifier.weight(1f)) {
-                            onReload()
-                            onDismiss()
-                        }
-                        PrismIconAction(
-                            icon = if (isBookmarked) SerenadeIcons.BookmarkFilled else SerenadeIcons.Bookmark,
-                            enabled = true,
-                            modifier = Modifier.weight(1f),
-                            active = isBookmarked,
-                        ) {
-                            onToggleBookmark()
-                            onDismiss()
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    PrismMenuRow(SerenadeIcons.Share, stringResource(R.string.share)) {
-                        onShare()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PrismIconAction(SerenadeIcons.Back, canGoBack, Modifier.weight(1f)) {
+                        onBack()
                         onDismiss()
                     }
-                    PrismMenuRow(
-                        SerenadeIcons.Desktop,
-                        stringResource(R.string.desktop_site),
-                        checked = isDesktopMode,
-                    ) {
-                        onToggleDesktop()
+                    PrismIconAction(SerenadeIcons.Forward, canGoForward, Modifier.weight(1f)) {
+                        onForward()
                         onDismiss()
                     }
-                    PrismMenuRow(
-                        SerenadeIcons.DarkMode,
-                        stringResource(R.string.dark_mode),
-                        checked = isDarkModeOn,
-                    ) {
-                        onToggleDarkMode()
+                    PrismIconAction(SerenadeIcons.Reload, true, Modifier.weight(1f)) {
+                        onReload()
                         onDismiss()
                     }
+                    PrismIconAction(
+                        icon = if (isBookmarked) SerenadeIcons.BookmarkFilled else SerenadeIcons.Bookmark,
+                        enabled = true,
+                        modifier = Modifier.weight(1f),
+                        active = isBookmarked,
+                    ) {
+                        onToggleBookmark()
+                        onDismiss()
+                    }
+                }
 
-                    Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(6.dp))
 
-                    PrismMenuRow(SerenadeIcons.Bookmark, stringResource(R.string.bookmarks)) {
-                        onOpenBookmarks()
-                    }
-                    PrismMenuRow(SerenadeIcons.History, stringResource(R.string.history)) {
-                        onOpenHistory()
-                    }
-                    PrismMenuRow(SerenadeIcons.Downloads, stringResource(R.string.downloads)) {
-                        onOpenDownloads()
-                    }
-                    PrismMenuRow(SerenadeIcons.Settings, stringResource(R.string.settings)) {
-                        onOpenSettings()
-                    }
+                PrismMenuRow(SerenadeIcons.Copy, stringResource(R.string.tabs)) {
+                    onOpenTabs()
+                }
+                PrismMenuRow(SerenadeIcons.Share, stringResource(R.string.share)) {
+                    onShare()
+                    onDismiss()
+                }
+                PrismMenuRow(
+                    SerenadeIcons.Desktop,
+                    stringResource(R.string.desktop_site),
+                    checked = isDesktopMode,
+                ) {
+                    onToggleDesktop()
+                    onDismiss()
+                }
+                PrismMenuRow(
+                    SerenadeIcons.DarkMode,
+                    stringResource(R.string.dark_mode),
+                    checked = isDarkModeOn,
+                ) {
+                    onToggleDarkMode()
+                    onDismiss()
+                }
+
+                Spacer(Modifier.height(2.dp))
+
+                PrismMenuRow(SerenadeIcons.Bookmark, stringResource(R.string.bookmarks)) {
+                    onOpenBookmarks()
+                }
+                PrismMenuRow(SerenadeIcons.History, stringResource(R.string.history)) {
+                    onOpenHistory()
+                }
+                PrismMenuRow(SerenadeIcons.Downloads, stringResource(R.string.downloads)) {
+                    onOpenDownloads()
+                }
+                PrismMenuRow(SerenadeIcons.Settings, stringResource(R.string.settings)) {
+                    onOpenSettings()
                 }
             }
         }

@@ -8,6 +8,7 @@
     <string name="history">history</string>
     <string name="downloads">downloads</string>
     <string name="settings">settings</string>
+    <string name="tabs">tabs</string>
     <string name="archive">archive</string>
     <string name="private_tab">private</string>
     <string name="closed_undo">closed</string>

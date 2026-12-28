@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.http.SslError
 import android.os.Build
 import android.util.Log
+import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
@@ -16,6 +17,7 @@ import android.webkit.WebViewClient
 import dev.purpose.serenade.adblock.AdblockManager
 import dev.purpose.serenade.data.search.SearchResolver
 import java.io.ByteArrayInputStream
+import org.json.JSONObject
 
 class SerenadeWebViewClient(
     private val context: Context,
@@ -36,6 +38,7 @@ class SerenadeWebViewClient(
     @Volatile
     private var currentPageUrl: String = ""
     private var lastUpgradedHttpUrl: String? = null
+    private var lastSslOrigin: String? = null
     private val dominantColorJs by lazy { EngineBootstrap.loadJsAsset(context, "dominant_color.js") }
     private val pipHookJs by lazy { EngineBootstrap.loadJsAsset(context, "rutube_pip_hook.js") }
     private val spaObserverJs by lazy { EngineBootstrap.loadJsAsset(context, "spa_observer.js") }
@@ -54,8 +57,8 @@ class SerenadeWebViewClient(
                 "<p style='color:#9ca3af;'>домен найден в локальном списке фишинга</p></body></html>"
             return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray()))
         }
-        // Never let adblock filter lists break Cloudflare Turnstile or Google Sign-In
-        if (isAuthOrChallengeHost(reqHost)) {
+        // Never let adblock filter lists break Cloudflare Turnstile, hCaptcha, reCAPTCHA or OAuth
+        if (HardenedWebSettings.isAuthOrChallengeUrl(reqUrl) || HardenedWebSettings.isAuthOrChallengeHost(reqHost)) {
             return null
         }
         return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { reqUrl })
@@ -65,9 +68,6 @@ class SerenadeWebViewClient(
         val uri = request.url ?: return false
         val url = uri.toString()
         val scheme = uri.scheme?.lowercase().orEmpty()
-
-        // Keep Google OAuth inside Serenade's WebView so site cookies, CSRF tokens,
-        // and session state match seamlessly (wv token is stripped in HardenedWebSettings).
 
         // Handle intent:// cleanly with fallback URL
         if (scheme == "intent") {
@@ -117,13 +117,24 @@ class SerenadeWebViewClient(
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         currentPageUrl = url
+        lastSslOrigin = null
+        if (HardenedWebSettings.isAuthOrChallengeUrl(url)) {
+            HardenedWebSettings.applyDarkening(view, false)
+        }
         onPageStartedCallback(url)
+        onHistoryStateChanged(view.canGoBack(), view.canGoForward())
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        super.doUpdateVisitedHistory(view, url, isReload)
+        currentPageUrl = url
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
         currentPageUrl = url
         injectCoreScripts(view, url)
+        onHistoryStateChanged(view.canGoBack(), view.canGoForward())
         view.postDelayed({ sampleTopColor(view) }, 120L)
     }
 
@@ -131,6 +142,9 @@ class SerenadeWebViewClient(
         currentPageUrl = url
         injectCoreScripts(view, url)
         sampleTopColor(view)
+        if (HardenedWebSettings.isAuthOrChallengeUrl(url)) {
+            runCatching { CookieManager.getInstance().flush() }
+        }
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
         onPageFinishedCallback(url, view.title.orEmpty())
     }
@@ -143,19 +157,20 @@ class SerenadeWebViewClient(
         if (blobHookJs.isNotBlank()) view.evaluateJavascript(blobHookJs, null)
         if (gmPolyfillJs.isNotBlank()) view.evaluateJavascript(gmPolyfillJs, null)
 
-        // Layer 3: Cosmetic CSS injection
-        val css = adblockManager.buildCosmeticCss(url)
-        if (css.isNotBlank()) {
-            val escaped = css.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "")
-            view.evaluateJavascript(
-                "(function(){var s=document.getElementById('__serenade_cosmetic');if(!s){s=document.createElement('style');s.id='__serenade_cosmetic';(document.head||document.documentElement).appendChild(s);}s.textContent='$escaped';})();",
-                null,
-            )
-        }
-        // Layer 4: uBO scriptlets via resource-assembler
-        val script = adblockManager.getCosmeticResources(url).injectedScript
-        if (script.isNotBlank()) {
-            view.evaluateJavascript(script, null)
+        // Single cosmetic resources lookup (avoid double Rust bridge call)
+        if (!HardenedWebSettings.isAuthOrChallengeUrl(url)) {
+            val resources = adblockManager.getCosmeticResources(url)
+            if (resources.hideSelectors.isNotEmpty()) {
+                val css = resources.hideSelectors.joinToString(",") + "{display:none!important;}"
+                val quotedCss = JSONObject.quote(css)
+                view.evaluateJavascript(
+                    "(function(){var s=document.getElementById('__serenade_cosmetic');if(!s){s=document.createElement('style');s.id='__serenade_cosmetic';(document.head||document.documentElement).appendChild(s);}s.textContent=$quotedCss;})();",
+                    null,
+                )
+            }
+            if (resources.injectedScript.isNotBlank()) {
+                view.evaluateJavascript(resources.injectedScript, null)
+            }
         }
     }
 
@@ -190,6 +205,11 @@ class SerenadeWebViewClient(
         error: SslError,
     ) {
         val origin = error.url ?: view.url.orEmpty()
+        if (origin.isNotBlank() && origin == lastSslOrigin) {
+            handler.cancel()
+            return
+        }
+        lastSslOrigin = origin
         val reason = when (error.primaryError) {
             SslError.SSL_EXPIRED -> "сертификат истёк"
             SslError.SSL_IDMISMATCH -> "несовпадение имени хоста"
@@ -202,10 +222,14 @@ class SerenadeWebViewClient(
                 origin = origin,
                 reason = reason,
                 onBack = {
+                    lastSslOrigin = null
                     handler.cancel()
                     if (view.canGoBack()) view.goBack()
                 },
-                onProceedOnce = { handler.proceed() },
+                onProceedOnce = {
+                    lastSslOrigin = null
+                    handler.proceed()
+                },
             ),
         )
     }
@@ -217,23 +241,7 @@ class SerenadeWebViewClient(
         return true
     }
 
-    private fun isAuthOrChallengeHost(host: String): Boolean {
-        if (host.isBlank()) return false
-        return AUTH_CHALLENGE_SUFFIXES.any { suffix ->
-            host == suffix || host.endsWith(".$suffix")
-        }
-    }
-
     companion object {
         private const val TAG = "serenade.wvc"
-        private val AUTH_CHALLENGE_SUFFIXES = listOf(
-            "challenges.cloudflare.com",
-            "turnstile.cloudflare.com",
-            "accounts.google.com",
-            "apis.google.com",
-            "oauth2.googleapis.com",
-            "gstatic.com",
-            "recaptcha.net",
-        )
     }
 }

@@ -1,6 +1,7 @@
 package dev.purpose.serenade.engine
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebSettings
@@ -10,8 +11,8 @@ import androidx.webkit.WebViewFeature
 
 /**
  * Security-hardened WebSettings baseline per SERENADE_MASTER_SPEC Section 11.1.
- * Disables file/content access, mixed content, and Google Safe Browsing (replaced
- * by local phishing list in `core-adblock`).
+ * Disables file/content access, mixed content, OEM Force Dark corruption, and
+ * Google Safe Browsing (replaced by local phishing list in `core-adblock`).
  */
 object HardenedWebSettings {
     @SuppressLint("SetJavaScriptEnabled")
@@ -51,16 +52,36 @@ object HardenedWebSettings {
             WebSettingsCompat.setSafeBrowsingEnabled(settings, false)
         }
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, darkeningEnabled)
-        }
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
-            WebSettingsCompat.setBackForwardCacheEnabled(settings, bfCacheEnabled)
-        }
-
+        applyDarkening(webView, darkeningEnabled)
+        applyBfCache(webView, bfCacheEnabled)
         applyDesktopMode(webView, desktopMode)
+        applyCookiePolicy(webView, blockThirdPartyCookies)
+    }
 
+    @Suppress("DEPRECATION")
+    fun applyDarkening(webView: WebView, enabled: Boolean) {
+        val settings = webView.settings
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            webView.isForceDarkAllowed = false
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            WebSettingsCompat.setForceDark(
+                settings,
+                if (enabled) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF,
+            )
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, enabled)
+        }
+    }
+
+    fun applyBfCache(webView: WebView, enabled: Boolean) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
+            WebSettingsCompat.setBackForwardCacheEnabled(webView.settings, enabled)
+        }
+    }
+
+    fun applyCookiePolicy(webView: WebView, blockThirdPartyCookies: Boolean) {
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(webView, !blockThirdPartyCookies)
@@ -79,9 +100,52 @@ object HardenedWebSettings {
                 .replace("; wv)", ")")
                 .replace("; wv;", ";")
                 .replace(" wv ", " ")
+                .replace(Regex("\\sVersion/\\d+\\.\\d+"), "")
+        }
+    }
+
+    fun isAuthOrChallengeUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase().orEmpty()
+        if (isAuthOrChallengeHost(host)) return true
+        val path = uri.path?.lowercase().orEmpty()
+        if ((host == "google.com" || host.endsWith(".google.com")) &&
+            (path.startsWith("/recaptcha") || path.startsWith("/o/oauth2") || path.startsWith("/signin"))
+        ) {
+            return true
+        }
+        if (path.contains("cdn-cgi/challenge-platform") || path.contains("turnstile")) {
+            return true
+        }
+        return false
+    }
+
+    fun isAuthOrChallengeHost(host: String): Boolean {
+        if (host.isBlank()) return false
+        return AUTH_CHALLENGE_SUFFIXES.any { suffix ->
+            host == suffix || host.endsWith(".$suffix")
         }
     }
 
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    private val AUTH_CHALLENGE_SUFFIXES = listOf(
+        "challenges.cloudflare.com",
+        "turnstile.cloudflare.com",
+        "static.cloudflareinsights.com",
+        "accounts.google.com",
+        "apis.google.com",
+        "oauth2.googleapis.com",
+        "consent.google.com",
+        "myaccount.google.com",
+        "lh3.googleusercontent.com",
+        "gstatic.com",
+        "recaptcha.net",
+        "hcaptcha.com",
+        "arkoselabs.com",
+        "funcaptcha.com",
+        "appleid.apple.com",
+    )
 }

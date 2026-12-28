@@ -1,6 +1,11 @@
 package dev.purpose.serenade.ui.components
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,22 +31,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -54,10 +57,12 @@ import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.DockSpring
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneDockPhysics
+import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.sereneGlass
 import dev.purpose.serenade.engine.BrowserTab
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -65,9 +70,9 @@ import kotlin.math.roundToInt
 /**
  * Tab Switcher D: 3D Scrollable Depth Stack.
  * - Continuous spring-driven `scrollPos` via `DockSpring` (read inside `graphicsLayer`).
- * - Haptic detent tick whenever focal card changes.
- * - Horizontal swipe-to-close with rotation & Undo pill.
- * - Bottom dock: [Archive + count] · [Private toggle] · [Circular icon-only + button (NO text!)].
+ * - Smooth spring snap-back on cancelled horizontal swipe-to-close.
+ * - Auto-clamps focal index whenever tabs are closed.
+ * - BackHandler & tap-outside dismiss.
  */
 @Composable
 fun DepthStackTabSwitcher(
@@ -85,6 +90,7 @@ fun DepthStackTabSwitcher(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
     val widthPx = with(LocalDensity.current) {
         LocalConfiguration.current.screenWidthDp.dp.toPx()
@@ -92,9 +98,31 @@ fun DepthStackTabSwitcher(
 
     val initialIdx = tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
     val scrollSpring = remember { DockSpring(initialIdx.toFloat()) }
+    val enterProgress = remember { Animatable(0f) }
+    val dragOffsetAnim = remember { Animatable(0f) }
     var lastHapticIdx by remember { mutableIntStateOf(initialIdx) }
     var draggingCardId by remember { mutableStateOf<String?>(null) }
-    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+
+    BackHandler(enabled = true) {
+        onDismiss()
+    }
+
+    LaunchedEffect(Unit) {
+        enterProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 300,
+                easing = SereneMotion.EaseOutCubic,
+            ),
+        )
+    }
+
+    LaunchedEffect(tabs.size) {
+        val maxIdx = (tabs.size - 1).coerceAtLeast(0).toFloat()
+        if (scrollSpring.target > maxIdx || scrollSpring.value > maxIdx) {
+            scrollSpring.springTo(maxIdx, SereneDockPhysics.StackSnapSpring)
+        }
+    }
 
     LaunchedEffect(Unit) {
         var lastNanos = withFrameNanos { it }
@@ -117,6 +145,11 @@ fun DepthStackTabSwitcher(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.94f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
             .pointerInput(tabs.size) {
                 var lockHorizontal: Boolean? = null
                 var activeDragTabId: String? = null
@@ -135,7 +168,7 @@ fun DepthStackTabSwitcher(
                         if (lockHorizontal == true && activeDragTabId != null) {
                             accX += drag.x
                             draggingCardId = activeDragTabId
-                            dragOffsetX = accX
+                            scope.launch { dragOffsetAnim.snapTo(accX) }
                             change.consume()
                         } else if (lockHorizontal == false) {
                             val maxIdx = (tabs.size - 1).coerceAtLeast(0).toFloat()
@@ -146,13 +179,32 @@ fun DepthStackTabSwitcher(
                         }
                     },
                     onDragEnd = {
-                        if (lockHorizontal == true && activeDragTabId != null) {
+                        val dragId = activeDragTabId
+                        if (lockHorizontal == true && dragId != null) {
                             if (abs(accX) > widthPx * 0.28f) {
                                 view.performSereneSegmentTick()
-                                onCloseTab(activeDragTabId!!)
+                                val targetX = if (accX >= 0f) widthPx * 1.15f else -widthPx * 1.15f
+                                scope.launch {
+                                    dragOffsetAnim.animateTo(
+                                        targetValue = targetX,
+                                        animationSpec = tween(180, easing = SereneMotion.EaseOutCubic),
+                                    )
+                                    onCloseTab(dragId)
+                                    draggingCardId = null
+                                    dragOffsetAnim.snapTo(0f)
+                                }
+                            } else {
+                                scope.launch {
+                                    dragOffsetAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium,
+                                        ),
+                                    )
+                                    draggingCardId = null
+                                }
                             }
-                            draggingCardId = null
-                            dragOffsetX = 0f
                         } else {
                             val maxIdx = (tabs.size - 1).coerceAtLeast(0)
                             val snap = scrollSpring.target.roundToInt().coerceIn(0, maxIdx).toFloat()
@@ -161,8 +213,16 @@ fun DepthStackTabSwitcher(
                         lockHorizontal = null
                     },
                     onDragCancel = {
-                        draggingCardId = null
-                        dragOffsetX = 0f
+                        scope.launch {
+                            dragOffsetAnim.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                            )
+                            draggingCardId = null
+                        }
                         lockHorizontal = null
                     },
                 )
@@ -177,35 +237,38 @@ fun DepthStackTabSwitcher(
             contentAlignment = Alignment.Center,
         ) {
             tabs.forEachIndexed { index, tab ->
-                val thumb = remember(tab.id) { thumbnailProvider(tab.id) }
+                val thumb = thumbnailProvider(tab.id)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(380.dp)
                         .graphicsLayer {
                             val d = scrollSpring.value - index
+                            val e = enterProgress.value
+                            val riseOffset = (1f - e) * 44f * density
                             cameraDistance = 12f * density
                             if (d >= 0f) {
-                                translationY = -d.pow(0.86f) * 58f * density
-                                val s = (1f - d * 0.068f).coerceAtLeast(0.72f)
+                                translationY = -d.pow(0.86f) * 58f * density * e + riseOffset
+                                val s = (1f - d * 0.068f * e).coerceAtLeast(0.72f)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = (d * 5.2f).coerceAtMost(18f)
-                                alpha = (1f - d * 0.22f).coerceAtLeast(0.18f)
+                                rotationX = (d * 5.2f * e).coerceAtMost(18f)
+                                alpha = (1f - d * 0.22f).coerceAtLeast(0.18f) * e
                             } else {
                                 val a = -d
-                                translationY = a * 265f * density
-                                val s = 1f + (a * 0.03f).coerceAtMost(0.05f)
+                                translationY = a * 265f * density * e + riseOffset
+                                val s = 1f + (a * 0.03f * e).coerceAtMost(0.05f)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = -(a * 4.5f).coerceAtMost(10f)
-                                alpha = (1f - a * 0.82f).coerceAtLeast(0f)
+                                rotationX = -(a * 4.5f * e).coerceAtMost(10f)
+                                alpha = (1f - a * 0.82f).coerceAtLeast(0f) * e
                             }
 
                             if (draggingCardId == tab.id) {
-                                translationX = dragOffsetX
-                                rotationZ = dragOffsetX * 0.045f
-                                alpha *= (1f - abs(dragOffsetX) / widthPx).coerceIn(0f, 1f)
+                                val ox = dragOffsetAnim.value
+                                translationX = ox
+                                rotationZ = ox * 0.045f
+                                alpha *= (1f - abs(ox) / widthPx).coerceIn(0f, 1f)
                             }
                         }
                         .clip(SereneShapes.Outer)
@@ -249,24 +312,33 @@ fun DepthStackTabSwitcher(
                                 modifier = Modifier.weight(1f),
                             )
                             if (tab.isAudioPlaying) {
-                                Icon(
-                                    imageVector = if (tab.isAudioMuted) SerenadeIcons.VolumeOff else SerenadeIcons.VolumeOn,
-                                    contentDescription = "mute",
-                                    tint = palette.textPrimary,
+                                Box(
                                     modifier = Modifier
-                                        .size(18.dp)
+                                        .size(36.dp)
                                         .clickable { onToggleMute(tab.id) },
-                                )
-                                Spacer(Modifier.width(10.dp))
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (tab.isAudioMuted) SerenadeIcons.VolumeOff else SerenadeIcons.VolumeOn,
+                                        contentDescription = "mute",
+                                        tint = palette.textPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
-                            Icon(
-                                imageVector = SerenadeIcons.Close,
-                                contentDescription = "close",
-                                tint = palette.textSecondary,
+                            Box(
                                 modifier = Modifier
-                                    .size(18.dp)
+                                    .size(36.dp)
                                     .clickable { onCloseTab(tab.id) },
-                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = SerenadeIcons.Close,
+                                    contentDescription = "close",
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
 
                         // Preview area
@@ -302,7 +374,12 @@ fun DepthStackTabSwitcher(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 18.dp),
+                .padding(horizontal = 24.dp, vertical = 18.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -357,7 +434,7 @@ fun DepthStackTabSwitcher(
                 )
             }
 
-            // Icon-only circular `+` button (NO "новая" text!)
+            // Icon-only circular `+` button
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -374,7 +451,7 @@ fun DepthStackTabSwitcher(
                 Icon(
                     imageVector = SerenadeIcons.Plus,
                     contentDescription = "new tab",
-                    tint = if (palette.isDark && palette.accent == Color(0xFFE5E7EB)) Color.Black else Color.White,
+                    tint = if (dev.purpose.serenade.design.components.AdaptiveColorUtils.isLightSurface(palette.accent)) Color.Black else Color.White,
                     modifier = Modifier.size(22.dp),
                 )
             }

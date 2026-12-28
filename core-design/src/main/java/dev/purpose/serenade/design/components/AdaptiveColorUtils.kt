@@ -17,7 +17,7 @@ object AdaptiveColorUtils {
             0.7152f * linearize(color.green) +
             0.0722f * linearize(color.blue)
 
-    fun isLightSurface(color: Color): Boolean = relativeLuminance(color) > 0.45f
+    fun isLightSurface(color: Color): Boolean = relativeLuminance(color) > 0.42f
 
     /**
      * Parses `#RRGGBB` safely. Returns null for empty/malformed/transparent inputs.
@@ -63,21 +63,21 @@ object AdaptiveColorUtils {
         return if (light) {
             AdaptiveBarColors(
                 background = barBackground,
-                ink = Color(0xFF141414),
-                secondaryInk = Color(0xFF52525B),
-                capsuleFill = Color.Black.copy(alpha = 0.06f),
-                capsuleRimTop = Color.Black.copy(alpha = 0.11f),
-                capsuleRimBottom = Color.Black.copy(alpha = 0.04f),
+                ink = Color(0xFF111113),
+                secondaryInk = Color(0xFF4B5563),
+                capsuleFill = Color.Black.copy(alpha = 0.065f),
+                capsuleRimTop = Color.Black.copy(alpha = 0.12f),
+                capsuleRimBottom = Color.Black.copy(alpha = 0.05f),
                 lightStatusBarIcons = true,
             )
         } else {
             AdaptiveBarColors(
                 background = barBackground,
-                ink = Color(0xFFE5E7EB),
-                secondaryInk = Color(0xFFA1A1AA),
-                capsuleFill = Color.White.copy(alpha = 0.08f),
-                capsuleRimTop = Color.White.copy(alpha = 0.14f),
-                capsuleRimBottom = Color.White.copy(alpha = 0.04f),
+                ink = Color(0xFFF3F4F6),
+                secondaryInk = Color(0xFFB3B8C2),
+                capsuleFill = Color.White.copy(alpha = 0.09f),
+                capsuleRimTop = Color.White.copy(alpha = 0.16f),
+                capsuleRimBottom = Color.White.copy(alpha = 0.05f),
                 lightStatusBarIcons = false,
             )
         }

@@ -275,7 +275,7 @@ fun SereneGlassSwitch(
         animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.80f, stiffness = 520f),
         label = "swW",
     )
-    val thumbFill = if (checked && palette.isDark && palette.accent == Color(0xFFE5E7EB)) {
+    val thumbFill = if (checked && AdaptiveColorUtils.isLightSurface(palette.accent)) {
         Color.Black
     } else {
         Color.White
@@ -358,7 +358,7 @@ fun SereneGlassCheckbox(
     val checkPath = remember { Path() }
     val segmentPath = remember { Path() }
     val pathMeasure = remember { PathMeasure() }
-    val markColor = if (palette.isDark && palette.accent == Color(0xFFE5E7EB)) Color.Black else Color.White
+    val markColor = if (AdaptiveColorUtils.isLightSurface(palette.accent)) Color.Black else Color.White
 
     Box(
         modifier = modifier
@@ -408,7 +408,7 @@ fun SereneGlassPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     containerColor: Color = LocalSerenePalette.current.accent,
-    contentColor: Color = if (LocalSerenePalette.current.isDark && containerColor == Color(0xFFE5E7EB)) {
+    contentColor: Color = if (AdaptiveColorUtils.isLightSurface(containerColor)) {
         Color.Black
     } else {
         Color.White

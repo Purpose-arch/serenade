@@ -31,7 +31,8 @@ class DownloadWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val url = inputData.getString(KEY_URL) ?: return@withContext Result.failure()
-        val fileName = inputData.getString(KEY_FILE_NAME) ?: "download.bin"
+        val rawName = inputData.getString(KEY_FILE_NAME) ?: "download.bin"
+        val fileName = sanitizeFileName(rawName)
         val mimeType = inputData.getString(KEY_MIME_TYPE) ?: "application/octet-stream"
         val downloadId = inputData.getLong(KEY_DOWNLOAD_ID, -1L)
         val userAgent = inputData.getString(KEY_USER_AGENT)
@@ -54,15 +55,14 @@ class DownloadWorker(
                 }
                 val body = response.body ?: return@use Result.failure()
                 val total = body.contentLength()
-                val savedUri = saveStream(fileName, mimeType, body.byteStream()) { bytes ->
+                val (savedUri, downloadedBytes) = saveStream(fileName, mimeType, body.byteStream()) { bytes ->
                     if (downloadId >= 0) {
-                        kotlinx.coroutines.runBlocking {
-                            repo.updateDownload(downloadId, bytes, total, "downloading")
-                        }
+                        repo.updateDownload(downloadId, bytes, total, "downloading")
                     }
                 }
                 if (downloadId >= 0) {
-                    repo.updateDownload(downloadId, total.coerceAtLeast(0), total, "completed", savedUri)
+                    val finalTotal = if (total > 0) total else downloadedBytes
+                    repo.updateDownload(downloadId, downloadedBytes, finalTotal, "completed", savedUri)
                 }
                 Result.success()
             }
@@ -72,12 +72,12 @@ class DownloadWorker(
         }.getOrDefault(Result.failure())
     }
 
-    private fun saveStream(
+    private suspend fun saveStream(
         fileName: String,
         mimeType: String,
         input: java.io.InputStream,
-        onProgress: (Long) -> Unit,
-    ): String? {
+        onProgress: suspend (Long) -> Unit,
+    ): Pair<String?, Long> {
         val buffer = ByteArray(16 * 1024)
         var totalRead = 0L
         var lastEmit = 0L
@@ -89,7 +89,7 @@ class DownloadWorker(
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             }
             val resolver = applicationContext.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null to 0L
             resolver.openOutputStream(uri)?.use { out ->
                 while (true) {
                     val read = input.read(buffer)
@@ -102,7 +102,7 @@ class DownloadWorker(
                     }
                 }
             }
-            return uri.toString()
+            return uri.toString() to totalRead
         } else {
             val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             dir.mkdirs()
@@ -119,9 +119,12 @@ class DownloadWorker(
                     }
                 }
             }
-            return file.toURI().toString()
+            return file.toURI().toString() to totalRead
         }
     }
+
+    private fun sanitizeFileName(raw: String): String =
+        raw.replace(Regex("[/\\\\:*?\"<>|\\u0000]"), "_").trim().ifBlank { "download.bin" }
 
     companion object {
         private const val TAG = "serenade.download"

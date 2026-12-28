@@ -148,14 +148,39 @@ class SerenadeWebChromeClient(
             return false
         }
         val temp = WebView(view.context)
-        temp.webViewClient = object : android.webkit.WebViewClient() {
-            override fun shouldOverrideUrlLoading(v: WebView, req: android.webkit.WebResourceRequest): Boolean {
-                onOpenNewTabUrl(req.url.toString())
-                temp.post { runCatching { temp.destroy() } }
-                return true
+        var handled = false
+        val destroyLater = Runnable {
+            if (!handled) {
+                handled = true
+                runCatching { temp.destroy() }
             }
         }
-        val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+        temp.postDelayed(destroyLater, 8_000L)
+        temp.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, req: android.webkit.WebResourceRequest): Boolean {
+                if (!handled) {
+                    handled = true
+                    temp.removeCallbacks(destroyLater)
+                    onOpenNewTabUrl(req.url.toString())
+                    temp.post { runCatching { temp.destroy() } }
+                }
+                return true
+            }
+
+            override fun onPageStarted(v: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (!handled && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    handled = true
+                    temp.removeCallbacks(destroyLater)
+                    onOpenNewTabUrl(url)
+                    temp.post { runCatching { temp.destroy() } }
+                }
+            }
+        }
+        val transport = resultMsg.obj as? WebView.WebViewTransport ?: run {
+            temp.removeCallbacks(destroyLater)
+            runCatching { temp.destroy() }
+            return false
+        }
         transport.webView = temp
         resultMsg.sendToTarget()
         return true

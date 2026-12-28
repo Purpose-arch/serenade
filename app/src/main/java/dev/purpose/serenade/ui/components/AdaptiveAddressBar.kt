@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.AdaptiveColorUtils
 import dev.purpose.serenade.design.components.sereneTactileCapsule
@@ -59,12 +60,10 @@ import kotlin.math.abs
 
 /**
  * Seamless adaptive TOP (or BOTTOM) address bar:
- * - Extends background behind status bar (or nav bar in bottom mode) — ZERO strip above capsule.
- * - ZERO `border-bottom` / divider / seam between bar and webpage.
- * - Capsule C: ONLY TLS lock + centered clean domain (NO extra buttons, NO adblock counter!).
- * - Glass Shimmer B while loading (gliding diagonal sheen across the capsule).
- * - Separate 42.dp circular `⋯` button (48.dp touch target) reporting `boundsInRoot()` for Prism Morph menu.
- * - Bare-style gestures: swipe left/right (switch tabs), swipe toward center (Depth Stack), long-tap (quick actions).
+ * - Extends background behind status bar (or nav bar in bottom mode).
+ * - Syncs both `isAppearanceLightStatusBars` and `isAppearanceLightNavigationBars`.
+ * - Smooth Glass Shimmer while loading.
+ * - Clean gesture lock for tab switch (left/right) and Tab Switcher (up/down).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -95,10 +94,14 @@ fun AdaptiveAddressBar(
     )
     val barColors = remember(animatedBg) { AdaptiveColorUtils.resolveBarColors(animatedBg) }
 
-    LaunchedEffect(barColors.lightStatusBarIcons) {
+    LaunchedEffect(barColors.lightStatusBarIcons, position) {
         val activity = view.context as? android.app.Activity ?: return@LaunchedEffect
-        val controller = androidx.core.view.WindowCompat.getInsetsController(activity.window, view)
-        controller.isAppearanceLightStatusBars = barColors.lightStatusBarIcons
+        val controller = WindowCompat.getInsetsController(activity.window, view)
+        if (position == AddressBarPosition.TOP) {
+            controller.isAppearanceLightStatusBars = barColors.lightStatusBarIcons
+        } else {
+            controller.isAppearanceLightNavigationBars = barColors.lightStatusBarIcons
+        }
     }
 
     val shimmerTransition = rememberInfiniteTransition(label = "glassShimmer")
@@ -175,13 +178,17 @@ fun AdaptiveAddressBar(
                                 totalDx = 0f
                                 totalDy = 0f
                             },
+                            onDragCancel = {
+                                totalDx = 0f
+                                totalDy = 0f
+                            },
                             onDrag = { change, dragAmount ->
                                 totalDx += dragAmount.x
                                 totalDy += dragAmount.y
                                 change.consume()
                             },
                             onDragEnd = {
-                                val swipeThreshold = 68f
+                                val swipeThreshold = 60f
                                 if (abs(totalDx) > abs(totalDy) * 1.4f && abs(totalDx) > swipeThreshold) {
                                     view.performSereneSegmentTick()
                                     onSwipeTab(if (totalDx < 0f) 1 else -1)
@@ -192,6 +199,8 @@ fun AdaptiveAddressBar(
                                         onSwipeToTabs()
                                     }
                                 }
+                                totalDx = 0f
+                                totalDy = 0f
                             },
                         )
                     }
@@ -228,7 +237,7 @@ fun AdaptiveAddressBar(
                 }
             }
 
-            // Separate 42.dp circular `⋯` button (48.dp touch target)
+            // Separate circular `⋯` button reporting boundsInRoot for Prism Morph Menu
             Box(
                 modifier = Modifier
                     .size(SereneTokens.MenuCircleSize)

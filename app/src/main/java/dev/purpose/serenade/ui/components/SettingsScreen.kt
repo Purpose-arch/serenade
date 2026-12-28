@@ -1,8 +1,10 @@
 package dev.purpose.serenade.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -63,6 +65,8 @@ fun SettingsScreen(
     val palette = LocalSerenePalette.current
     var customFilterUrl by remember { mutableStateOf("") }
 
+    BackHandler(enabled = true) { onClose() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -77,21 +81,26 @@ fun SettingsScreen(
                 .height(54.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = SerenadeIcons.Back,
-                contentDescription = "back",
-                tint = palette.textPrimary,
+            Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(40.dp)
                     .clickable(onClick = onClose),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SerenadeIcons.Back,
+                    contentDescription = "back",
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Text(
                 text = stringResource(R.string.settings),
                 style = MaterialTheme.typography.titleLarge,
                 color = palette.textPrimary,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 6.dp),
             )
         }
 
@@ -106,17 +115,51 @@ fun SettingsScreen(
                         "PURE_MONOCHROME" to "mono",
                         "IOS_26_GLASS" to "glass",
                         "GRAPHITE" to "graphite",
+                    ),
+                    selected = settings.themePreset,
+                    onSelect = { preset -> onUpdateSettings { it.copy(themePreset = preset) } },
+                )
+            }
+            item {
+                SereneLiquidSegmentedControl(
+                    items = listOf(
+                        "IOS_CLASSIC" to "classic",
+                        "MATERIAL_YOU" to "you",
                         "OLED_PURE" to "oled",
                     ),
                     selected = settings.themePreset,
                     onSelect = { preset -> onUpdateSettings { it.copy(themePreset = preset) } },
                 )
             }
+            item { Spacer(Modifier.height(4.dp)) }
+            item {
+                SereneLiquidSegmentedControl(
+                    items = listOf(
+                        "AUTO" to "auto",
+                        "DARK" to "dark",
+                        "LIGHT" to "light",
+                    ),
+                    selected = settings.themeMode,
+                    onSelect = { mode -> onUpdateSettings { it.copy(themeMode = mode) } },
+                )
+            }
+            item { Spacer(Modifier.height(4.dp)) }
+            item {
+                SereneLiquidSegmentedControl(
+                    items = listOf(
+                        "FULL" to "аним. full",
+                        "REDUCED" to "reduced",
+                        "OFF" to "off",
+                    ),
+                    selected = settings.animationPreset,
+                    onSelect = { anim -> onUpdateSettings { it.copy(animationPreset = anim) } },
+                )
+            }
             item { Spacer(Modifier.height(6.dp)) }
             item {
                 SereneGroupRow(
                     index = 0,
-                    count = 2,
+                    count = 3,
                     title = "liquid glass",
                     trailing = {
                         SereneGlassSwitch(
@@ -129,7 +172,7 @@ fun SettingsScreen(
             item {
                 SereneGroupRow(
                     index = 1,
-                    count = 2,
+                    count = 3,
                     title = "адресная строка",
                     subtitle = if (settings.addressBarPosition == AddressBarPosition.TOP) "сверху" else "снизу",
                     trailing = {
@@ -139,6 +182,22 @@ fun SettingsScreen(
                                 onUpdateSettings {
                                     it.copy(addressBarPosition = if (bottom) AddressBarPosition.BOTTOM else AddressBarPosition.TOP)
                                 }
+                            },
+                        )
+                    },
+                )
+            }
+            item {
+                SereneGroupRow(
+                    index = 2,
+                    count = 3,
+                    title = "язык wikipedia (!w)",
+                    subtitle = settings.appLanguage,
+                    trailing = {
+                        SereneGlassSwitch(
+                            checked = settings.appLanguage.startsWith("en", ignoreCase = true),
+                            onCheckedChange = { en ->
+                                onUpdateSettings { it.copy(appLanguage = if (en) "en" else "ru") }
                             },
                         )
                     },
@@ -237,22 +296,34 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    BasicTextField(
-                        value = customFilterUrl,
-                        onValueChange = { customFilterUrl = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(color = palette.textPrimary),
-                        cursorBrush = SolidColor(palette.accent),
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .sereneRowSurface(SereneShapes.Capsule, palette.surfaceRow, palette.rimTop)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
-                    )
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (customFilterUrl.isEmpty()) {
+                            Text(
+                                text = "https://.../list.txt",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary.copy(alpha = 0.65f),
+                            )
+                        }
+                        BasicTextField(
+                            value = customFilterUrl,
+                            onValueChange = { customFilterUrl = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(color = palette.textPrimary),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     SereneGlassPrimaryButton(
                         text = "добавить",
                         onClick = {
                             if (customFilterUrl.isNotBlank()) {
-                                onAddCustomFilterList(customFilterUrl)
+                                onAddCustomFilterList(customFilterUrl.trim())
                                 customFilterUrl = ""
                             }
                         },
@@ -280,16 +351,21 @@ fun SettingsScreen(
                         trailing = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(
-                                    imageVector = SerenadeIcons.Trash,
-                                    contentDescription = "delete",
-                                    tint = palette.textSecondary,
+                                Box(
                                     modifier = Modifier
-                                        .size(16.dp)
+                                        .size(36.dp)
                                         .clickable { onDeleteUserscript(script.id) },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = SerenadeIcons.Trash,
+                                        contentDescription = "delete",
+                                        tint = palette.textSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                                 SereneGlassSwitch(
                                     checked = script.enabled,
                                     onCheckedChange = { v -> onToggleUserscript(script.id, v) },

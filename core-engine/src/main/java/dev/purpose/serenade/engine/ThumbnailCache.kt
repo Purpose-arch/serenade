@@ -10,16 +10,18 @@ import android.view.View
 import android.webkit.WebView
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 
 /**
  * Capped thumbnail cache for `DepthStackTabSwitcher`.
  * - In-memory LRU (`RGB_565`, maxWidth = 720px)
- * - Disk WebP cache (quality 75) for hibernated tabs so 25+ tabs never OOM.
+ * - Disk WebP cache (quality 75) on a single background executor so 25+ tabs never OOM or spawn thread storms.
  */
 class ThumbnailCache(context: Context) {
     private val diskDir = File(context.applicationContext.cacheDir, "tab_thumbs").apply {
         mkdirs()
     }
+    private val diskExecutor = Executors.newSingleThreadExecutor()
 
     private val maxKb = (Runtime.getRuntime().maxMemory() / 1024L / 10L).toInt().coerceIn(4096, 24576)
     private val memoryCache = object : LruCache<String, Bitmap>(maxKb) {
@@ -60,12 +62,15 @@ class ThumbnailCache(context: Context) {
 
     fun remove(tabId: String) {
         memoryCache.remove(tabId)
-        File(diskDir, "$tabId.webp").delete()
+        val file = File(diskDir, "$tabId.webp")
+        diskExecutor.execute {
+            runCatching { file.delete() }
+        }
     }
 
     private fun saveToDiskAsync(tabId: String, bitmap: Bitmap) {
         val file = File(diskDir, "$tabId.webp")
-        Thread {
+        diskExecutor.execute {
             runCatching {
                 FileOutputStream(file).use { out ->
                     val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -77,7 +82,7 @@ class ThumbnailCache(context: Context) {
                     bitmap.compress(format, 75, out)
                 }
             }
-        }.start()
+        }
     }
 
     companion object {

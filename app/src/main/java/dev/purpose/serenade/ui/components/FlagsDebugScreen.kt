@@ -1,8 +1,10 @@
 package dev.purpose.serenade.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,7 +46,9 @@ fun FlagsDebugScreen(
     val palette = LocalSerenePalette.current
     val context = LocalContext.current
     val caps = remember(context) { EngineBootstrap.inspectCapabilities(context) }
-    val statsJson = remember(adblockManager) { adblockManager.getEngineStatsJson() }
+    val statsJson = remember(adblockManager, liveWebViews) { adblockManager.getEngineStatsJson() }
+
+    BackHandler(enabled = true) { onClose() }
 
     Column(
         modifier = Modifier
@@ -60,21 +64,26 @@ fun FlagsDebugScreen(
                 .height(54.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = SerenadeIcons.Back,
-                contentDescription = "back",
-                tint = palette.textPrimary,
+            Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(40.dp)
                     .clickable(onClick = onClose),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SerenadeIcons.Back,
+                    contentDescription = "back",
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Text(
                 text = "serenade://flags",
                 style = MaterialTheme.typography.titleLarge,
                 color = palette.textPrimary,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 6.dp),
             )
         }
 

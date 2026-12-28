@@ -135,15 +135,24 @@ object GitHubUpdateChecker {
     }
 
     fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
-        val remote = remoteTag.removePrefix("v").substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
-        val local = currentVersion.removePrefix("v").substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
-        val len = maxOf(remote.size, local.size)
+        val remoteClean = remoteTag.removePrefix("v")
+        val localClean = currentVersion.removePrefix("v")
+        val remoteCore = remoteClean.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
+        val localCore = localClean.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
+        val len = maxOf(remoteCore.size, localCore.size)
         for (i in 0 until len) {
-            val r = remote.getOrElse(i) { 0 }
-            val l = local.getOrElse(i) { 0 }
+            val r = remoteCore.getOrElse(i) { 0 }
+            val l = localCore.getOrElse(i) { 0 }
             if (r > l) return true
             if (r < l) return false
         }
-        return false
+        val remotePre = remoteClean.substringAfter('-', "")
+        val localPre = localClean.substringAfter('-', "")
+        if (remotePre.isEmpty() && localPre.isNotEmpty()) return true
+        if (remotePre.isNotEmpty() && localPre.isEmpty()) return false
+        val remoteBeta = remotePre.substringAfterLast('.').toIntOrNull()
+        val localBeta = localPre.substringAfterLast('.').toIntOrNull()
+        if (remoteBeta != null && localBeta != null) return remoteBeta > localBeta
+        return remotePre > localPre
     }
 }

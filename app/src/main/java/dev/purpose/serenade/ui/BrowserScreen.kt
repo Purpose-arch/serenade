@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -22,7 +23,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -33,15 +38,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import dev.purpose.serenade.BuildConfig
 import dev.purpose.serenade.adblock.FilterUpdateWorker
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.SereneGlassToastHost
+import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.engine.AuthTabLauncher
 import dev.purpose.serenade.engine.HardenedWebSettings
@@ -62,6 +70,7 @@ import dev.purpose.serenade.ui.components.NewTabScreen
 import dev.purpose.serenade.ui.components.PrismMorphMenu
 import dev.purpose.serenade.ui.components.SettingsScreen
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 @Composable
 fun BrowserScreen(
@@ -79,7 +88,9 @@ fun BrowserScreen(
     val filterLists by viewModel.filterLists.collectAsState()
     val userscripts by viewModel.userscripts.collectAsState()
 
+    val palette = LocalSerenePalette.current
     val context = LocalContext.current
+    val view = LocalView.current
     val activity = context as? Activity
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -87,16 +98,32 @@ fun BrowserScreen(
     val activeTab = state.activeTab
     val darkeningActive = activeTab.darkModeOverride ?: settings.algorithmicDarkeningDefault
 
+    // Keep system status/nav bar icon polarity crisp on NewTab, Crash overlay, and every full-screen sheet
+    val overlayOverridesBars = state.overlay != ActiveOverlay.NONE || activeTab.isNewTab || activeTab.isCrashed
+    LaunchedEffect(overlayOverridesBars, palette.isDark, state.overlay) {
+        if (!overlayOverridesBars) return@LaunchedEffect
+        val act = activity ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(act.window, view)
+        val useLightIcons = when (state.overlay) {
+            ActiveOverlay.TABS, ActiveOverlay.OMNIBOX -> false
+            else -> !palette.isDark
+        }
+        controller.isAppearanceLightStatusBars = useLightIcons
+        controller.isAppearanceLightNavigationBars = useLightIcons
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(palette.background),
     ) {
         if (activeTab.isNewTab) {
             NewTabScreen(
                 isPrivate = activeTab.isPrivate,
                 onSearchClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
                 onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
+                onSwipeToTabs = { viewModel.setOverlay(ActiveOverlay.TABS) },
+                onSwipeTab = { delta -> viewModel.cycleTab(delta) },
             )
         } else if (activeTab.isCrashed) {
             CrashRecoveryOverlay(
@@ -132,7 +159,18 @@ fun BrowserScreen(
                     bar()
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .then(
+                            if (settings.addressBarPosition == AddressBarPosition.TOP) {
+                                Modifier.navigationBarsPadding()
+                            } else {
+                                Modifier.statusBarsPadding()
+                            },
+                        ),
+                ) {
                     key(activeTab.id) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
@@ -149,6 +187,41 @@ fun BrowserScreen(
                                         bfCacheEnabled = settings.bfCacheEnabled,
                                     )
                                     UserscriptInjector.installDocumentStartPolyfill(context, webView)
+                                    webView.addJavascriptInterface(
+                                        object {
+                                            @JavascriptInterface
+                                            fun postMessage(payload: String) {
+                                                runCatching {
+                                                    val obj = JSONObject(payload)
+                                                    val name = obj.optString("name", "download.bin")
+                                                    val mime = obj.optString("mime", "application/octet-stream")
+                                                    val dataUrl = obj.optString("dataUrl", "")
+                                                    if (dataUrl.isNotBlank()) {
+                                                        viewModel.saveBlobDownload(name, mime, dataUrl)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        "SerenadeBlobBridge",
+                                    )
+                                    webView.addJavascriptInterface(
+                                        object {
+                                            @JavascriptInterface
+                                            fun postMessage(payload: String) {
+                                                runCatching {
+                                                    val obj = JSONObject(payload)
+                                                    if (obj.optString("type") == "spa_route") {
+                                                        val url = obj.optString("url", "")
+                                                        val color = obj.optString("color", "")
+                                                        webView.post {
+                                                            viewModel.onSpaRoute(activeTab.id, url, color)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        "SerenadePageBridge",
+                                    )
                                     webView.webViewClient = SerenadeWebViewClient(
                                         context = context,
                                         tabId = activeTab.id,
@@ -197,9 +270,9 @@ fun BrowserScreen(
                                     webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                                         val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
                                         if (url.startsWith("blob:") || url.startsWith("data:")) {
-                                            val qUrl = org.json.JSONObject.quote(url)
-                                            val qName = org.json.JSONObject.quote(fileName)
-                                            val qMime = org.json.JSONObject.quote(mimeType)
+                                            val qUrl = JSONObject.quote(url)
+                                            val qName = JSONObject.quote(fileName)
+                                            val qMime = JSONObject.quote(mimeType)
                                             webView.evaluateJavascript(
                                                 "if(window.__serenadeFetchBlob){window.__serenadeFetchBlob($qUrl,$qName,$qMime);}",
                                                 null,
@@ -222,9 +295,11 @@ fun BrowserScreen(
                                 wv
                             },
                             update = { webView ->
-                                if (webView.url != activeTab.url && !activeTab.isLoading && activeTab.url.startsWith("http")) {
-                                    webView.loadUrl(activeTab.url)
-                                }
+                                val isChallenge = HardenedWebSettings.isAuthOrChallengeUrl(webView.url)
+                                HardenedWebSettings.applyDarkening(
+                                    webView = webView,
+                                    enabled = if (isChallenge) false else darkeningActive,
+                                )
                             },
                         )
                     }
@@ -261,6 +336,11 @@ fun BrowserScreen(
             },
             onToggleDesktop = { viewModel.toggleDesktopMode() },
             onToggleDarkMode = { viewModel.toggleSiteDarkMode() },
+            onOpenTabs = {
+                val wv = viewModel.webViewPool.getExisting(activeTab.id)
+                viewModel.captureThumbnail(activeTab.id, wv)
+                viewModel.setOverlay(ActiveOverlay.TABS)
+            },
             onOpenBookmarks = { viewModel.setOverlay(ActiveOverlay.BOOKMARKS) },
             onOpenHistory = { viewModel.setOverlay(ActiveOverlay.HISTORY) },
             onOpenDownloads = { viewModel.setOverlay(ActiveOverlay.DOWNLOADS) },
@@ -278,18 +358,18 @@ fun BrowserScreen(
             onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
         )
 
-        // Animated 3D Depth Stack Tab Switcher
+        // Smooth 3D Depth Stack Tab Switcher
         AnimatedVisibility(
             visible = state.overlay == ActiveOverlay.TABS,
-            enter = fadeIn(tween(SereneMotion.OVERLAY_FADE_MS, easing = SereneMotion.EaseOutCubic)) +
+            enter = fadeIn(tween(260, easing = SereneMotion.EaseOutCubic)) +
                 scaleIn(
-                    initialScale = 0.94f,
-                    animationSpec = SereneMotion.SearchOpenSpring,
+                    initialScale = 0.96f,
+                    animationSpec = tween(280, easing = SereneMotion.EaseOutCubic),
                 ),
-            exit = fadeOut(tween(SereneMotion.STATE_DURATION_MS, easing = SereneMotion.EaseInCubic)) +
+            exit = fadeOut(tween(200, easing = SereneMotion.EaseOutCubic)) +
                 scaleOut(
-                    targetScale = 0.95f,
-                    animationSpec = SereneMotion.SearchCloseSpring,
+                    targetScale = 0.97f,
+                    animationSpec = tween(200, easing = SereneMotion.EaseOutCubic),
                 ),
         ) {
             DepthStackTabSwitcher(
@@ -307,7 +387,7 @@ fun BrowserScreen(
             )
         }
 
-        // Animated full-screen sheets (FlClash tab/page slide + fade)
+        // Smooth full-screen sheets (push/pop slide + fade)
         val sheetOverlay = when (state.overlay) {
             ActiveOverlay.ARCHIVE,
             ActiveOverlay.BOOKMARKS,
@@ -321,15 +401,21 @@ fun BrowserScreen(
         AnimatedContent(
             targetState = sheetOverlay,
             transitionSpec = {
-                val enter = slideInHorizontally(
-                    animationSpec = tween(SereneMotion.TAB_SLIDE_MS, easing = SereneMotion.EaseOutCubic),
-                    initialOffsetX = { it / 6 },
-                ) + fadeIn(tween(SereneMotion.OVERLAY_FADE_MS, easing = SereneMotion.EaseOutCubic))
-                val exit = slideOutHorizontally(
-                    animationSpec = tween(SereneMotion.OVERLAY_FADE_MS, easing = SereneMotion.EaseInCubic),
-                    targetOffsetX = { it / 8 },
-                ) + fadeOut(tween(SereneMotion.STATE_DURATION_MS, easing = SereneMotion.EaseInCubic))
-                enter togetherWith exit
+                if (targetState != null) {
+                    val enter = slideInHorizontally(
+                        animationSpec = tween(320, easing = SereneMotion.EaseOutCubic),
+                        initialOffsetX = { (it * 0.28f).toInt() },
+                    ) + fadeIn(tween(240, easing = SereneMotion.EaseOutCubic))
+                    val exit = fadeOut(tween(180, easing = SereneMotion.EaseOutCubic))
+                    enter togetherWith exit
+                } else {
+                    val enter = fadeIn(tween(180, easing = SereneMotion.EaseOutCubic))
+                    val exit = slideOutHorizontally(
+                        animationSpec = tween(240, easing = SereneMotion.EaseOutCubic),
+                        targetOffsetX = { (it * 0.28f).toInt() },
+                    ) + fadeOut(tween(200, easing = SereneMotion.EaseOutCubic))
+                    enter togetherWith exit
+                }
             },
             label = "sheetOverlayTransition",
         ) { overlay ->
@@ -393,10 +479,17 @@ fun BrowserScreen(
             onClearSslError = { viewModel.setSslError(null) },
         )
 
+        val toastLiftBottom = if (activeTab.isNewTab || settings.addressBarPosition == AddressBarPosition.BOTTOM || state.overlay == ActiveOverlay.TABS) {
+            72.dp
+        } else {
+            0.dp
+        }
         SereneGlassToastHost(
             toast = state.toast,
             onDismiss = { viewModel.dismissToast() },
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = toastLiftBottom),
         )
     }
 }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -22,13 +23,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import dev.purpose.serenade.design.theme.AnimationPreset
 import dev.purpose.serenade.design.theme.SerenadeTheme
 import dev.purpose.serenade.design.theme.ThemeMode
 import dev.purpose.serenade.design.theme.ThemePreset
 import dev.purpose.serenade.media.pip.PipController
+import dev.purpose.serenade.ui.ActiveOverlay
 import dev.purpose.serenade.ui.BrowserScreen
 import dev.purpose.serenade.ui.BrowserViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel: BrowserViewModel by viewModels()
@@ -37,6 +41,25 @@ class MainActivity : ComponentActivity() {
     private var customVideoView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (viewModel.closeTopOverlay()) return
+            if (customVideoView != null) {
+                hideFullscreenVideo()
+                return
+            }
+            val activeId = viewModel.uiState.value.activeTabId
+            val webView = viewModel.webViewPool.getExisting(activeId)
+            if (webView != null && webView.canGoBack()) {
+                webView.goBack()
+                viewModel.onHistoryState(activeId, webView.canGoBack(), webView.canGoForward())
+                updateBackEnabled()
+                return
+            }
+            isEnabled = false
+        }
+    }
 
     private val filePickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -54,6 +77,9 @@ class MainActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                isForceDarkAllowed = false
+            }
         }
 
         val composeView = ComposeView(this).apply {
@@ -95,7 +121,10 @@ class MainActivity : ComponentActivity() {
         rootFrame.addView(composeView)
         setContentView(rootFrame)
 
-        installPredictiveBack()
+        onBackPressedDispatcher.addCallback(this, backCallback)
+        lifecycleScope.launch {
+            viewModel.uiState.collect { updateBackEnabled() }
+        }
         handleIncomingIntent(intent)
     }
 
@@ -124,28 +153,14 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun installPredictiveBack() {
-        onBackPressedDispatcher.addCallback(
-            this,
-            object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() {
-                    if (viewModel.closeTopOverlay()) return
-                    if (customVideoView != null) {
-                        hideFullscreenVideo()
-                        return
-                    }
-                    val activeId = viewModel.uiState.value.activeTabId
-                    val webView = viewModel.webViewPool.getExisting(activeId)
-                    if (webView != null && webView.canGoBack()) {
-                        webView.goBack()
-                        return
-                    }
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                    isEnabled = true
-                }
-            },
-        )
+    private fun updateBackEnabled() {
+        val state = viewModel.uiState.value
+        val webViewCanGoBack = viewModel.webViewPool.getExisting(state.activeTabId)?.canGoBack() == true
+        backCallback.isEnabled =
+            state.overlay != ActiveOverlay.NONE ||
+            customVideoView != null ||
+            state.activeTab.canGoBack ||
+            webViewCanGoBack
     }
 
     private fun showFullscreenVideo(view: View, callback: WebChromeClient.CustomViewCallback) {
@@ -166,6 +181,7 @@ class MainActivity : ComponentActivity() {
         val controller = WindowInsetsControllerCompat(window, rootFrame)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+        updateBackEnabled()
     }
 
     private fun hideFullscreenVideo() {
@@ -176,6 +192,7 @@ class MainActivity : ComponentActivity() {
         customViewCallback = null
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         WindowInsetsControllerCompat(window, rootFrame).show(WindowInsetsCompat.Type.systemBars())
+        updateBackEnabled()
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

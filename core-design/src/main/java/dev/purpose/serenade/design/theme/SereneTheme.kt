@@ -396,7 +396,7 @@ fun SerenadeTheme(
         )
     }
 
-    val onPrimary = if (palette.isDark && themePreset == ThemePreset.PURE_MONOCHROME) {
+    val onPrimary = if (dev.purpose.serenade.design.components.AdaptiveColorUtils.isLightSurface(palette.accent)) {
         Color.Black
     } else {
         Color.White

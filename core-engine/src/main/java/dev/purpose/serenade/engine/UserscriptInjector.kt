@@ -27,8 +27,10 @@ object UserscriptInjector {
         scripts: List<UserscriptEntity>,
     ) {
         if (scripts.isEmpty()) return
+        val enabledScripts = scripts.filter { it.enabled && matches(url, it.matchPatterns) }
+        if (enabledScripts.isEmpty()) return
         val polyfill = EngineBootstrap.loadJsAsset(context, "gm_polyfill.js")
-        scripts.filter { matches(url, it.matchPatterns) }.forEach { script ->
+        enabledScripts.forEach { script ->
             val wrapped = "(function(){$polyfill\ntry{\n${script.source}\n}catch(e){console.warn('serenade userscript',e);}})();"
             webView.evaluateJavascript(wrapped, null)
         }
@@ -38,22 +40,29 @@ object UserscriptInjector {
         val patterns = rawPatterns.split('\n', ',').map { it.trim() }.filter { it.isNotEmpty() }
         if (patterns.isEmpty()) return false
         return patterns.any { pattern ->
-            val regex = buildString {
-                append("^")
-                pattern.forEach { ch ->
-                    when (ch) {
-                        '*' -> append(".*")
-                        '?' -> append(".")
-                        '.', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|', '\\' -> {
-                            append('\\')
-                            append(ch)
-                        }
-                        else -> append(ch)
-                    }
-                }
-                append("$")
+            val candidates = if (pattern.contains("://*.")) {
+                listOf(pattern, pattern.replace("://*.", "://"))
+            } else {
+                listOf(pattern)
             }
-            runCatching { Regex(regex, RegexOption.IGNORE_CASE).matches(url) }.getOrDefault(false)
+            candidates.any { candidate ->
+                val regex = buildString {
+                    append("^")
+                    candidate.forEach { ch ->
+                        when (ch) {
+                            '*' -> append(".*")
+                            '?' -> append(".")
+                            '.', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|', '\\' -> {
+                                append('\\')
+                                append(ch)
+                            }
+                            else -> append(ch)
+                        }
+                    }
+                    append("$")
+                }
+                runCatching { Regex(regex, RegexOption.IGNORE_CASE).matches(url) }.getOrDefault(false)
+            }
         }
     }
 }

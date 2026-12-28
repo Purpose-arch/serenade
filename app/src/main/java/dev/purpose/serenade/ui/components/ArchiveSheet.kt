@@ -1,5 +1,6 @@
 package dev.purpose.serenade.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,8 @@ fun ArchiveSheet(
     onClose: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
+    BackHandler(enabled = true) { onClose() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -57,28 +60,35 @@ fun ArchiveSheet(
                 .height(54.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = SerenadeIcons.Back,
-                contentDescription = "back",
-                tint = palette.textPrimary,
+            Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(40.dp)
                     .clickable(onClick = onClose),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SerenadeIcons.Back,
+                    contentDescription = "back",
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Text(
                 text = stringResource(R.string.archive),
                 style = MaterialTheme.typography.titleLarge,
                 color = palette.textPrimary,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 6.dp),
             )
             if (items.isNotEmpty()) {
                 Text(
                     text = stringResource(R.string.clear),
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.danger,
-                    modifier = Modifier.clickable(onClick = onClearAll),
+                    modifier = Modifier
+                        .clickable(onClick = onClearAll)
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                 )
             }
         }

@@ -308,7 +308,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 repository.upsertSitePreference(existing.copy(darkModeOverride = next))
             }
         }
-        webViewPool.getExisting(tab.id)?.reload()
+        webViewPool.getExisting(tab.id)?.let { wv ->
+            dev.purpose.serenade.engine.HardenedWebSettings.applyDarkening(wv, next)
+            wv.reload()
+        }
     }
 
     fun toggleBookmarkCurrent() {
@@ -338,12 +341,50 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onPageFinished(tabId: String, url: String, title: String) {
-        updateTab(tabId) { it.copy(url = url, title = title, isLoading = false) }
+        updateTab(tabId) {
+            it.copy(
+                url = url,
+                title = title.ifBlank { it.title },
+                isLoading = false,
+            )
+        }
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId }
         if (tab != null && !tab.isPrivate && !tab.isNewTab) {
-            viewModelScope.launch { repository.recordVisit(url, title) }
+            viewModelScope.launch { repository.recordVisit(url, title.ifBlank { tab.title }) }
         }
         refreshBookmarkState()
+    }
+
+    fun onSpaRoute(tabId: String, url: String, colorHex: String) {
+        if (url.isBlank()) return
+        updateTab(tabId) {
+            it.copy(
+                url = url,
+                dominantColorHex = if (colorHex.startsWith("#") && colorHex.length == 7) colorHex else it.dominantColorHex,
+            )
+        }
+        webViewPool.getExisting(tabId)?.let { wv ->
+            onHistoryState(tabId, wv.canGoBack(), wv.canGoForward())
+        }
+        refreshBookmarkState()
+    }
+
+    fun saveBlobDownload(fileName: String, mimeType: String, dataUrl: String) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val savedUri = dev.purpose.serenade.media.download.BlobDownloadSaver.saveDataUrl(
+                context = getApplication(),
+                fileName = fileName,
+                mimeType = mimeType,
+                dataUrl = dataUrl,
+            )
+            if (savedUri != null) {
+                val id = repository.recordDownload(dataUrl.take(128), fileName, mimeType)
+                repository.updateDownload(id, 0, 0, "completed", savedUri)
+                showToast("сохранено: $fileName")
+            } else {
+                showToast("ошибка сохранения: $fileName")
+            }
+        }
     }
 
     fun onDominantColor(tabId: String, hexColor: String) {
@@ -382,7 +423,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
-        viewModelScope.launch { repository.prefs.update(transform) }
+        viewModelScope.launch {
+            repository.prefs.update(transform)
+            val s = settings.value
+            _uiState.value.tabs.forEach { tab ->
+                webViewPool.getExisting(tab.id)?.let { wv ->
+                    dev.purpose.serenade.engine.HardenedWebSettings.applyCookiePolicy(wv, s.blockThirdPartyCookies)
+                    dev.purpose.serenade.engine.HardenedWebSettings.applyBfCache(wv, s.bfCacheEnabled)
+                }
+            }
+        }
     }
 
     fun showToast(
