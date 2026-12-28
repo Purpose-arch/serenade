@@ -35,8 +35,7 @@ class BrowserRepository(context: Context) {
     val downloads: Flow<List<DownloadEntity>> = db.downloadDao().observeAll()
 
     suspend fun ensureDefaultFilterLists() {
-        val existing = db.filterListDao().getEnabled()
-        if (existing.isNotEmpty()) return
+        if (db.filterListDao().count() > 0) return
         val defaults = listOf(
             FilterListEntity(
                 name = "easylist",

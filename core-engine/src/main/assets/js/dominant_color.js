@@ -1,4 +1,7 @@
 (function () {
+  if (window.__serenadeColorInstalled) return;
+  window.__serenadeColorInstalled = true;
+
   var _canvas = null;
   var _ctx = null;
 

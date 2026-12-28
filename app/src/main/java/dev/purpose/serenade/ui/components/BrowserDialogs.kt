@@ -48,7 +48,6 @@ import dev.purpose.serenade.R
 import dev.purpose.serenade.design.components.SereneGlassPrimaryButton
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
-import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.engine.PendingJsDialog
 import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError

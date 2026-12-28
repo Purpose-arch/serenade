@@ -28,6 +28,7 @@ object RequestTypeMapper {
         }
 
         val accept = normalized["accept"].orEmpty()
+        if (accept.contains("text/html") || accept.contains("application/xhtml+xml")) return "sub_frame"
         if (accept.contains("text/css")) return "stylesheet"
         if (accept.contains("image/")) return "image"
         if (accept.contains("font/")) return "font"

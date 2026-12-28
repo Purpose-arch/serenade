@@ -16,16 +16,13 @@ private val Context.serenadeDataStore: DataStore<Preferences> by preferencesData
 enum class AddressBarPosition { TOP, BOTTOM }
 
 data class BrowserSettings(
-    val themePreset: String = "PURE_MONOCHROME",
-    val themeMode: String = "DARK",
-    val liquidGlassEnabled: Boolean = true,
+    val themePreset: String = "GRAPHITE",
     val animationPreset: String = "FULL",
     val addressBarPosition: AddressBarPosition = AddressBarPosition.TOP,
     val autoHideBarOnScroll: Boolean = true,
     val suggestionsEnabled: Boolean = false,
     val httpsOnlyEnabled: Boolean = true,
     val blockThirdPartyCookies: Boolean = false,
-    val algorithmicDarkeningDefault: Boolean = false,
     val adblockEnabled: Boolean = true,
     val prefetchEnabled: Boolean = false,
     val quicEnabled: Boolean = true,
@@ -33,20 +30,20 @@ data class BrowserSettings(
     val appLanguage: String = "ru",
     val lastUpdateCheckAt: Long = 0L,
     val lastFilterUpdateAt: Long = 0L,
-)
+) {
+    val isDarkTheme: Boolean get() = themePreset != "GLASS"
+}
 
 class BrowserPreferences(private val context: Context) {
     private object Keys {
         val THEME_PRESET = stringPreferencesKey("theme_preset")
         val THEME_MODE = stringPreferencesKey("theme_mode")
-        val LIQUID_GLASS = booleanPreferencesKey("liquid_glass_enabled")
         val ANIMATION_PRESET = stringPreferencesKey("animation_preset")
         val BAR_POSITION = stringPreferencesKey("address_bar_position")
         val AUTO_HIDE_BAR = booleanPreferencesKey("auto_hide_bar")
         val SUGGESTIONS_ENABLED = booleanPreferencesKey("suggestions_enabled")
         val HTTPS_ONLY = booleanPreferencesKey("https_only_enabled")
         val BLOCK_3P_COOKIES = booleanPreferencesKey("block_third_party_cookies")
-        val ALGORITHMIC_DARKENING = booleanPreferencesKey("algorithmic_darkening_default")
         val ADBLOCK_ENABLED = booleanPreferencesKey("adblock_enabled")
         val PREFETCH_ENABLED = booleanPreferencesKey("prefetch_enabled")
         val QUIC_ENABLED = booleanPreferencesKey("quic_enabled")
@@ -56,66 +53,48 @@ class BrowserPreferences(private val context: Context) {
         val LAST_FILTER_UPDATE = longPreferencesKey("last_filter_update_at")
     }
 
-    val settings: Flow<BrowserSettings> = context.serenadeDataStore.data.map { prefs ->
-        BrowserSettings(
-            themePreset = prefs[Keys.THEME_PRESET] ?: "PURE_MONOCHROME",
-            themeMode = prefs[Keys.THEME_MODE] ?: "DARK",
-            liquidGlassEnabled = prefs[Keys.LIQUID_GLASS] ?: true,
-            animationPreset = prefs[Keys.ANIMATION_PRESET] ?: "FULL",
-            addressBarPosition = when (prefs[Keys.BAR_POSITION]) {
-                "BOTTOM" -> AddressBarPosition.BOTTOM
-                else -> AddressBarPosition.TOP
-            },
-            autoHideBarOnScroll = prefs[Keys.AUTO_HIDE_BAR] ?: true,
-            suggestionsEnabled = prefs[Keys.SUGGESTIONS_ENABLED] ?: false,
-            httpsOnlyEnabled = prefs[Keys.HTTPS_ONLY] ?: true,
-            blockThirdPartyCookies = prefs[Keys.BLOCK_3P_COOKIES] ?: false,
-            algorithmicDarkeningDefault = prefs[Keys.ALGORITHMIC_DARKENING] ?: false,
-            adblockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
-            prefetchEnabled = prefs[Keys.PREFETCH_ENABLED] ?: false,
-            quicEnabled = prefs[Keys.QUIC_ENABLED] ?: true,
-            bfCacheEnabled = prefs[Keys.BFCACHE_ENABLED] ?: true,
-            appLanguage = prefs[Keys.APP_LANGUAGE] ?: "ru",
-            lastUpdateCheckAt = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,
-            lastFilterUpdateAt = prefs[Keys.LAST_FILTER_UPDATE] ?: 0L,
-        )
+    private fun normalizeThemePreset(rawPreset: String?, rawMode: String?): String = when {
+        rawPreset == "GLASS" -> "GLASS"
+        rawPreset == "GRAPHITE" -> "GRAPHITE"
+        rawMode == "LIGHT" -> "GLASS"
+        else -> "GRAPHITE"
     }
+
+    private fun readSettings(prefs: Preferences): BrowserSettings = BrowserSettings(
+        themePreset = normalizeThemePreset(prefs[Keys.THEME_PRESET], prefs[Keys.THEME_MODE]),
+        animationPreset = prefs[Keys.ANIMATION_PRESET] ?: "FULL",
+        addressBarPosition = when (prefs[Keys.BAR_POSITION]) {
+            "BOTTOM" -> AddressBarPosition.BOTTOM
+            else -> AddressBarPosition.TOP
+        },
+        autoHideBarOnScroll = prefs[Keys.AUTO_HIDE_BAR] ?: true,
+        suggestionsEnabled = prefs[Keys.SUGGESTIONS_ENABLED] ?: false,
+        httpsOnlyEnabled = prefs[Keys.HTTPS_ONLY] ?: true,
+        blockThirdPartyCookies = prefs[Keys.BLOCK_3P_COOKIES] ?: false,
+        adblockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
+        prefetchEnabled = prefs[Keys.PREFETCH_ENABLED] ?: false,
+        quicEnabled = prefs[Keys.QUIC_ENABLED] ?: true,
+        bfCacheEnabled = prefs[Keys.BFCACHE_ENABLED] ?: true,
+        appLanguage = prefs[Keys.APP_LANGUAGE] ?: "ru",
+        lastUpdateCheckAt = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,
+        lastFilterUpdateAt = prefs[Keys.LAST_FILTER_UPDATE] ?: 0L,
+    )
+
+    val settings: Flow<BrowserSettings> = context.serenadeDataStore.data.map(::readSettings)
 
     suspend fun update(transform: (BrowserSettings) -> BrowserSettings) {
         context.serenadeDataStore.edit { prefs ->
-            val current = BrowserSettings(
-                themePreset = prefs[Keys.THEME_PRESET] ?: "PURE_MONOCHROME",
-                themeMode = prefs[Keys.THEME_MODE] ?: "DARK",
-                liquidGlassEnabled = prefs[Keys.LIQUID_GLASS] ?: true,
-                animationPreset = prefs[Keys.ANIMATION_PRESET] ?: "FULL",
-                addressBarPosition = when (prefs[Keys.BAR_POSITION]) {
-                    "BOTTOM" -> AddressBarPosition.BOTTOM
-                    else -> AddressBarPosition.TOP
-                },
-                autoHideBarOnScroll = prefs[Keys.AUTO_HIDE_BAR] ?: true,
-                suggestionsEnabled = prefs[Keys.SUGGESTIONS_ENABLED] ?: false,
-                httpsOnlyEnabled = prefs[Keys.HTTPS_ONLY] ?: true,
-                blockThirdPartyCookies = prefs[Keys.BLOCK_3P_COOKIES] ?: false,
-                algorithmicDarkeningDefault = prefs[Keys.ALGORITHMIC_DARKENING] ?: false,
-                adblockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
-                prefetchEnabled = prefs[Keys.PREFETCH_ENABLED] ?: false,
-                quicEnabled = prefs[Keys.QUIC_ENABLED] ?: true,
-                bfCacheEnabled = prefs[Keys.BFCACHE_ENABLED] ?: true,
-                appLanguage = prefs[Keys.APP_LANGUAGE] ?: "ru",
-                lastUpdateCheckAt = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,
-                lastFilterUpdateAt = prefs[Keys.LAST_FILTER_UPDATE] ?: 0L,
-            )
+            val current = readSettings(prefs)
             val next = transform(current)
-            prefs[Keys.THEME_PRESET] = next.themePreset
-            prefs[Keys.THEME_MODE] = next.themeMode
-            prefs[Keys.LIQUID_GLASS] = next.liquidGlassEnabled
+            val normalizedPreset = if (next.themePreset == "GLASS") "GLASS" else "GRAPHITE"
+            prefs[Keys.THEME_PRESET] = normalizedPreset
+            prefs[Keys.THEME_MODE] = if (normalizedPreset == "GLASS") "LIGHT" else "DARK"
             prefs[Keys.ANIMATION_PRESET] = next.animationPreset
             prefs[Keys.BAR_POSITION] = next.addressBarPosition.name
             prefs[Keys.AUTO_HIDE_BAR] = next.autoHideBarOnScroll
             prefs[Keys.SUGGESTIONS_ENABLED] = next.suggestionsEnabled
             prefs[Keys.HTTPS_ONLY] = next.httpsOnlyEnabled
             prefs[Keys.BLOCK_3P_COOKIES] = next.blockThirdPartyCookies
-            prefs[Keys.ALGORITHMIC_DARKENING] = next.algorithmicDarkeningDefault
             prefs[Keys.ADBLOCK_ENABLED] = next.adblockEnabled
             prefs[Keys.PREFETCH_ENABLED] = next.prefetchEnabled
             prefs[Keys.QUIC_ENABLED] = next.quicEnabled

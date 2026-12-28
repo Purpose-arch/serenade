@@ -1,14 +1,13 @@
 package dev.purpose.serenade.media.audio
 
 import android.content.Intent
-import androidx.media3.common.ForwardingPlayer
+import android.os.Looper
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import android.os.Looper
 
 /**
  * Media3 foreground `MediaSessionService` keeping WebView audio (YouTube / Rutube) alive
@@ -42,7 +41,6 @@ class BackgroundMediaService : MediaSessionService() {
 
     private class BridgeMediaPlayer(looper: Looper) : SimpleBasePlayer(looper) {
         private var playing: Boolean = false
-        private var title: String = "serenade"
 
         override fun getState(): State = State.Builder()
             .setAvailableCommands(
@@ -67,11 +65,6 @@ class BackgroundMediaService : MediaSessionService() {
             onPlayStateChanged?.invoke(false)
             invalidateState()
             return Futures.immediateVoidFuture()
-        }
-
-        fun updateTitle(next: String) {
-            title = next.ifBlank { "serenade" }
-            invalidateState()
         }
     }
 

@@ -1,6 +1,7 @@
 package dev.purpose.serenade.adblock
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -70,8 +71,14 @@ class AdblockManager(context: Context) {
             val controller = ServiceWorkerControllerCompat.getInstance()
             controller.setServiceWorkerClient(
                 object : ServiceWorkerClientCompat() {
-                    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
-                        intercept(request, sourceUrl = request.requestHeaders["Referer"].orEmpty())
+                    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                        val referer = request.requestHeaders
+                            ?.entries
+                            ?.firstOrNull { it.key.equals("referer", ignoreCase = true) }
+                            ?.value
+                            .orEmpty()
+                        return intercept(request, sourceUrl = referer)
+                    }
                 },
             )
         }.onFailure { err ->
@@ -89,11 +96,19 @@ class AdblockManager(context: Context) {
         val url = request.url?.toString() ?: return null
         if (!url.startsWith("http://") && !url.startsWith("https://")) return null
 
+        // Never block non-GET requests (POST/PUT/PATCH/DELETE/OPTIONS) — returning a synthetic
+        // 204 without CORS headers breaks SPA chat/API fetches (e.g. Janitor AI, streaming APIs).
+        val method = request.method?.uppercase().orEmpty()
+        if (method.isNotEmpty() && method != "GET" && method != "HEAD") return null
+
         val type = RequestTypeMapper.resolve(
             url = url,
             isForMainFrame = request.isForMainFrame,
             headers = request.requestHeaders ?: emptyMap(),
         )
+
+        // Never block XHR/fetch inside Service Workers without a Referer/source URL.
+        if (sourceUrl.isBlank() && (type == "xmlhttprequest" || type == "other")) return null
 
         val verdict = AdblockNativeBridge.nativeShouldBlock(
             url = url,
@@ -103,8 +118,15 @@ class AdblockManager(context: Context) {
 
         return when {
             verdict.startsWith("data:") -> {
-                val mime = verdict.substringAfter("data:").substringBefore(";").ifBlank { "text/plain" }
-                val payload = verdict.substringAfter(",", "").toByteArray()
+                val meta = verdict.substringAfter("data:").substringBefore(",")
+                val mime = meta.substringBefore(";").ifBlank { "text/plain" }
+                val rawData = verdict.substringAfter(",", "")
+                val payload = if (meta.contains(";base64", ignoreCase = true)) {
+                    runCatching { Base64.decode(rawData, Base64.DEFAULT) }
+                        .getOrDefault(emptyBytes)
+                } else {
+                    rawData.toByteArray()
+                }
                 WebResourceResponse(mime, "utf-8", 200, "OK", emptyMap(), ByteArrayInputStream(payload))
             }
             type == "script" -> {

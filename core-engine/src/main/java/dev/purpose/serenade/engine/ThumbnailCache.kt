@@ -30,7 +30,7 @@ class ThumbnailCache(context: Context) {
 
     fun get(tabId: String): Bitmap? {
         memoryCache.get(tabId)?.let { return it }
-        val file = File(diskDir, "$tabId.webp")
+        val file = thumbFile(tabId)
         if (!file.exists()) return null
         return runCatching {
             val opts = BitmapFactory.Options().apply {
@@ -62,14 +62,26 @@ class ThumbnailCache(context: Context) {
 
     fun remove(tabId: String) {
         memoryCache.remove(tabId)
-        val file = File(diskDir, "$tabId.webp")
-        diskExecutor.execute {
-            runCatching { file.delete() }
+        val file = thumbFile(tabId)
+        if (!diskExecutor.isShutdown) {
+            diskExecutor.execute {
+                runCatching { file.delete() }
+            }
         }
     }
 
+    fun shutdown() {
+        diskExecutor.shutdown()
+    }
+
+    private fun thumbFile(tabId: String): File {
+        val safeKey = tabId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        return File(diskDir, "$safeKey.webp")
+    }
+
     private fun saveToDiskAsync(tabId: String, bitmap: Bitmap) {
-        val file = File(diskDir, "$tabId.webp")
+        val file = thumbFile(tabId)
+        if (diskExecutor.isShutdown) return
         diskExecutor.execute {
             runCatching {
                 FileOutputStream(file).use { out ->

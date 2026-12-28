@@ -13,7 +13,6 @@ import dev.purpose.serenade.data.db.ClosedTabEntity
 import dev.purpose.serenade.data.db.DownloadEntity
 import dev.purpose.serenade.data.db.FilterListEntity
 import dev.purpose.serenade.data.db.HistoryEntryEntity
-import dev.purpose.serenade.data.db.SitePreferenceEntity
 import dev.purpose.serenade.data.db.UserscriptEntity
 import dev.purpose.serenade.data.prefs.BrowserSettings
 import dev.purpose.serenade.data.repository.BrowserRepository
@@ -22,6 +21,7 @@ import dev.purpose.serenade.data.search.SearchResolver
 import dev.purpose.serenade.design.components.SereneToastData
 import dev.purpose.serenade.engine.BrowserTab
 import dev.purpose.serenade.engine.EngineBootstrap
+import dev.purpose.serenade.engine.HardenedWebSettings
 import dev.purpose.serenade.engine.PendingJsDialog
 import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError
@@ -29,6 +29,7 @@ import dev.purpose.serenade.engine.ThumbnailCache
 import dev.purpose.serenade.engine.WebViewPool
 import dev.purpose.serenade.media.download.DownloadWorker
 import dev.purpose.serenade.media.update.GitHubUpdateChecker
+import dev.purpose.serenade.media.update.UpdateCheckResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -137,6 +138,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (webView != null) thumbnailCache.captureFromWebView(tabId, webView)
     }
 
+    fun clearTabSavedState(tabId: String) {
+        updateTab(tabId) { it.copy(savedState = null, isHibernated = false) }
+    }
+
     fun setOverlay(overlay: ActiveOverlay) {
         _uiState.update { it.copy(overlay = overlay) }
     }
@@ -144,7 +149,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun closeTopOverlay(): Boolean {
         val current = _uiState.value.overlay
         return when (current) {
-            ActiveOverlay.PRISM_MENU -> {
+            ActiveOverlay.PRISM_MENU,
+            ActiveOverlay.OMNIBOX,
+            ActiveOverlay.TABS,
+            ActiveOverlay.BOOKMARKS,
+            ActiveOverlay.HISTORY,
+            ActiveOverlay.DOWNLOADS,
+            ActiveOverlay.SETTINGS,
+            -> {
                 setOverlay(ActiveOverlay.NONE)
                 true
             }
@@ -152,18 +164,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 setOverlay(ActiveOverlay.TABS)
                 true
             }
-            ActiveOverlay.OMNIBOX -> {
-                setOverlay(ActiveOverlay.NONE)
-                true
-            }
-            ActiveOverlay.TABS,
-            ActiveOverlay.BOOKMARKS,
-            ActiveOverlay.HISTORY,
-            ActiveOverlay.DOWNLOADS,
-            ActiveOverlay.SETTINGS,
-            ActiveOverlay.FLAGS,
-            -> {
-                setOverlay(ActiveOverlay.NONE)
+            ActiveOverlay.FLAGS -> {
+                setOverlay(ActiveOverlay.SETTINGS)
                 true
             }
             ActiveOverlay.NONE -> false
@@ -292,24 +294,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val next = !tab.isDesktopMode
         updateTab(tab.id) { it.copy(isDesktopMode = next) }
         webViewPool.getExisting(tab.id)?.let { wv ->
-            dev.purpose.serenade.engine.HardenedWebSettings.applyDesktopMode(wv, next)
-            wv.reload()
-        }
-    }
-
-    fun toggleSiteDarkMode() {
-        val tab = _uiState.value.activeTab
-        val next = !(tab.darkModeOverride ?: settings.value.algorithmicDarkeningDefault)
-        updateTab(tab.id) { it.copy(darkModeOverride = next) }
-        val host = tab.displayDomain
-        if (host.isNotBlank()) {
-            viewModelScope.launch {
-                val existing = repository.getSitePreference(host) ?: SitePreferenceEntity(host = host)
-                repository.upsertSitePreference(existing.copy(darkModeOverride = next))
-            }
-        }
-        webViewPool.getExisting(tab.id)?.let { wv ->
-            dev.purpose.serenade.engine.HardenedWebSettings.applyDarkening(wv, next)
+            HardenedWebSettings.applyDesktopMode(wv, next)
             wv.reload()
         }
     }
@@ -320,7 +305,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val saved = repository.toggleBookmark(tab.url, tab.title)
             _uiState.update { it.copy(isCurrentBookmarked = saved) }
-            showToast(if (saved) "в закладках" else "удалено из закладок")
+            showToast(if (saved) "в избранном" else "убрано из избранного")
+        }
+    }
+
+    fun removeBookmark(url: String, showFeedback: Boolean = false) {
+        viewModelScope.launch {
+            repository.toggleBookmark(url, "")
+            refreshBookmarkState()
+            if (showFeedback) {
+                showToast("убрано из избранного")
+            }
         }
     }
 
@@ -405,11 +400,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         webViewPool.destroyTab(tabId, tab.isPrivate)
         if (count <= 2) {
             updateTab(tabId) {
-                it.copy(crashCount = count, firstCrashAtMs = firstAt, isCrashed = false, isLoading = true)
+                it.copy(
+                    crashCount = count,
+                    firstCrashAtMs = firstAt,
+                    isCrashed = false,
+                    isLoading = true,
+                    savedState = null,
+                    isHibernated = false,
+                )
             }
         } else {
             updateTab(tabId) {
-                it.copy(crashCount = count, firstCrashAtMs = firstAt, isCrashed = true, isLoading = false)
+                it.copy(
+                    crashCount = count,
+                    firstCrashAtMs = firstAt,
+                    isCrashed = true,
+                    isLoading = false,
+                    savedState = null,
+                    isHibernated = false,
+                )
             }
         }
     }
@@ -424,12 +433,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
         viewModelScope.launch {
-            repository.prefs.update(transform)
-            val s = settings.value
+            val before = settings.value
+            var after = before
+            repository.prefs.update { current ->
+                transform(current).also { after = it }
+            }
+            adblockManager.enabled = after.adblockEnabled
+            val darkNow = after.isDarkTheme
             _uiState.value.tabs.forEach { tab ->
                 webViewPool.getExisting(tab.id)?.let { wv ->
-                    dev.purpose.serenade.engine.HardenedWebSettings.applyCookiePolicy(wv, s.blockThirdPartyCookies)
-                    dev.purpose.serenade.engine.HardenedWebSettings.applyBfCache(wv, s.bfCacheEnabled)
+                    HardenedWebSettings.applyCookiePolicy(wv, after.blockThirdPartyCookies)
+                    HardenedWebSettings.applyBfCache(wv, after.bfCacheEnabled)
+                    if (before.isDarkTheme != darkNow && !HardenedWebSettings.isAuthOrChallengeUrl(wv.url)) {
+                        HardenedWebSettings.applyDarkening(wv, darkNow)
+                    }
                 }
             }
         }
@@ -472,37 +489,44 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             showToast("проверка обновлений...")
-            val info = GitHubUpdateChecker.checkLatest(currentVersion, endpointUrl)
-            if (info != null) {
-                val apkUrl = info.apkDownloadUrl
-                showToast(
-                    message = "доступна ${info.tagName}",
-                    actionLabel = if (apkUrl != null) "обновить" else "открыть",
-                    onAction = {
-                        if (apkUrl != null) {
-                            viewModelScope.launch {
-                                showToast("загрузка ${info.tagName}...")
-                                val apkFile = GitHubUpdateChecker.downloadApk(
-                                    context = getApplication(),
-                                    downloadUrl = apkUrl,
-                                    tagName = info.tagName,
-                                )
-                                if (apkFile != null) {
-                                    val started = GitHubUpdateChecker.installApk(getApplication(), apkFile)
-                                    if (!started) {
-                                        showToast("разрешите установку из этого источника")
+            when (val result = GitHubUpdateChecker.checkLatest(currentVersion, endpointUrl)) {
+                is UpdateCheckResult.Available -> {
+                    val info = result.release
+                    val apkUrl = info.apkDownloadUrl
+                    showToast(
+                        message = "доступна ${info.tagName}",
+                        actionLabel = if (apkUrl != null) "обновить" else "открыть",
+                        onAction = {
+                            if (apkUrl != null) {
+                                viewModelScope.launch {
+                                    showToast("загрузка ${info.tagName}...")
+                                    val apkFile = GitHubUpdateChecker.downloadApk(
+                                        context = getApplication(),
+                                        downloadUrl = apkUrl,
+                                        tagName = info.tagName,
+                                        currentVersion = currentVersion,
+                                    )
+                                    if (apkFile != null) {
+                                        val started = GitHubUpdateChecker.installApk(getApplication(), apkFile)
+                                        if (!started) {
+                                            showToast("разрешите установку из этого источника")
+                                        }
+                                    } else {
+                                        showToast("не удалось скачать обновление")
                                     }
-                                } else {
-                                    showToast("не удалось скачать обновление")
                                 }
+                            } else {
+                                openNewTab(info.htmlUrl)
                             }
-                        } else {
-                            openNewTab(info.htmlUrl)
-                        }
-                    },
-                )
-            } else {
-                showToast("установлена последняя версия")
+                        },
+                    )
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    showToast("установлена последняя версия")
+                }
+                is UpdateCheckResult.Error -> {
+                    showToast("ошибка проверки: ${result.message}")
+                }
             }
             repository.prefs.update { it.copy(lastUpdateCheckAt = System.currentTimeMillis()) }
         }
@@ -553,6 +577,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         _uiState.value.tabs.forEach { webViewPool.destroyTab(it.id, it.isPrivate) }
+        thumbnailCache.shutdown()
         super.onCleared()
     }
 }

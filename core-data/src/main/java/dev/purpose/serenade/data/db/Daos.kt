@@ -112,6 +112,9 @@ interface FilterListDao {
     @Query("SELECT * FROM filter_lists WHERE enabled = 1")
     suspend fun getEnabled(): List<FilterListEntity>
 
+    @Query("SELECT COUNT(*) FROM filter_lists")
+    suspend fun count(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(list: FilterListEntity): Long
 

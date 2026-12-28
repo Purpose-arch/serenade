@@ -107,16 +107,20 @@ fun AdaptiveAddressBar(
         }
     }
 
-    val shimmerTransition = rememberInfiniteTransition(label = "glassShimmer")
-    val shimmerProgress by shimmerTransition.animateFloat(
-        initialValue = -0.5f,
-        targetValue = 1.5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "shimmerX",
-    )
+    val shimmerProgress = if (isLoading) {
+        val shimmerTransition = rememberInfiniteTransition(label = "glassShimmer")
+        shimmerTransition.animateFloat(
+            initialValue = -0.5f,
+            targetValue = 1.5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "shimmerX",
+        ).value
+    } else {
+        -0.5f
+    }
 
     var totalDx by remember { mutableFloatStateOf(0f) }
     var totalDy by remember { mutableFloatStateOf(0f) }

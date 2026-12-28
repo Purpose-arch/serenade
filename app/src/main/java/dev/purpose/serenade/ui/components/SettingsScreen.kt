@@ -59,10 +59,11 @@ import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 
 /**
- * Full iOS 15 Inset Grouped rebuild of Settings:
- * - Calm translucent navigation bar with centered title and scroll-linked hairline divider.
- * - Rounded `10.dp` grouped cards with `0.5.dp` inset dividers aligned to text start.
- * - Classic iOS 15 capsule toggles, segmented controls, and subtle trailing chevrons.
+ * Minimal iOS 15 Inset Grouped Settings:
+ * - Only 2 themes: graphite (dark) & glass (light).
+ * - Site dark mode follows the app theme automatically (no separate toggle).
+ * - No unused liquid glass toggle.
+ * - Clean, low-noise sections focused on essential actions.
  */
 @Composable
 fun SettingsScreen(
@@ -88,11 +89,7 @@ fun SettingsScreen(
     }
     var customFilterUrl by remember { mutableStateOf("") }
 
-    val groupedBg = if (palette.isDark) {
-        palette.background
-    } else {
-        Color(0xFFF2F2F7)
-    }
+    val groupedBg = if (palette.isDark) palette.background else Color(0xFFF2F2F7)
     val navDividerColor by animateColorAsState(
         targetValue = if (showNavDivider) {
             if (palette.isDark) Color(0xFF38383A) else Color(0xFFC6C6C8).copy(alpha = 0.8f)
@@ -171,54 +168,31 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            // 1. Appearance
+            // 1. Appearance (strictly 2 themes + address bar position)
             item {
                 Column {
-                    SereneSectionHeader("оформление")
+                    SereneSectionHeader("вид")
                     SereneInsetGroupCard {
                         Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            SereneLiquidSegmentedControl(
-                                items = listOf(
-                                    "PURE_MONOCHROME" to "mono",
-                                    "IOS_26_GLASS" to "glass",
-                                    "GRAPHITE" to "graphite",
-                                ),
-                                selected = settings.themePreset,
-                                onSelect = { preset -> onUpdateSettings { it.copy(themePreset = preset) } },
+                            Text(
+                                text = "тема",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textPrimary,
                             )
                             SereneLiquidSegmentedControl(
                                 items = listOf(
-                                    "IOS_CLASSIC" to "classic",
-                                    "MATERIAL_YOU" to "you",
-                                    "OLED_PURE" to "oled",
+                                    "GRAPHITE" to "тёмная",
+                                    "GLASS" to "светлая",
                                 ),
-                                selected = settings.themePreset,
+                                selected = if (settings.themePreset == "GLASS") "GLASS" else "GRAPHITE",
                                 onSelect = { preset -> onUpdateSettings { it.copy(themePreset = preset) } },
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            SereneLiquidSegmentedControl(
-                                items = listOf(
-                                    "AUTO" to "auto",
-                                    "DARK" to "dark",
-                                    "LIGHT" to "light",
-                                ),
-                                selected = settings.themeMode,
-                                onSelect = { mode -> onUpdateSettings { it.copy(themeMode = mode) } },
                             )
                         }
-                        SereneInsetDivider()
-                        SereneInsetRow(
-                            title = "liquid glass",
-                            trailing = {
-                                SereneGlassSwitch(
-                                    checked = settings.liquidGlassEnabled,
-                                    onCheckedChange = { v -> onUpdateSettings { it.copy(liquidGlassEnabled = v) } },
-                                )
-                            },
-                        )
                         SereneInsetDivider()
                         Column(
                             modifier = Modifier
@@ -241,14 +215,13 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    SereneSectionFooter("бар автоматически подстраивает цвет под ближайшие 5% страницы")
                 }
             }
 
-            // 2. Privacy & Sites
+            // 2. Privacy (minimal, essential only)
             item {
                 Column {
-                    SereneSectionHeader("приватность и сайты")
+                    SereneSectionHeader("приватность")
                     SereneInsetGroupCard {
                         SereneInsetRow(
                             title = "подсказки в поиске",
@@ -281,27 +254,14 @@ fun SettingsScreen(
                                 )
                             },
                         )
-                        SereneInsetDivider()
-                        SereneInsetRow(
-                            title = "тёмный режим сайтов",
-                            trailing = {
-                                SereneGlassSwitch(
-                                    checked = settings.algorithmicDarkeningDefault,
-                                    onCheckedChange = { v ->
-                                        onUpdateSettings { it.copy(algorithmicDarkeningDefault = v) }
-                                    },
-                                )
-                            },
-                        )
                     }
-                    SereneSectionFooter("тёмный режим автоматически отключается на страницах входа и капчи")
                 }
             }
 
             // 3. Adblock & Filter Lists
             item {
                 Column {
-                    SereneSectionHeader("фильтры и защита")
+                    SereneSectionHeader("фильтры")
                     SereneInsetGroupCard {
                         SereneInsetRow(
                             title = "блокировка рекламы",
@@ -360,10 +320,13 @@ fun SettingsScreen(
                             }
                             SereneGlassPrimaryButton(
                                 text = "добавить",
-                                enabled = customFilterUrl.isNotBlank(),
+                                enabled = customFilterUrl.trim().let {
+                                    it.startsWith("https://") || it.startsWith("http://")
+                                },
                                 onClick = {
-                                    if (customFilterUrl.isNotBlank()) {
-                                        onAddCustomFilterList(customFilterUrl.trim())
+                                    val normalized = customFilterUrl.trim()
+                                    if (normalized.startsWith("https://") || normalized.startsWith("http://")) {
+                                        onAddCustomFilterList(normalized)
                                         customFilterUrl = ""
                                     }
                                 },
@@ -433,7 +396,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. About & Flags
+            // 5. About
             item {
                 Column {
                     SereneSectionHeader("о приложении")

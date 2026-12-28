@@ -43,7 +43,6 @@ class SerenadeWebViewClient(
     private val dominantColorJs by lazy { EngineBootstrap.loadJsAsset(context, "dominant_color.js") }
     private val spaObserverJs by lazy { EngineBootstrap.loadJsAsset(context, "spa_observer.js") }
     private val blobHookJs by lazy { EngineBootstrap.loadJsAsset(context, "blob_download_hook.js") }
-    private val gmPolyfillJs by lazy { EngineBootstrap.loadJsAsset(context, "gm_polyfill.js") }
 
     override fun shouldInterceptRequest(
         view: WebView,
@@ -57,9 +56,13 @@ class SerenadeWebViewClient(
                 "<p style='color:#9ca3af;'>домен найден в локальном списке фишинга</p></body></html>"
             return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray()))
         }
+        // Never intercept non-GET requests (chat/API POST, PUT, PATCH, DELETE, OPTIONS).
+        val method = request.method?.uppercase().orEmpty()
+        if (method.isNotEmpty() && method != "GET" && method != "HEAD") {
+            return null
+        }
+
         // Never let adblock filter lists break Cloudflare Turnstile, hCaptcha, reCAPTCHA or OAuth.
-        // Only disable algorithmic darkening when the MAIN frame itself is an auth/challenge page,
-        // NOT when a subresource (like gstatic.com fonts or cloudflareinsights) loads on a normal site!
         if (HardenedWebSettings.isAuthOrChallengeUrl(reqUrl) || HardenedWebSettings.isAuthOrChallengeHost(reqHost)) {
             if (request.isForMainFrame) {
                 view.post { HardenedWebSettings.applyDarkening(view, false) }
@@ -159,7 +162,6 @@ class SerenadeWebViewClient(
         if (dominantColorJs.isNotBlank()) view.evaluateJavascript(dominantColorJs, null)
         if (spaObserverJs.isNotBlank()) view.evaluateJavascript(spaObserverJs, null)
         if (blobHookJs.isNotBlank()) view.evaluateJavascript(blobHookJs, null)
-        if (gmPolyfillJs.isNotBlank()) view.evaluateJavascript(gmPolyfillJs, null)
 
         // Single cosmetic resources lookup (avoid double Rust bridge call)
         if (!HardenedWebSettings.isAuthOrChallengeUrl(url)) {

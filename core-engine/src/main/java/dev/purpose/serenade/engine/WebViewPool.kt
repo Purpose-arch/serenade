@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.os.Bundle
 import android.util.Log
+import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
@@ -78,6 +79,7 @@ class WebViewPool(
             val bundle = Bundle()
             runCatching {
                 entry.webView.saveState(bundle)
+                (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
                 entry.wrapper.baseContext = appContext
                 entry.webView.stopLoading()
                 entry.webView.destroy()
@@ -94,6 +96,7 @@ class WebViewPool(
         val entry = pool.remove(tabId)
         if (entry != null) {
             runCatching {
+                (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
                 entry.wrapper.baseContext = appContext
                 entry.webView.stopLoading()
                 entry.webView.loadUrl("about:blank")

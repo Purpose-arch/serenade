@@ -8,6 +8,7 @@
     <string name="history">история</string>
     <string name="downloads">загрузки</string>
     <string name="settings">настройки</string>
+    <string name="tabs">вкладки</string>
     <string name="archive">архив</string>
     <string name="private_tab">приватная</string>
     <string name="closed_undo">закрыто</string>

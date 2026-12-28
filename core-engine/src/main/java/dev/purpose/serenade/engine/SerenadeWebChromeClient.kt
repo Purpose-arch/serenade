@@ -25,6 +25,10 @@ class SerenadeWebChromeClient(
     private val onOpenNewTabUrl: (url: String) -> Unit,
 ) : WebChromeClient() {
 
+    private fun extractOrigin(url: String): String =
+        runCatching { Uri.parse(url).host?.takeIf { it.isNotBlank() } }.getOrNull()
+            ?: url.substringAfter("://").substringBefore('/')
+
     override fun onProgressChanged(view: WebView, newProgress: Int) {
         onProgressChangedCallback(newProgress)
     }
@@ -92,7 +96,7 @@ class SerenadeWebChromeClient(
     ): Boolean {
         onJsDialog(
             PendingJsDialog.Alert(
-                origin = url.substringAfter("://").substringBefore('/'),
+                origin = extractOrigin(url),
                 message = message,
                 onDismiss = { result.confirm() },
             ),
@@ -108,7 +112,7 @@ class SerenadeWebChromeClient(
     ): Boolean {
         onJsDialog(
             PendingJsDialog.Confirm(
-                origin = url.substringAfter("://").substringBefore('/'),
+                origin = extractOrigin(url),
                 message = message,
                 onResult = { ok -> if (ok) result.confirm() else result.cancel() },
             ),
@@ -125,7 +129,7 @@ class SerenadeWebChromeClient(
     ): Boolean {
         onJsDialog(
             PendingJsDialog.Prompt(
-                origin = url.substringAfter("://").substringBefore('/'),
+                origin = extractOrigin(url),
                 message = message,
                 defaultValue = defaultValue,
                 onResult = { value ->
@@ -147,12 +151,15 @@ class SerenadeWebChromeClient(
             onOpenNewTabUrl(hit)
             return false
         }
-        val temp = WebView(view.context)
+        val temp = WebView(view.context.applicationContext)
         var handled = false
         val destroyLater = Runnable {
             if (!handled) {
                 handled = true
-                runCatching { temp.destroy() }
+                runCatching {
+                    temp.stopLoading()
+                    temp.destroy()
+                }
             }
         }
         temp.postDelayed(destroyLater, 8_000L)
@@ -162,7 +169,7 @@ class SerenadeWebChromeClient(
                     handled = true
                     temp.removeCallbacks(destroyLater)
                     onOpenNewTabUrl(req.url.toString())
-                    temp.post { runCatching { temp.destroy() } }
+                    temp.post { runCatching { temp.stopLoading(); temp.destroy() } }
                 }
                 return true
             }
@@ -172,7 +179,7 @@ class SerenadeWebChromeClient(
                     handled = true
                     temp.removeCallbacks(destroyLater)
                     onOpenNewTabUrl(url)
-                    temp.post { runCatching { temp.destroy() } }
+                    temp.post { runCatching { temp.stopLoading(); temp.destroy() } }
                 }
             }
         }

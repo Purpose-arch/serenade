@@ -122,17 +122,20 @@ fun DepthStackTabSwitcher(
     }
 
     LaunchedEffect(Unit) {
-        var lastNanos = withFrameNanos { it }
         while (true) {
-            val now = withFrameNanos { it }
-            val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-            lastNanos = now
-            if (scrollSpring.isRunning) {
-                scrollSpring.step(dt)
-                val rounded = scrollSpring.value.roundToInt().coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
-                if (rounded != lastHapticIdx) {
-                    lastHapticIdx = rounded
-                    view.performSereneSegmentTick()
+            androidx.compose.runtime.snapshotFlow { scrollSpring.isRunning }.collect { running ->
+                if (!running) return@collect
+                var lastNanos = withFrameNanos { it }
+                while (scrollSpring.isRunning) {
+                    val now = withFrameNanos { it }
+                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    lastNanos = now
+                    scrollSpring.step(dt)
+                    val rounded = scrollSpring.value.roundToInt().coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+                    if (rounded != lastHapticIdx) {
+                        lastHapticIdx = rounded
+                        view.performSereneSegmentTick()
+                    }
                 }
             }
         }
@@ -228,7 +231,7 @@ fun DepthStackTabSwitcher(
             contentAlignment = Alignment.Center,
         ) {
             tabs.forEachIndexed { index, tab ->
-                val thumb = thumbnailProvider(tab.id)
+                val thumb = remember(tab.id) { thumbnailProvider(tab.id) }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

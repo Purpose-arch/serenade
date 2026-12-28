@@ -11,7 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
-import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -26,7 +25,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import dev.purpose.serenade.design.theme.AnimationPreset
 import dev.purpose.serenade.design.theme.SerenadeTheme
-import dev.purpose.serenade.design.theme.ThemeMode
 import dev.purpose.serenade.design.theme.ThemePreset
 import dev.purpose.serenade.media.pip.PipController
 import dev.purpose.serenade.ui.ActiveOverlay
@@ -37,7 +35,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val viewModel: BrowserViewModel by viewModels()
 
-    private lateinit var rootFrame: FrameLayout
+    private lateinit var rootFrame: FrameLayoutCompat
     private var customVideoView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
@@ -72,7 +70,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        rootFrame = FrameLayout(this).apply {
+        rootFrame = FrameLayoutCompat(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -85,17 +83,12 @@ class MainActivity : ComponentActivity() {
         val composeView = ComposeView(this).apply {
             setContent {
                 val settings by viewModel.settings.collectAsState()
-                val preset = runCatching { ThemePreset.valueOf(settings.themePreset) }
-                    .getOrDefault(ThemePreset.PURE_MONOCHROME)
-                val mode = runCatching { ThemeMode.valueOf(settings.themeMode) }
-                    .getOrDefault(ThemeMode.DARK)
+                val preset = if (settings.themePreset == "GLASS") ThemePreset.GLASS else ThemePreset.GRAPHITE
                 val anim = runCatching { AnimationPreset.valueOf(settings.animationPreset) }
                     .getOrDefault(AnimationPreset.FULL)
 
                 SerenadeTheme(
-                    themeMode = mode,
                     themePreset = preset,
-                    liquidGlassEnabled = settings.liquidGlassEnabled,
                     animationPreset = anim,
                 ) {
                     BrowserScreen(
@@ -172,7 +165,7 @@ class MainActivity : ComponentActivity() {
         customViewCallback = callback
         rootFrame.addView(
             view,
-            FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ),
@@ -210,3 +203,5 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private typealias FrameLayoutCompat = android.widget.FrameLayout

@@ -5,15 +5,32 @@ import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.purpose.serenade.data.db.UserscriptEntity
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Injects GreasyFork-compatible `.user.js` scripts with mandatory `GM_addStyle`
- * / `GM_getValue` / `GM_setValue` polyfills.
+ * / `GM_getValue` / `GM_setValue` polyfills only when enabled scripts exist.
  */
 object UserscriptInjector {
-    fun installDocumentStartPolyfill(context: Context, webView: WebView) {
+    @Volatile
+    private var cachedPolyfill: String? = null
+    private val compiledPatternCache = ConcurrentHashMap<String, Regex>()
+
+    private fun getPolyfill(context: Context): String {
+        cachedPolyfill?.let { return it }
+        return EngineBootstrap.loadJsAsset(context, "gm_polyfill.js").also {
+            if (it.isNotBlank()) cachedPolyfill = it
+        }
+    }
+
+    fun installDocumentStartPolyfill(
+        context: Context,
+        webView: WebView,
+        hasEnabledScripts: Boolean = false,
+    ) {
+        if (!hasEnabledScripts) return
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        val polyfill = EngineBootstrap.loadJsAsset(context, "gm_polyfill.js")
+        val polyfill = getPolyfill(context)
         if (polyfill.isBlank()) return
         runCatching {
             WebViewCompat.addDocumentStartJavaScript(webView, polyfill, setOf("*"))
@@ -29,7 +46,7 @@ object UserscriptInjector {
         if (scripts.isEmpty()) return
         val enabledScripts = scripts.filter { it.enabled && matches(url, it.matchPatterns) }
         if (enabledScripts.isEmpty()) return
-        val polyfill = EngineBootstrap.loadJsAsset(context, "gm_polyfill.js")
+        val polyfill = getPolyfill(context)
         enabledScripts.forEach { script ->
             val wrapped = "(function(){$polyfill\ntry{\n${script.source}\n}catch(e){console.warn('serenade userscript',e);}})();"
             webView.evaluateJavascript(wrapped, null)
@@ -46,22 +63,26 @@ object UserscriptInjector {
                 listOf(pattern)
             }
             candidates.any { candidate ->
-                val regex = buildString {
-                    append("^")
-                    candidate.forEach { ch ->
-                        when (ch) {
-                            '*' -> append(".*")
-                            '?' -> append(".")
-                            '.', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|', '\\' -> {
-                                append('\\')
-                                append(ch)
+                val regex = compiledPatternCache.getOrPut(candidate) {
+                    val expr = buildString {
+                        append("^")
+                        candidate.forEach { ch ->
+                            when (ch) {
+                                '*' -> append(".*")
+                                '?' -> append(".")
+                                '.', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|', '\\' -> {
+                                    append('\\')
+                                    append(ch)
+                                }
+                                else -> append(ch)
                             }
-                            else -> append(ch)
                         }
+                        append("$")
                     }
-                    append("$")
+                    runCatching { Regex(expr, RegexOption.IGNORE_CASE) }
+                        .getOrDefault(Regex("a^"))
                 }
-                runCatching { Regex(regex, RegexOption.IGNORE_CASE).matches(url) }.getOrDefault(false)
+                regex.matches(url)
             }
         }
     }

@@ -24,7 +24,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -34,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -101,9 +102,12 @@ fun BrowserScreen(
     val activity = context as? Activity
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
+    var barHeightPx by remember { mutableIntStateOf(0) }
     val activeTab = state.activeTab
-    val darkeningActive = activeTab.darkModeOverride ?: settings.algorithmicDarkeningDefault
+    // Site dark mode automatically follows the app theme (Graphite = dark, Glass = light).
+    val darkeningActive = palette.isDark
 
     // Keep system status/nav bar icon polarity crisp on NewTab, Crash overlay, and every full-screen sheet
     val overlayOverridesBars = state.overlay != ActiveOverlay.NONE || activeTab.isNewTab || activeTab.isCrashed
@@ -133,6 +137,17 @@ fun BrowserScreen(
         }
     }
 
+    // Apply theme-linked site darkening only when theme or active tab changes (avoids recomposition churn).
+    LaunchedEffect(darkeningActive, activeTab.id, activeTab.isNewTab) {
+        if (activeTab.isNewTab) return@LaunchedEffect
+        val wv = viewModel.webViewPool.getExisting(activeTab.id) ?: return@LaunchedEffect
+        val isChallenge = HardenedWebSettings.isAuthOrChallengeUrl(wv.url)
+        HardenedWebSettings.applyDarkening(
+            webView = wv,
+            enabled = if (isChallenge) false else darkeningActive,
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -141,7 +156,12 @@ fun BrowserScreen(
         if (activeTab.isNewTab) {
             NewTabScreen(
                 isPrivate = activeTab.isPrivate,
+                favorites = bookmarks,
                 position = settings.addressBarPosition,
+                onOpenFavorite = { url -> viewModel.navigateActive(url) },
+                onRemoveFavorite = { url ->
+                    viewModel.removeBookmark(url, showFeedback = true)
+                },
                 onSearchClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
                 onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
                 onMenuAnchorPositioned = { rect -> menuAnchor = rect },
@@ -153,48 +173,28 @@ fun BrowserScreen(
                 onReload = { viewModel.navigateActive(activeTab.url) },
             )
         } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                val bar: @Composable () -> Unit = {
-                    AdaptiveAddressBar(
-                        domain = activeTab.displayDomain,
-                        isSecure = activeTab.isSecure,
-                        isLoading = activeTab.isLoading,
-                        sampledColorHex = activeTab.dominantColorHex,
-                        darkeningActive = darkeningActive,
-                        position = settings.addressBarPosition,
-                        onBarClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
-                        onBarLongClick = {
-                            clipboard.setText(AnnotatedString(activeTab.url))
-                            viewModel.showToast("скопировано")
-                        },
-                        onSwipeTab = { delta -> viewModel.cycleTab(delta) },
-                        onSwipeToTabs = {
-                            val wv = viewModel.webViewPool.getExisting(activeTab.id)
-                            viewModel.captureThumbnail(activeTab.id, wv)
-                            viewModel.setOverlay(ActiveOverlay.TABS)
-                        },
-                        onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
-                        onMenuAnchorPositioned = { rect -> menuAnchor = rect },
-                    )
-                }
+            val isBarBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
+            val barInsetDp = with(density) { barHeightPx.toDp() }
 
-                if (settings.addressBarPosition == AddressBarPosition.TOP) {
-                    bar()
-                }
-
+            // Fixed-slot Box layout: WebView stays in the exact same composition slot when switching
+            // TOP <-> BOTTOM, eliminating the blank/empty rectangle bug caused by Column reordering.
+            Box(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
                         .fillMaxSize()
                         .then(
-                            if (settings.addressBarPosition == AddressBarPosition.TOP) {
-                                Modifier.navigationBarsPadding()
+                            if (isBarBottom) {
+                                Modifier
+                                    .statusBarsPadding()
+                                    .padding(bottom = barInsetDp)
                             } else {
-                                Modifier.statusBarsPadding()
+                                Modifier
+                                    .navigationBarsPadding()
+                                    .padding(top = barInsetDp)
                             },
                         ),
                 ) {
-                    key(activeTab.id) {
+                    key(activeTab.id, activeTab.crashCount) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { _ ->
@@ -209,7 +209,11 @@ fun BrowserScreen(
                                         desktopMode = activeTab.isDesktopMode,
                                         bfCacheEnabled = settings.bfCacheEnabled,
                                     )
-                                    UserscriptInjector.installDocumentStartPolyfill(context, webView)
+                                    UserscriptInjector.installDocumentStartPolyfill(
+                                        context = context,
+                                        webView = webView,
+                                        hasEnabledScripts = viewModel.userscripts.value.any { it.enabled },
+                                    )
                                     webView.addJavascriptInterface(
                                         object {
                                             @JavascriptInterface
@@ -320,6 +324,7 @@ fun BrowserScreen(
                                     val saved = activeTab.savedState
                                     if (saved != null) {
                                         webView.restoreState(saved)
+                                        viewModel.clearTabSavedState(activeTab.id)
                                     } else {
                                         webView.loadUrl(activeTab.url)
                                     }
@@ -330,24 +335,38 @@ fun BrowserScreen(
                                 (wv.parent as? ViewGroup)?.removeView(wv)
                                 wv
                             },
-                            update = { webView ->
-                                val isChallenge = HardenedWebSettings.isAuthOrChallengeUrl(webView.url)
-                                HardenedWebSettings.applyDarkening(
-                                    webView = webView,
-                                    enabled = if (isChallenge) false else darkeningActive,
-                                )
-                            },
                         )
                     }
                 }
 
-                if (settings.addressBarPosition == AddressBarPosition.BOTTOM) {
-                    bar()
-                }
+                AdaptiveAddressBar(
+                    domain = activeTab.displayDomain,
+                    isSecure = activeTab.isSecure,
+                    isLoading = activeTab.isLoading,
+                    sampledColorHex = activeTab.dominantColorHex,
+                    darkeningActive = darkeningActive,
+                    position = settings.addressBarPosition,
+                    onBarClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
+                    onBarLongClick = {
+                        clipboard.setText(AnnotatedString(activeTab.url))
+                        viewModel.showToast("скопировано")
+                    },
+                    onSwipeTab = { delta -> viewModel.cycleTab(delta) },
+                    onSwipeToTabs = {
+                        val wv = viewModel.webViewPool.getExisting(activeTab.id)
+                        viewModel.captureThumbnail(activeTab.id, wv)
+                        viewModel.setOverlay(ActiveOverlay.TABS)
+                    },
+                    onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
+                    onMenuAnchorPositioned = { rect -> menuAnchor = rect },
+                    modifier = Modifier
+                        .align(if (isBarBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                        .onSizeChanged { size -> barHeightPx = size.height },
+                )
             }
         }
 
-        // Animated Menu (`⋯`)
+        // Animated iOS 15 context menu (`⋯`)
         PrismMorphMenu(
             visible = state.overlay == ActiveOverlay.PRISM_MENU,
             anchorRect = menuAnchor,
@@ -356,6 +375,7 @@ fun BrowserScreen(
             isBookmarked = state.isCurrentBookmarked,
             isDesktopMode = activeTab.isDesktopMode,
             isDarkModeOn = darkeningActive,
+            isNewTab = activeTab.isNewTab,
             onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
             onBack = { viewModel.webViewPool.getExisting(activeTab.id)?.goBack() },
             onForward = { viewModel.webViewPool.getExisting(activeTab.id)?.goForward() },
@@ -371,7 +391,6 @@ fun BrowserScreen(
                 }
             },
             onToggleDesktop = { viewModel.toggleDesktopMode() },
-            onToggleDarkMode = { viewModel.toggleSiteDarkMode() },
             onOpenTabs = {
                 val wv = viewModel.webViewPool.getExisting(activeTab.id)
                 viewModel.captureThumbnail(activeTab.id, wv)
@@ -394,7 +413,7 @@ fun BrowserScreen(
             onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
         )
 
-        // Smooth 3D Depth Stack Tab Switcher (symmetric zoom in & back)
+        // Smooth 3D Depth Stack Tab Switcher
         AnimatedVisibility(
             visible = state.overlay == ActiveOverlay.TABS,
             enter = fadeIn(SereneMotion.TabStackEnterSpring) +
@@ -423,7 +442,7 @@ fun BrowserScreen(
             )
         }
 
-        // Authentic iOS 15 navigation push/pop full-screen sheets
+        // Authentic iOS 15 navigation push/pop full-screen sheets with polished slide + scale exit
         val sheetOverlay = when (state.overlay) {
             ActiveOverlay.ARCHIVE,
             ActiveOverlay.BOOKMARKS,
@@ -437,20 +456,35 @@ fun BrowserScreen(
         AnimatedContent(
             targetState = sheetOverlay,
             transitionSpec = {
-                if (targetState != null) {
-                    val enter = slideInHorizontally(
-                        animationSpec = SereneMotion.IosSheetEnterSpring,
-                        initialOffsetX = { it },
-                    ) + fadeIn(tween(200, easing = SereneMotion.EaseOutCubic))
-                    val exit = fadeOut(tween(180, easing = SereneMotion.EaseInCubic))
-                    enter togetherWith exit
-                } else {
-                    val enter = fadeIn(tween(180, easing = SereneMotion.EaseOutCubic))
-                    val exit = slideOutHorizontally(
-                        animationSpec = SereneMotion.IosSheetExitSpring,
-                        targetOffsetX = { it },
-                    ) + fadeOut(tween(220, easing = SereneMotion.EaseInCubic))
-                    enter togetherWith exit
+                when {
+                    // Pushing a sheet (NONE -> sheet, or SETTINGS -> FLAGS)
+                    initialState == null && targetState != null ||
+                        initialState == ActiveOverlay.SETTINGS && targetState == ActiveOverlay.FLAGS -> {
+                        val enter = slideInHorizontally(
+                            animationSpec = SereneMotion.IosSheetEnterSpring,
+                            initialOffsetX = { (it * 0.92f).toInt() },
+                        ) + fadeIn(tween(200, easing = SereneMotion.EaseOutCubic))
+                        val exit = slideOutHorizontally(
+                            animationSpec = SereneMotion.IosSheetExitSpring,
+                            targetOffsetX = { -(it * 0.22f).toInt() },
+                        ) + fadeOut(tween(200, easing = SereneMotion.EaseOutCubic))
+                        enter togetherWith exit
+                    }
+                    // Popping a sheet back (sheet -> NONE, or FLAGS -> SETTINGS)
+                    else -> {
+                        val enter = slideInHorizontally(
+                            animationSpec = SereneMotion.IosSheetEnterSpring,
+                            initialOffsetX = { -(it * 0.22f).toInt() },
+                        ) + fadeIn(tween(200, easing = SereneMotion.EaseOutCubic))
+                        val exit = slideOutHorizontally(
+                            animationSpec = SereneMotion.IosSheetExitSpring,
+                            targetOffsetX = { it },
+                        ) + scaleOut(
+                            targetScale = 0.96f,
+                            animationSpec = tween(240, easing = SereneMotion.EaseOutCubic),
+                        ) + fadeOut(tween(200, easing = SereneMotion.EaseInCubic))
+                        enter togetherWith exit
+                    }
                 }
             },
             label = "sheetOverlayTransition",
@@ -462,9 +496,8 @@ fun BrowserScreen(
                 else -> ActiveOverlay.NONE
             }
             val scopeSwipe = rememberCoroutineScope()
-            val densityObj = LocalDensity.current
-            val edgeWidthPx = with(densityObj) { 28.dp.toPx() }
-            val screenWidthPx = with(densityObj) {
+            val edgeWidthPx = with(density) { 28.dp.toPx() }
+            val screenWidthPx = with(density) {
                 LocalConfiguration.current.screenWidthDp.dp.toPx().coerceAtLeast(1f)
             }
             val dragX = remember(overlay) { Animatable(0f) }
@@ -473,18 +506,24 @@ fun BrowserScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(overlay, screenWidthPx) {
+                        var startedAtEdge = false
                         detectHorizontalDragGestures(
                             onDragStart = { start ->
-                                if (start.x > edgeWidthPx) return@detectHorizontalDragGestures
+                                startedAtEdge = start.x <= edgeWidthPx
                             },
                             onDragCancel = {
-                                scopeSwipe.launch {
-                                    dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                                if (startedAtEdge) {
+                                    startedAtEdge = false
+                                    scopeSwipe.launch {
+                                        dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                                    }
                                 }
                             },
                             onDragEnd = {
+                                if (!startedAtEdge) return@detectHorizontalDragGestures
+                                startedAtEdge = false
                                 val progress = dragX.value / screenWidthPx
-                                if (progress > 0.30f) {
+                                if (progress > 0.28f) {
                                     scopeSwipe.launch {
                                         dragX.animateTo(screenWidthPx, spring(dampingRatio = 0.92f, stiffness = 480f))
                                         viewModel.setOverlay(backTarget)
@@ -496,17 +535,20 @@ fun BrowserScreen(
                                 }
                             },
                             onHorizontalDrag = { change, dragAmount ->
-                                if (change.position.x <= edgeWidthPx || dragX.value > 0f) {
-                                    change.consume()
-                                    val next = (dragX.value + dragAmount).coerceIn(0f, screenWidthPx)
-                                    scopeSwipe.launch { dragX.snapTo(next) }
-                                }
+                                if (!startedAtEdge) return@detectHorizontalDragGestures
+                                change.consume()
+                                val next = (dragX.value + dragAmount).coerceIn(0f, screenWidthPx)
+                                scopeSwipe.launch { dragX.snapTo(next) }
                             },
                         )
                     }
                     .graphicsLayer {
+                        val frac = (dragX.value / screenWidthPx).coerceIn(0f, 1f)
                         translationX = dragX.value
-                        shadowElevation = if (dragX.value > 1f) 18f * density else 0f
+                        val sc = 1f - (frac * 0.03f)
+                        scaleX = sc
+                        scaleY = sc
+                        shadowElevation = if (dragX.value > 1f) 20f * density.density else 0f
                     },
             ) {
                 when (overlay) {
@@ -519,7 +561,7 @@ fun BrowserScreen(
                     ActiveOverlay.BOOKMARKS -> BookmarksSheet(
                         items = bookmarks,
                         onOpenUrl = { u -> viewModel.navigateActive(u) },
-                        onDelete = { u -> scope.launch { viewModel.repository.toggleBookmark(u, "") } },
+                        onDelete = { u -> viewModel.removeBookmark(u) },
                         onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
                     )
                     ActiveOverlay.HISTORY -> HistorySheet(

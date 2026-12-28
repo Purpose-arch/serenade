@@ -33,26 +33,45 @@ class FilterUpdateWorker(
         val lists = repo.getEnabledFilterLists()
         if (lists.isEmpty()) return@withContext Result.success()
 
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
-
         val downloaded = mutableListOf<String>()
         for (list in lists) {
+            if (isStopped) return@withContext Result.retry()
+            if (!list.url.startsWith("https://") && !list.url.startsWith("http://")) continue
             runCatching {
-                val req = Request.Builder().url(list.url).build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val body = resp.body?.string().orEmpty()
-                        if (body.isNotBlank()) {
-                            downloaded.add(body)
-                            val ruleCount = body.lineSequence().count { line ->
-                                val t = line.trim()
-                                t.isNotEmpty() && !t.startsWith("!") && !t.startsWith("[")
+                val req = Request.Builder()
+                    .url(list.url)
+                    .header("User-Agent", "serenade-android/filter-updater")
+                    .build()
+                sharedClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val responseBody = resp.body ?: return@use
+                    val declaredLen = responseBody.contentLength()
+                    if (declaredLen > MAX_LIST_BYTES) {
+                        Log.w(TAG, "Skipping oversized filter list ${list.name}: $declaredLen bytes")
+                        return@use
+                    }
+                    val body: String? = responseBody.byteStream().bufferedReader().use { reader ->
+                        val sb = StringBuilder()
+                        val buf = CharArray(8192)
+                        while (true) {
+                            if (isStopped) return@use null
+                            val n = reader.read(buf)
+                            if (n <= 0) break
+                            if (sb.length + n > MAX_LIST_BYTES) {
+                                Log.w(TAG, "Skipping oversized streamed filter list ${list.name}")
+                                return@use null
                             }
-                            repo.updateFilterListMeta(list.id, ruleCount)
+                            sb.append(buf, 0, n)
                         }
+                        sb.toString()
+                    }
+                    if (!body.isNullOrBlank()) {
+                        downloaded.add(body)
+                        val ruleCount = body.lineSequence().count { line ->
+                            val t = line.trim()
+                            t.isNotEmpty() && !t.startsWith("!") && !t.startsWith("[")
+                        }
+                        repo.updateFilterListMeta(list.id, ruleCount)
                     }
                 }
             }.onFailure { err ->
@@ -60,6 +79,7 @@ class FilterUpdateWorker(
             }
         }
 
+        if (isStopped) return@withContext Result.retry()
         if (downloaded.isEmpty()) return@withContext Result.retry()
 
         val snapshotFile = File(applicationContext.filesDir, "adblock/engine.dat")
@@ -82,6 +102,14 @@ class FilterUpdateWorker(
     companion object {
         private const val TAG = "serenade.filters"
         private const val WORK_NAME = "serenade_filter_update"
+        private const val MAX_LIST_BYTES = 25 * 1024 * 1024
+
+        private val sharedClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build()
+        }
 
         fun schedulePeriodic(context: Context) {
             val constraints = Constraints.Builder()

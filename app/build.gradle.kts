@@ -13,8 +13,8 @@ android {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.1.0-beta.9"
+        versionCode = 10
+        versionName = "0.1.0-beta.10"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -23,7 +23,7 @@ android {
         buildConfigField(
             "String",
             "GITHUB_REPO_SLUG",
-            "\"${System.getenv("SERENADE_REPO_SLUG") ?: ""}\"",
+            "\"${System.getenv("SERENADE_REPO_SLUG")?.ifBlank { null } ?: "Purpose-arch/serenade"}\"",
         )
     }
 

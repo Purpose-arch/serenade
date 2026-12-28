@@ -1,14 +1,18 @@
 package dev.purpose.serenade.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,8 +41,10 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.R
+import dev.purpose.serenade.data.db.BookmarkEntity
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
@@ -45,14 +55,19 @@ import dev.purpose.serenade.design.theme.sereneGlass
 import kotlin.math.abs
 
 /**
- * New Tab (`serenade://newtab`):
- * Honors [position] (`TOP` / `BOTTOM`), reports menu button `boundsInRoot` for
- * exact `PrismMorphMenu` anchoring, and supports tab-switcher & tab-cycle swipes.
+ * Minimal New Tab (`serenade://newtab`):
+ * - Zero text headings, hints, or captions — strictly favorites only.
+ * - Clean squircle tiles matching iOS 15 Safari Start Page proportions.
+ * - Honors [position] (`TOP` / `BOTTOM`) and supports swipe-to-tabs gestures.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NewTabScreen(
     isPrivate: Boolean,
+    favorites: List<BookmarkEntity>,
     position: AddressBarPosition,
+    onOpenFavorite: (String) -> Unit,
+    onRemoveFavorite: (String) -> Unit,
     onSearchClick: () -> Unit,
     onMenuClick: () -> Unit,
     onMenuAnchorPositioned: (Rect) -> Unit,
@@ -83,6 +98,10 @@ fun NewTabScreen(
                         canvasDx = 0f
                         canvasDy = 0f
                     },
+                    onDragCancel = {
+                        canvasDx = 0f
+                        canvasDy = 0f
+                    },
                     onDrag = { change, dragAmount ->
                         canvasDx += dragAmount.x
                         canvasDy += dragAmount.y
@@ -101,39 +120,61 @@ fun NewTabScreen(
                 )
             },
     ) {
-        // Subtle start page header (strictly lowercase per Serenade design rules)
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .then(
-                    if (position == AddressBarPosition.TOP) {
-                        Modifier
-                            .statusBarsPadding()
-                            .padding(top = 104.dp, start = 24.dp, end = 24.dp)
-                    } else {
-                        Modifier.padding(top = 88.dp, start = 24.dp, end = 24.dp)
-                    },
+        // Pure favorites grid — zero text headers or hints anywhere on home page
+        if (!isPrivate && favorites.isNotEmpty()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = if (position == AddressBarPosition.TOP) 96.dp else 44.dp,
+                    bottom = if (position == AddressBarPosition.BOTTOM) 96.dp else 32.dp,
                 ),
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Text(
-                text = if (isPrivate) "private browsing" else "serenade",
-                style = MaterialTheme.typography.headlineSmall,
-                color = palette.textPrimary,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = if (isPrivate) {
-                    "history, cookies, and tabs aren't saved"
-                } else if (position == AddressBarPosition.TOP) {
-                    "swipe down for tabs · tap above to search"
-                } else {
-                    "swipe up for tabs · tap below to search"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textSecondary,
-            )
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(favorites, key = { it.url }) { item ->
+                    val glyph = remember(item.host, item.title) {
+                        val source = item.host.removePrefix("www.").ifBlank { item.title }
+                        source.firstOrNull()?.uppercase() ?: "•"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .sereneTactileCapsule(shape = RoundedCornerShape(16.dp), pressScale = 1.06f)
+                            .sereneGlass(
+                                shape = RoundedCornerShape(16.dp),
+                                fillColor = palette.surfaceRow,
+                                rimTop = palette.rimTop,
+                                rimBottom = palette.rimBottom,
+                                rimWidth = 0.6.dp,
+                            )
+                            .combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    view.performSereneSegmentTick()
+                                    onOpenFavorite(item.url)
+                                },
+                                onLongClick = {
+                                    view.performSereneSegmentTick()
+                                    onRemoveFavorite(item.url)
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = glyph,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                            color = palette.textPrimary,
+                        )
+                    }
+                }
+            }
         }
 
         // Address bar honoring TOP / BOTTOM position setting
@@ -176,7 +217,6 @@ fun NewTabScreen(
                             rimTop = palette.rimTop,
                             rimBottom = palette.rimBottom,
                             rimWidth = 0.5.dp,
-                            specularTopAlpha = 0f,
                         )
                         .pointerInput(position) {
                             detectDragGestures(
@@ -243,7 +283,6 @@ fun NewTabScreen(
                             rimTop = palette.rimTop,
                             rimBottom = palette.rimBottom,
                             rimWidth = 0.5.dp,
-                            specularTopAlpha = 0f,
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },

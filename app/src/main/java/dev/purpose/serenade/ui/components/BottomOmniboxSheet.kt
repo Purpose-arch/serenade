@@ -304,6 +304,7 @@ fun BottomOmniboxSheet(
                         keyboardActions = KeyboardActions(
                             onGo = {
                                 imeWasVisible = false
+                                focusManager.clearFocus(force = true)
                                 keyboardController?.hide()
                                 onSubmit(field.text)
                             },

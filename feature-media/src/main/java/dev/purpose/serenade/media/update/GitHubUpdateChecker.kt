@@ -38,6 +38,12 @@ data class GitHubReleaseInfo(
             ?: assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }?.browserDownloadUrl
 }
 
+sealed interface UpdateCheckResult {
+    data class Available(val release: GitHubReleaseInfo) : UpdateCheckResult
+    data class UpToDate(val latestTag: String?) : UpdateCheckResult
+    data class Error(val message: String) : UpdateCheckResult
+}
+
 /**
  * GitHub Releases auto-updater: checks latest release, downloads arm64 APK, and opens installer.
  */
@@ -45,37 +51,63 @@ object GitHubUpdateChecker {
     private const val TAG = "serenade.update"
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun httpClient(timeoutSeconds: Long = 15): OkHttpClient = OkHttpClient.Builder()
+    private val baseClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .build()
+    }
+
+    private fun httpClient(timeoutSeconds: Long = 15): OkHttpClient = baseClient.newBuilder()
         .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
         .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
-        .followRedirects(true)
         .build()
 
     suspend fun checkLatest(
         currentVersion: String,
         endpointUrl: String,
-    ): GitHubReleaseInfo? = withContext(Dispatchers.IO) {
-        if (endpointUrl.isBlank()) return@withContext null
-        runCatching {
+    ): UpdateCheckResult = withContext(Dispatchers.IO) {
+        if (endpointUrl.isBlank()) {
+            return@withContext UpdateCheckResult.Error("не указан репозиторий")
+        }
+        try {
             val req = Request.Builder()
                 .url(endpointUrl)
                 .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "serenade-android/$currentVersion")
+                .header("X-GitHub-Api-Version", "2022-11-28")
                 .build()
             httpClient().newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
+                if (!resp.isSuccessful) {
+                    val reason = when (resp.code) {
+                        403 -> "превышен лимит запросов"
+                        404 -> "релизы не найдены"
+                        else -> "ошибка сервера (${resp.code})"
+                    }
+                    Log.w(TAG, "Update check HTTP ${resp.code}: $endpointUrl")
+                    return@use UpdateCheckResult.Error(reason)
+                }
                 val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) {
+                    return@use UpdateCheckResult.Error("пустой ответ сервера")
+                }
                 val release = json.decodeFromString<GitHubReleaseInfo>(body)
-                if (isNewerVersion(release.tagName, currentVersion)) release else null
+                if (isNewerVersion(release.tagName, currentVersion)) {
+                    UpdateCheckResult.Available(release)
+                } else {
+                    UpdateCheckResult.UpToDate(release.tagName)
+                }
             }
-        }.onFailure { err ->
-            Log.d(TAG, "Update check skipped: ${err.message}")
-        }.getOrNull()
+        } catch (err: Exception) {
+            Log.w(TAG, "Update check failed: ${err.message}")
+            UpdateCheckResult.Error("нет соединения")
+        }
     }
 
     suspend fun downloadApk(
         context: Context,
         downloadUrl: String,
         tagName: String,
+        currentVersion: String = "0.1.0",
     ): File? = withContext(Dispatchers.IO) {
         if (downloadUrl.isBlank()) return@withContext null
         runCatching {
@@ -86,6 +118,7 @@ object GitHubUpdateChecker {
             val req = Request.Builder()
                 .url(downloadUrl)
                 .header("Accept", "application/octet-stream")
+                .header("User-Agent", "serenade-android/$currentVersion")
                 .build()
             httpClient(timeoutSeconds = 60).newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
@@ -135,8 +168,8 @@ object GitHubUpdateChecker {
     }
 
     fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
-        val remoteClean = remoteTag.removePrefix("v")
-        val localClean = currentVersion.removePrefix("v")
+        val remoteClean = remoteTag.trim().removePrefix("v").removePrefix("V")
+        val localClean = currentVersion.trim().removePrefix("v").removePrefix("V")
         val remoteCore = remoteClean.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
         val localCore = localClean.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
         val len = maxOf(remoteCore.size, localCore.size)
@@ -152,7 +185,9 @@ object GitHubUpdateChecker {
         if (remotePre.isNotEmpty() && localPre.isEmpty()) return false
         val remoteBeta = remotePre.substringAfterLast('.').toIntOrNull()
         val localBeta = localPre.substringAfterLast('.').toIntOrNull()
-        if (remoteBeta != null && localBeta != null) return remoteBeta > localBeta
+        if (remoteBeta != null && localBeta != null && remotePre.substringBeforeLast('.') == localPre.substringBeforeLast('.')) {
+            return remoteBeta > localBeta
+        }
         return remotePre > localPre
     }
 }
