@@ -139,6 +139,28 @@ else
   echo "Предупреждение: локальный Java/Android SDK недоступен — unit-тесты выполнятся в GitHub Actions."
 fi
 
+# 3.3. Локальная проверка/сборка Rust adblock-jni (если установлен cargo)
+if [[ -d "$HOME/.cargo/bin" && ":$PATH:" != *":$HOME/.cargo/bin:"* ]]; then
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+if [[ -d "rust/adblock-jni" ]]; then
+  if command -v cargo >/dev/null 2>&1; then
+    if cargo ndk --version >/dev/null 2>&1 && [[ -n "${ANDROID_NDK_HOME:-}" || -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}/ndk" ]]; then
+      echo "Собираю Rust adblock-jni (arm64-v8a, 16 KB aligned)..."
+      (cd rust/adblock-jni && cargo ndk -t arm64-v8a --platform 24 -o ../../core-adblock/src/main/jniLibs build --release)
+      if [[ -f "scripts/check_16kb_alignment.py" ]] && command -v python3 >/dev/null 2>&1; then
+        python3 scripts/check_16kb_alignment.py core-adblock/src/main/jniLibs/arm64-v8a/libadblock_jni.so
+      fi
+    else
+      echo "Проверяю Rust adblock-jni (cargo check --lib)..."
+      (cd rust/adblock-jni && cargo check --lib)
+      echo "Примечание: для полной локальной сборки .so под Android нужны cargo-ndk и ANDROID_NDK_HOME."
+    fi
+  else
+    echo "Предупреждение: cargo не найден — сборка rust/adblock-jni выполнится в GitHub Actions."
+  fi
+fi
+
 # 4. Индексация, коммит, тег и push
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "Индексирую изменения для коммита..."

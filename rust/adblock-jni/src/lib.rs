@@ -97,7 +97,7 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
         };
         let jstr = JString::from(elem);
         if let Some(content) = read_jstring(&mut env, &jstr) {
-            filter_set.add_filter_list(&content, parse_opts);
+            filter_set.add_filter_list(content, parse_opts);
         }
     }
 
