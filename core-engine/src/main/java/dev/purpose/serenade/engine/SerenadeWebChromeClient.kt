@@ -2,7 +2,9 @@ package dev.purpose.serenade.engine
 
 import android.net.Uri
 import android.os.Message
+import android.util.Log
 import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -37,6 +39,16 @@ class SerenadeWebChromeClient(
         if (!title.isNullOrBlank()) {
             onTitleChangedCallback(title)
         }
+    }
+
+    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+        val level = consoleMessage.messageLevel()
+        if (level == ConsoleMessage.MessageLevel.ERROR || level == ConsoleMessage.MessageLevel.WARNING) {
+            val tag = "serenade.js"
+            val msg = "[${level.name}] ${consoleMessage.sourceId()}:${consoleMessage.lineNumber()} ${consoleMessage.message()}"
+            if (level == ConsoleMessage.MessageLevel.ERROR) Log.e(tag, msg) else Log.w(tag, msg)
+        }
+        return false
     }
 
     override fun onShowCustomView(view: View, callback: CustomViewCallback) {

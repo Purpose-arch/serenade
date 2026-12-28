@@ -3,6 +3,7 @@ package dev.purpose.serenade.design.theme
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.abs
 import kotlin.math.cos
@@ -105,7 +106,7 @@ class DockSpring(
         private set
 
     private var params: SpringParams = SereneDockPhysics.FollowSpring
-    var isRunning: Boolean = false
+    var isRunning by mutableStateOf(false)
         private set
 
     fun jumpTo(newValue: Float) {

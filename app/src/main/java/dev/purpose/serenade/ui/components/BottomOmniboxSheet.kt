@@ -2,7 +2,6 @@ package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,12 +42,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -57,17 +56,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.R
 import dev.purpose.serenade.data.repository.OmniboxSuggestion
-import dev.purpose.serenade.design.components.SereneGlassPillChip
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneShapes
+import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.sereneGlass
 
 /**
- * Keyboard-anchored omnibox with smooth GPU-only enter/exit (zero layout fight with IME).
- * Single Back gesture clears focus, hides keyboard, and smoothly dismisses the bar — even when
- * Android's IME intercepts the Back gesture before BackHandler.
+ * Keyboard-anchored omnibox with smooth vertical glide & fade (no collapsing scale).
+ * Paste & Go icon button lives directly inside the right side of the search bar.
  */
 @Composable
 fun BottomOmniboxSheet(
@@ -80,6 +78,7 @@ fun BottomOmniboxSheet(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
+    val view = LocalView.current
     val densityObj = LocalDensity.current
     val density = densityObj.density
     val clipboard = LocalClipboardManager.current
@@ -117,8 +116,6 @@ fun BottomOmniboxSheet(
         dismissNow()
     }
 
-    // If the user dismissed the keyboard with the system back gesture while omnibox is open,
-    // close the omnibox immediately so one back gesture always leaves search.
     LaunchedEffect(visible, isImeVisible) {
         if (!visible) {
             imeWasVisible = false
@@ -163,8 +160,8 @@ fun BottomOmniboxSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = p }
-            .background(Color.Black.copy(alpha = 0.50f))
+            .graphicsLayer { alpha = p.coerceIn(0f, 1f) }
+            .background(Color.Black.copy(alpha = 0.44f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -180,11 +177,7 @@ fun BottomOmniboxSheet(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .graphicsLayer {
                     val inv = 1f - p
-                    translationY = inv * 38f * density
-                    val scale = (0.94f + 0.06f * p).coerceIn(0.90f, 1.02f)
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    translationY = inv * 52f * density
                     alpha = p.coerceIn(0f, 1f)
                 }
                 .clickable(
@@ -214,6 +207,7 @@ fun BottomOmniboxSheet(
                                 .fillMaxWidth()
                                 .clickable {
                                     imeWasVisible = false
+                                    focusManager.clearFocus(force = true)
                                     keyboardController?.hide()
                                     onSubmit(item.url)
                                 }
@@ -248,20 +242,6 @@ fun BottomOmniboxSheet(
                 }
             }
 
-            if (suggestionsEnabled && clipText.isNotBlank()) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                    SereneGlassPillChip(
-                        label = stringResource(R.string.paste_and_go),
-                        selected = false,
-                        onClick = {
-                            imeWasVisible = false
-                            keyboardController?.hide()
-                            onSubmit(clipText)
-                        },
-                    )
-                }
-            }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -273,7 +253,7 @@ fun BottomOmniboxSheet(
                         rimBottom = palette.rimBottom,
                         rimWidth = 0.85.dp,
                     )
-                    .padding(horizontal = 18.dp),
+                    .padding(start = 18.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -317,18 +297,47 @@ fun BottomOmniboxSheet(
                 if (field.text.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clickable {
-                                field = TextFieldValue("")
-                                onQueryChanged("")
-                            },
+                            .size(34.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    field = TextFieldValue("")
+                                    onQueryChanged("")
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = SerenadeIcons.Close,
                             contentDescription = "clear",
                             tint = palette.textSecondary,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+                if (clipText.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    view.performSereneSegmentTick()
+                                    imeWasVisible = false
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                    onSubmit(clipText)
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = SerenadeIcons.Paste,
+                            contentDescription = stringResource(R.string.paste_and_go),
+                            tint = palette.accent,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }

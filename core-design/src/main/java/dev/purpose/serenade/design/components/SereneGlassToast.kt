@@ -80,16 +80,14 @@ fun SereneGlassToastHost(
         AnimatedVisibility(
             visible = toast != null,
             enter = fadeIn(SereneMotion.SearchOpenSpring) +
-                scaleIn(initialScale = 0.92f, animationSpec = SereneMotion.SearchOpenSpring) +
                 slideInVertically(
                     animationSpec = SereneMotion.SearchOpenOffsetSpring,
-                    initialOffsetY = { it / 2 },
+                    initialOffsetY = { it },
                 ),
             exit = fadeOut(SereneMotion.SearchCloseSpring) +
-                scaleOut(targetScale = 0.94f, animationSpec = SereneMotion.SearchCloseSpring) +
                 slideOutVertically(
                     animationSpec = SereneMotion.SearchCloseOffsetSpring,
-                    targetOffsetY = { it / 2 },
+                    targetOffsetY = { it },
                 ),
         ) {
             val active = retainedToast ?: return@AnimatedVisibility

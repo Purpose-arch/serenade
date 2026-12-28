@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import dev.purpose.serenade.R
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
@@ -98,20 +99,12 @@ fun DepthStackTabSwitcher(
 
     val initialIdx = tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
     val scrollSpring = remember { DockSpring(initialIdx.toFloat()) }
-    val enterProgress = remember { Animatable(0f) }
     val dragOffsetAnim = remember { Animatable(0f) }
     var lastHapticIdx by remember { mutableIntStateOf(initialIdx) }
     var draggingCardId by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = true) {
         onDismiss()
-    }
-
-    LaunchedEffect(Unit) {
-        enterProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = SereneMotion.TabStackEnterSpring,
-        )
     }
 
     LaunchedEffect(tabs.size) {
@@ -232,33 +225,44 @@ fun DepthStackTabSwitcher(
         ) {
             tabs.forEachIndexed { index, tab ->
                 val thumb = remember(tab.id) { thumbnailProvider(tab.id) }
+                val cardInteraction = remember(tab.id) { MutableInteractionSource() }
+                val cardDist = scrollSpring.value - index
+                val isInteractive = if (cardDist >= 0f) {
+                    (1f - cardDist * 0.17f) > 0.15f
+                } else {
+                    (1f - (-cardDist) * 0.72f) > 0.15f
+                }
+                val cardZ = when {
+                    !isInteractive -> -100f
+                    cardDist >= 0f -> -cardDist
+                    else -> 10f - (-cardDist)
+                }
                 Box(
                     modifier = Modifier
+                        .zIndex(cardZ)
                         .fillMaxWidth()
                         .height(380.dp)
                         .graphicsLayer {
                             val d = scrollSpring.value - index
-                            val e = enterProgress.value
                             val velocityTilt = (scrollSpring.velocity * 0.9f).coerceIn(-4.5f, 4.5f)
-                            val riseOffset = (1f - e) * 44f * density
                             // Living 3D top-hinge vertical depth stack with velocity-reactive tilt
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
                             cameraDistance = 13f * density
                             if (d >= 0f) {
-                                translationY = -d.pow(0.86f) * 66f * density * e + riseOffset
-                                val s = (1f - d * 0.055f * e).coerceAtLeast(0.75f)
+                                translationY = -d.pow(0.86f) * 66f * density
+                                val s = (1f - d * 0.055f).coerceAtLeast(0.75f)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = (-(d * 6.2f * e) + velocityTilt).coerceIn(-15f, 10f)
-                                alpha = ((1f - d * 0.17f).coerceAtLeast(0.24f) * e).coerceIn(0f, 1f)
+                                rotationX = (-(d * 6.2f) + velocityTilt).coerceIn(-15f, 10f)
+                                alpha = (1f - d * 0.17f).coerceIn(0.24f, 1f)
                             } else {
                                 val a = -d
-                                translationY = a * 248f * density * e + riseOffset
-                                val s = (1f + a * 0.025f * e).coerceAtMost(1.04f)
+                                translationY = a * 248f * density
+                                val s = (1f + a * 0.025f).coerceAtMost(1.04f)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = (-(a * 7.2f * e) + velocityTilt).coerceIn(-15f, 10f)
-                                alpha = ((1f - a * 0.72f).coerceAtLeast(0f) * e).coerceIn(0f, 1f)
+                                rotationX = (-(a * 7.2f) + velocityTilt).coerceIn(-15f, 10f)
+                                alpha = (1f - a * 0.72f).coerceIn(0f, 1f)
                             }
 
                             if (draggingCardId == tab.id) {
@@ -280,8 +284,9 @@ fun DepthStackTabSwitcher(
                             },
                         )
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = cardInteraction,
                             indication = null,
+                            enabled = isInteractive,
                             onClick = { onSelectTab(tab.id) },
                         ),
                 ) {

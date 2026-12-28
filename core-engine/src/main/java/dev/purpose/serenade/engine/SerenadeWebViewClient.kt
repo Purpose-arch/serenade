@@ -199,12 +199,30 @@ class SerenadeWebViewClient(
         request: WebResourceRequest,
         error: WebResourceError,
     ) {
+        Log.w(
+            TAG,
+            "WebError main=${request.isForMainFrame} code=${error.errorCode} desc=${error.description} url=${request.url}",
+        )
         if (!request.isForMainFrame) return
         val failedUrl = request.url?.toString().orEmpty()
         val fallback = lastUpgradedHttpUrl
         if (fallback != null && failedUrl.startsWith("https://")) {
             lastUpgradedHttpUrl = null
             onHttpsUpgradeFailed(fallback)
+        }
+    }
+
+    override fun onReceivedHttpError(
+        view: WebView,
+        request: WebResourceRequest,
+        errorResponse: WebResourceResponse,
+    ) {
+        val status = errorResponse.statusCode
+        if (status >= 400) {
+            Log.w(
+                TAG,
+                "HttpError main=${request.isForMainFrame} status=$status url=${request.url}",
+            )
         }
     }
 

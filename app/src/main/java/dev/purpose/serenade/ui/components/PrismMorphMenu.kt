@@ -51,10 +51,11 @@ import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.sereneGlass
 
 /**
- * Authentic iOS 15 context menu popover (`⋯`) morphing out of the menu button:
- * - Compact 4-action horizontal bar (back, forward, reload, share) with hairline dividers.
- * - Clean inset menu rows separated by 0.5dp hairlines and 6dp iOS section breaks.
- * - Trailing SF-style icons matching iOS 15 UIMenu convention.
+ * Clean context menu popover (`⋯`) morphing out of the menu button:
+ * - Light hairline dividers only (zero heavy dark section breaks).
+ * - Localized bookmark labels (`add_to_bookmarks` / `remove_from_bookmarks`).
+ * - Share sits as a dedicated row above the bottom action bar.
+ * - Bottom 4-action horizontal bar: Back, Forward, Reload, Settings.
  */
 @Composable
 fun PrismMorphMenu(
@@ -124,7 +125,7 @@ fun PrismMorphMenu(
     if (!isRendered) return
 
     val palette = LocalSerenePalette.current
-    val cardRadiusPx = 14f * density
+    val cardRadiusPx = 16f * density
     val frame = if (!isClosing) {
         PrismPopupPhysics.computeOpenFrame(
             timeS = animTimeS,
@@ -146,31 +147,26 @@ fun PrismMorphMenu(
 
     val safeCardW = cardRect.width.coerceAtLeast(1f)
     val safeCardH = cardRect.height.coerceAtLeast(1f)
-    val morphShape = RoundedCornerShape((frame.radiusPx / density).coerceIn(12f, 22f).dp)
+    val morphShape = RoundedCornerShape((frame.radiusPx / density).coerceIn(14f, 24f).dp)
     val screenHeightPx = LocalConfiguration.current.screenHeightDp * density
     val anchorAtBottom = anchorRect != null && anchorRect.center.y > screenHeightPx * 0.5f
 
     val hairlineColor = if (palette.isDark) {
-        Color.White.copy(alpha = 0.12f)
+        Color.White.copy(alpha = 0.075f)
     } else {
-        Color(0xFF3C3C43).copy(alpha = 0.16f)
-    }
-    val sectionBreakColor = if (palette.isDark) {
-        Color.Black.copy(alpha = 0.28f)
-    } else {
-        Color(0xFF3C3C43).copy(alpha = 0.08f)
+        Color.Black.copy(alpha = 0.07f)
     }
     val menuFill = if (palette.isDark) {
-        Color(0xF0252529)
+        Color(0xF2252529)
     } else {
-        Color(0xF2F7F7FA)
+        Color(0xF5F7F7FA)
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = if (hasMeasuredCard) frame.scrimAlpha.coerceIn(0f, 1f) else 0f }
-            .background(Color.Black.copy(alpha = 0.28f))
+            .background(Color.Black.copy(alpha = 0.24f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -234,13 +230,79 @@ fun PrismMorphMenu(
                     .graphicsLayer {
                         val settled = frame.progress.coerceIn(0.0, 1.0).toFloat()
                         alpha = if (hasMeasuredCard) frame.contentAlpha.coerceIn(0f, 1f) else 0f
-                        val innerScale = frame.contentScale.coerceIn(0.92f, 1.02f)
+                        val innerScale = frame.contentScale.coerceIn(0.95f, 1.02f)
                         scaleX = innerScale
                         scaleY = innerScale
-                        translationY = (1f - settled) * 6f * density * (if (anchorAtBottom) 1f else -1f)
+                        translationY = (1f - settled) * 8f * density * (if (anchorAtBottom) 1f else -1f)
                     },
             ) {
-                // Quick-action bar (only shown on real pages, minimal & useful)
+                // Page actions
+                if (!isNewTab) {
+                    IosMenuRow(
+                        label = stringResource(
+                            if (isBookmarked) R.string.remove_from_bookmarks else R.string.add_to_bookmarks,
+                        ),
+                        icon = if (isBookmarked) SerenadeIcons.BookmarkFilled else SerenadeIcons.Bookmark,
+                        tint = if (isBookmarked) palette.accent else palette.textPrimary,
+                        onClick = {
+                            onToggleBookmark()
+                            onDismiss()
+                        },
+                    )
+                    MenuHairline(hairlineColor)
+                    IosMenuRow(
+                        label = stringResource(R.string.desktop_site),
+                        icon = SerenadeIcons.Desktop,
+                        checked = isDesktopMode,
+                        onClick = {
+                            onToggleDesktop()
+                            onDismiss()
+                        },
+                    )
+                    MenuHairline(hairlineColor)
+                }
+
+                // Library
+                IosMenuRow(
+                    label = stringResource(R.string.tabs),
+                    icon = SerenadeIcons.Copy,
+                    onClick = onOpenTabs,
+                )
+                MenuHairline(hairlineColor)
+                IosMenuRow(
+                    label = stringResource(R.string.bookmarks),
+                    icon = SerenadeIcons.Bookmark,
+                    onClick = onOpenBookmarks,
+                )
+                MenuHairline(hairlineColor)
+                IosMenuRow(
+                    label = stringResource(R.string.history),
+                    icon = SerenadeIcons.History,
+                    onClick = onOpenHistory,
+                )
+                MenuHairline(hairlineColor)
+                IosMenuRow(
+                    label = stringResource(R.string.downloads),
+                    icon = SerenadeIcons.Downloads,
+                    onClick = onOpenDownloads,
+                )
+
+                // Dedicated Share row above the bottom action bar
+                if (!isNewTab) {
+                    MenuHairline(hairlineColor)
+                    IosMenuRow(
+                        label = stringResource(R.string.share),
+                        icon = SerenadeIcons.Share,
+                        onClick = {
+                            onShare()
+                            onDismiss()
+                        },
+                    )
+                }
+
+                MenuHairline(hairlineColor)
+
+                // Bottom 4-action horizontal bar: Back, Forward, Reload, Settings
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -281,77 +343,15 @@ fun PrismMorphMenu(
                     )
                     MenuVerticalDivider(hairlineColor)
                     MenuBarAction(
-                        icon = SerenadeIcons.Share,
-                        enabled = !isNewTab,
+                        icon = SerenadeIcons.Settings,
+                        enabled = true,
                         modifier = Modifier.weight(1f),
                         onClick = {
                             view.performSereneSegmentTick()
-                            onShare()
-                            onDismiss()
+                            onOpenSettings()
                         },
                     )
                 }
-
-                MenuSectionBreak(sectionBreakColor)
-
-                // Group 1: Page actions
-                if (!isNewTab) {
-                    IosMenuRow(
-                        label = if (isBookmarked) "убрать из избранного" else "в избранное",
-                        icon = if (isBookmarked) SerenadeIcons.BookmarkFilled else SerenadeIcons.Bookmark,
-                        tint = if (isBookmarked) palette.accent else palette.textPrimary,
-                        onClick = {
-                            onToggleBookmark()
-                            onDismiss()
-                        },
-                    )
-                    MenuHairline(hairlineColor)
-                    IosMenuRow(
-                        label = stringResource(R.string.desktop_site),
-                        icon = SerenadeIcons.Desktop,
-                        checked = isDesktopMode,
-                        onClick = {
-                            onToggleDesktop()
-                            onDismiss()
-                        },
-                    )
-                    MenuHairline(hairlineColor)
-                }
-                IosMenuRow(
-                    label = stringResource(R.string.tabs),
-                    icon = SerenadeIcons.Copy,
-                    onClick = onOpenTabs,
-                )
-
-                MenuSectionBreak(sectionBreakColor)
-
-                // Group 2: Library
-                IosMenuRow(
-                    label = stringResource(R.string.bookmarks),
-                    icon = SerenadeIcons.Bookmark,
-                    onClick = onOpenBookmarks,
-                )
-                MenuHairline(hairlineColor)
-                IosMenuRow(
-                    label = stringResource(R.string.history),
-                    icon = SerenadeIcons.History,
-                    onClick = onOpenHistory,
-                )
-                MenuHairline(hairlineColor)
-                IosMenuRow(
-                    label = stringResource(R.string.downloads),
-                    icon = SerenadeIcons.Downloads,
-                    onClick = onOpenDownloads,
-                )
-
-                MenuSectionBreak(sectionBreakColor)
-
-                // Group 3: Settings
-                IosMenuRow(
-                    label = stringResource(R.string.settings),
-                    icon = SerenadeIcons.Settings,
-                    onClick = onOpenSettings,
-                )
             }
         }
     }
@@ -457,6 +457,7 @@ private fun MenuHairline(color: Color) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 14.dp)
             .height(0.5.dp)
             .background(color),
     )
@@ -468,16 +469,6 @@ private fun MenuVerticalDivider(color: Color) {
         modifier = Modifier
             .width(0.5.dp)
             .height(22.dp)
-            .background(color),
-    )
-}
-
-@Composable
-private fun MenuSectionBreak(color: Color) {
-    Spacer(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(6.dp)
             .background(color),
     )
 }

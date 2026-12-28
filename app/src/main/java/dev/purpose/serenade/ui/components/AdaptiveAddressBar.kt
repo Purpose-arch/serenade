@@ -1,11 +1,13 @@
 package dev.purpose.serenade.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -49,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.AdaptiveColorUtils
-import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
@@ -58,13 +61,13 @@ import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.sereneGlass
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 /**
  * Seamless adaptive TOP (or BOTTOM) address bar:
  * - Extends background behind status bar (or nav bar in bottom mode).
- * - Syncs both `isAppearanceLightStatusBars` and `isAppearanceLightNavigationBars`.
- * - Smooth Glass Shimmer while loading.
- * - Clean gesture lock for tab switch (left/right) and Tab Switcher (up/down).
+ * - Smooth Glass Shimmer only while loading (zero idle frames).
+ * - Clean horizontal rubber-band translation (no broken stretch) on tab-switch swipe.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -85,6 +88,7 @@ fun AdaptiveAddressBar(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val fallbackSurface = if (darkeningActive || palette.isDark) Color(0xFF14151A) else Color(0xFFF2F3F5)
     val parsedColor = remember(sampledColorHex, darkeningActive, fallbackSurface) {
         val raw = AdaptiveColorUtils.parseHexColor(sampledColorHex) ?: fallbackSurface
@@ -122,6 +126,8 @@ fun AdaptiveAddressBar(
         -0.5f
     }
 
+    val dragOffsetX = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
     var totalDx by remember { mutableFloatStateOf(0f) }
     var totalDy by remember { mutableFloatStateOf(0f) }
 
@@ -147,12 +153,10 @@ fun AdaptiveAddressBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(SereneTokens.AddressCapsuleHeight)
-                    .sereneTactileCapsule(
-                        shape = SereneShapes.Capsule,
-                        pressScale = 1.03f,
-                        glowColor = barColors.ink,
-                        glowAlpha = 0.12f,
-                    )
+                    .graphicsLayer {
+                        translationX = dragOffsetX.value
+                        translationY = dragOffsetY.value
+                    }
                     .sereneGlass(
                         shape = SereneShapes.Capsule,
                         fillColor = barColors.capsuleFill,
@@ -199,15 +203,31 @@ fun AdaptiveAddressBar(
                             onDragCancel = {
                                 totalDx = 0f
                                 totalDy = 0f
+                                scope.launch {
+                                    dragOffsetX.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 460f))
+                                }
+                                scope.launch {
+                                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 460f))
+                                }
                             },
                             onDrag = { change, dragAmount ->
                                 totalDx += dragAmount.x
                                 totalDy += dragAmount.y
+                                val isHoriz = abs(totalDx) >= abs(totalDy)
+                                if (isHoriz) {
+                                    val dampedX = (totalDx * 0.24f).coerceIn(-38f, 38f)
+                                    scope.launch { dragOffsetX.snapTo(dampedX) }
+                                    scope.launch { dragOffsetY.snapTo(0f) }
+                                } else {
+                                    val dampedY = (totalDy * 0.18f).coerceIn(-18f, 18f)
+                                    scope.launch { dragOffsetY.snapTo(dampedY) }
+                                    scope.launch { dragOffsetX.snapTo(0f) }
+                                }
                                 change.consume()
                             },
                             onDragEnd = {
-                                val swipeThreshold = 60f
-                                if (abs(totalDx) > abs(totalDy) * 1.4f && abs(totalDx) > swipeThreshold) {
+                                val swipeThreshold = 56f
+                                if (abs(totalDx) > abs(totalDy) * 1.25f && abs(totalDx) > swipeThreshold) {
                                     view.performSereneSegmentTick()
                                     onSwipeTab(if (totalDx < 0f) 1 else -1)
                                 } else if (abs(totalDy) > swipeThreshold) {
@@ -219,6 +239,12 @@ fun AdaptiveAddressBar(
                                 }
                                 totalDx = 0f
                                 totalDy = 0f
+                                scope.launch {
+                                    dragOffsetX.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 460f))
+                                }
+                                scope.launch {
+                                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 460f))
+                                }
                             },
                         )
                     }
@@ -262,12 +288,6 @@ fun AdaptiveAddressBar(
                     .onGloballyPositioned { coords ->
                         onMenuAnchorPositioned(coords.boundsInRoot())
                     }
-                    .sereneTactileCapsule(
-                        shape = SereneShapes.Capsule,
-                        pressScale = 1.06f,
-                        glowColor = barColors.ink,
-                        glowAlpha = 0.14f,
-                    )
                     .sereneGlass(
                         shape = SereneShapes.Capsule,
                         fillColor = barColors.capsuleFill,

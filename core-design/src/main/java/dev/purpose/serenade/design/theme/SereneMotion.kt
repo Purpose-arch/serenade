@@ -56,6 +56,8 @@ object SereneMotion {
     // Tab stack & iOS 15 navigation push/pop springs
     val TabStackEnterSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 340f)
     val TabStackExitSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 440f)
+    val TabStackEnterOffsetSpring = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 340f)
+    val TabStackExitOffsetSpring = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 440f)
     val SheetSlideSpring = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 380f)
     val IosSheetEnterSpring = spring<IntOffset>(dampingRatio = 0.90f, stiffness = 390f)
     val IosSheetExitSpring = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 440f)

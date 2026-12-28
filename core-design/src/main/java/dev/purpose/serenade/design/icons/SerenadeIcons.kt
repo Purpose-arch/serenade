@@ -283,18 +283,19 @@ object SerenadeIcons {
         }
     }
 
-    /** clock.arrow.circlepath — classic iOS history icon. */
+    /** clock.arrow.circlepath — clean monoline history clock with counter-clockwise arrow. */
     val History: ImageVector by lazy {
         symbol("history") {
             stroke(width = 1.75f) {
-                moveTo(12.0f, 4.4f)
-                arcTo(7.6f, 7.6f, 0f, true, true, 5.0f, 9.1f)
-                moveTo(4.6f, 5.4f)
-                lineTo(4.8f, 9.2f)
-                lineTo(8.6f, 9.0f)
-                moveTo(12.0f, 8.2f)
-                lineTo(12.0f, 12.2f)
-                lineTo(14.8f, 14.0f)
+                moveTo(4.2f, 12.0f)
+                arcTo(7.8f, 7.8f, 0f, true, true, 6.5f, 17.5f)
+                moveTo(4.2f, 12.0f)
+                lineTo(4.2f, 7.8f)
+                moveTo(4.2f, 12.0f)
+                lineTo(8.3f, 12.0f)
+                moveTo(12.0f, 7.6f)
+                lineTo(12.0f, 12.1f)
+                lineTo(15.2f, 14.0f)
             }
         }
     }
@@ -315,30 +316,47 @@ object SerenadeIcons {
         }
     }
 
-    /** slider.horizontal.3 — minimal iOS preferences/settings icon. */
+    /** gearshape — crisp centered monoline settings gear on 24x24 grid. */
     val Settings: ImageVector by lazy {
         symbol("settings") {
             stroke(width = 1.75f) {
-                moveTo(4.2f, 7.0f)
-                lineTo(11.0f, 7.0f)
-                moveTo(15.8f, 7.0f)
-                lineTo(19.8f, 7.0f)
-                moveTo(13.4f, 4.8f)
-                arcTo(2.2f, 2.2f, 0f, true, true, 13.39f, 4.8f)
+                moveTo(12.0f, 9.0f)
+                arcTo(3.0f, 3.0f, 0f, true, true, 11.99f, 9.0f)
                 close()
-                moveTo(4.2f, 12.0f)
-                lineTo(6.6f, 12.0f)
-                moveTo(11.4f, 12.0f)
-                lineTo(19.8f, 12.0f)
-                moveTo(9.0f, 9.8f)
-                arcTo(2.2f, 2.2f, 0f, true, true, 8.99f, 9.8f)
-                close()
-                moveTo(4.2f, 17.0f)
-                lineTo(13.0f, 17.0f)
-                moveTo(17.8f, 17.0f)
-                lineTo(19.8f, 17.0f)
-                moveTo(15.4f, 14.8f)
-                arcTo(2.2f, 2.2f, 0f, true, true, 15.39f, 14.8f)
+            }
+            stroke(width = 1.75f) {
+                moveTo(10.6f, 3.4f)
+                lineTo(13.4f, 3.4f)
+                lineTo(13.9f, 5.7f)
+                lineTo(15.5f, 6.4f)
+                lineTo(17.5f, 5.1f)
+                lineTo(19.5f, 7.1f)
+                lineTo(18.2f, 9.1f)
+                lineTo(18.9f, 10.7f)
+                lineTo(21.2f, 11.2f)
+                lineTo(21.2f, 14.0f)
+                lineTo(18.9f, 14.5f)
+                lineTo(18.2f, 16.1f)
+                lineTo(19.5f, 18.1f)
+                lineTo(17.5f, 20.1f)
+                lineTo(15.5f, 18.8f)
+                lineTo(13.9f, 19.5f)
+                lineTo(13.4f, 21.8f)
+                lineTo(10.6f, 21.8f)
+                lineTo(10.1f, 19.5f)
+                lineTo(8.5f, 18.8f)
+                lineTo(6.5f, 20.1f)
+                lineTo(4.5f, 18.1f)
+                lineTo(5.8f, 16.1f)
+                lineTo(5.1f, 14.5f)
+                lineTo(2.8f, 14.0f)
+                lineTo(2.8f, 11.2f)
+                lineTo(5.1f, 10.7f)
+                lineTo(5.8f, 9.1f)
+                lineTo(4.5f, 7.1f)
+                lineTo(6.5f, 5.1f)
+                lineTo(8.5f, 6.4f)
+                lineTo(10.1f, 5.7f)
                 close()
             }
         }

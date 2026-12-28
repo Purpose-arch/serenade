@@ -5,6 +5,8 @@
     <string name="desktop_site">версия для пк</string>
     <string name="dark_mode">тёмный режим</string>
     <string name="bookmarks">закладки</string>
+    <string name="add_to_bookmarks">в избранное</string>
+    <string name="remove_from_bookmarks">убрать из избранного</string>
     <string name="history">история</string>
     <string name="downloads">загрузки</string>
     <string name="settings">настройки</string>

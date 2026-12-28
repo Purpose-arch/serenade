@@ -16,10 +16,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -105,9 +105,24 @@ fun BrowserScreen(
     val density = LocalDensity.current
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     var barHeightPx by remember { mutableIntStateOf(0) }
+    var tabSlideDir by remember { mutableIntStateOf(0) }
+    val tabTransitionOffsetX = remember { Animatable(0f) }
+    val tabSlideDistancePx = with(density) { 96.dp.toPx() }
     val activeTab = state.activeTab
     // Site dark mode automatically follows the app theme (Graphite = dark, Glass = light).
     val darkeningActive = palette.isDark
+
+    LaunchedEffect(activeTab.id) {
+        val dir = tabSlideDir
+        if (dir != 0) {
+            tabSlideDir = 0
+            tabTransitionOffsetX.snapTo(dir * tabSlideDistancePx)
+            tabTransitionOffsetX.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+            )
+        }
+    }
 
     // Keep system status/nav bar icon polarity crisp on NewTab, Crash overlay, and every full-screen sheet
     val overlayOverridesBars = state.overlay != ActiveOverlay.NONE || activeTab.isNewTab || activeTab.isCrashed
@@ -166,7 +181,10 @@ fun BrowserScreen(
                 onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
                 onMenuAnchorPositioned = { rect -> menuAnchor = rect },
                 onSwipeToTabs = { viewModel.setOverlay(ActiveOverlay.TABS) },
-                onSwipeTab = { delta -> viewModel.cycleTab(delta) },
+                onSwipeTab = { delta ->
+                    tabSlideDir = delta
+                    viewModel.cycleTab(delta)
+                },
             )
         } else if (activeTab.isCrashed) {
             CrashRecoveryOverlay(
@@ -192,7 +210,10 @@ fun BrowserScreen(
                                     .navigationBarsPadding()
                                     .padding(top = barInsetDp)
                             },
-                        ),
+                        )
+                        .graphicsLayer {
+                            translationX = tabTransitionOffsetX.value
+                        },
                 ) {
                     key(activeTab.id, activeTab.crashCount) {
                         AndroidView(
@@ -351,7 +372,10 @@ fun BrowserScreen(
                         clipboard.setText(AnnotatedString(activeTab.url))
                         viewModel.showToast("скопировано")
                     },
-                    onSwipeTab = { delta -> viewModel.cycleTab(delta) },
+                    onSwipeTab = { delta ->
+                        tabSlideDir = delta
+                        viewModel.cycleTab(delta)
+                    },
                     onSwipeToTabs = {
                         val wv = viewModel.webViewPool.getExisting(activeTab.id)
                         viewModel.captureThumbnail(activeTab.id, wv)
@@ -413,18 +437,18 @@ fun BrowserScreen(
             onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
         )
 
-        // Smooth 3D Depth Stack Tab Switcher
+        // Smooth vertical glide + fade transition for the Depth Stack Tab Switcher
         AnimatedVisibility(
             visible = state.overlay == ActiveOverlay.TABS,
-            enter = fadeIn(SereneMotion.TabStackEnterSpring) +
-                scaleIn(
-                    initialScale = 0.93f,
-                    animationSpec = SereneMotion.TabStackEnterSpring,
+            enter = fadeIn(tween(220, easing = SereneMotion.EaseOutCubic)) +
+                slideInVertically(
+                    animationSpec = SereneMotion.TabStackEnterOffsetSpring,
+                    initialOffsetY = { (it * 0.14f).toInt() },
                 ),
-            exit = fadeOut(SereneMotion.TabStackExitSpring) +
-                scaleOut(
-                    targetScale = 0.93f,
-                    animationSpec = SereneMotion.TabStackExitSpring,
+            exit = fadeOut(tween(180, easing = SereneMotion.EaseInCubic)) +
+                slideOutVertically(
+                    animationSpec = SereneMotion.TabStackExitOffsetSpring,
+                    targetOffsetY = { (it * 0.14f).toInt() },
                 ),
         ) {
             DepthStackTabSwitcher(
@@ -442,7 +466,7 @@ fun BrowserScreen(
             )
         }
 
-        // Authentic iOS 15 navigation push/pop full-screen sheets with polished slide + scale exit
+        // Authentic iOS 15 navigation push/pop full-screen sheets (slide + fade, no collapsing scale)
         val sheetOverlay = when (state.overlay) {
             ActiveOverlay.ARCHIVE,
             ActiveOverlay.BOOKMARKS,
@@ -479,9 +503,6 @@ fun BrowserScreen(
                         val exit = slideOutHorizontally(
                             animationSpec = SereneMotion.IosSheetExitSpring,
                             targetOffsetX = { it },
-                        ) + scaleOut(
-                            targetScale = 0.96f,
-                            animationSpec = tween(240, easing = SereneMotion.EaseOutCubic),
                         ) + fadeOut(tween(200, easing = SereneMotion.EaseInCubic))
                         enter togetherWith exit
                     }
@@ -543,11 +564,7 @@ fun BrowserScreen(
                         )
                     }
                     .graphicsLayer {
-                        val frac = (dragX.value / screenWidthPx).coerceIn(0f, 1f)
                         translationX = dragX.value
-                        val sc = 1f - (frac * 0.03f)
-                        scaleX = sc
-                        scaleY = sc
                         shadowElevation = if (dragX.value > 1f) 20f * density.density else 0f
                     },
             ) {

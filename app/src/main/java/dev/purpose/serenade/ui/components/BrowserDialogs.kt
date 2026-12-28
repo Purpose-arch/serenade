@@ -2,11 +2,9 @@ package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -53,12 +51,9 @@ import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError
 
 private val IosAlertShape = RoundedCornerShape(14.dp)
-private val AlertEnterSpring = spring<Float>(dampingRatio = 0.80f, stiffness = 420f)
-private val AlertExitSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 520f)
 
 /**
- * Calm iOS 15-style alert dialog with authentic `1.10 -> 1.0` scale-in entrance,
- * symmetric `1.0 -> 0.95` scale-out exit, hairline separators, and equal-width action cells.
+ * Calm iOS 15-style alert dialog with smooth fade transitions (no shrinking collapse).
  */
 @Composable
 fun MonochromeDialogFrame(
@@ -200,8 +195,8 @@ fun BrowserDialogsHost(
 
     AnimatedVisibility(
         visible = permission != null,
-        enter = fadeIn(AlertEnterSpring) + scaleIn(initialScale = 1.10f, animationSpec = AlertEnterSpring),
-        exit = fadeOut(AlertExitSpring) + scaleOut(targetScale = 0.95f, animationSpec = AlertExitSpring),
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150)),
     ) {
         val active = retainedPermission ?: return@AnimatedVisibility
         MonochromeDialogFrame(
@@ -226,8 +221,8 @@ fun BrowserDialogsHost(
 
     AnimatedVisibility(
         visible = jsDialog != null,
-        enter = fadeIn(AlertEnterSpring) + scaleIn(initialScale = 1.10f, animationSpec = AlertEnterSpring),
-        exit = fadeOut(AlertExitSpring) + scaleOut(targetScale = 0.95f, animationSpec = AlertExitSpring),
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150)),
     ) {
         val active = retainedJs ?: return@AnimatedVisibility
         var promptText by remember(active) {
@@ -293,8 +288,8 @@ fun BrowserDialogsHost(
 
     AnimatedVisibility(
         visible = sslError != null,
-        enter = fadeIn(AlertEnterSpring) + scaleIn(initialScale = 1.10f, animationSpec = AlertEnterSpring),
-        exit = fadeOut(AlertExitSpring) + scaleOut(targetScale = 0.95f, animationSpec = AlertExitSpring),
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150)),
     ) {
         val active = retainedSsl ?: return@AnimatedVisibility
         MonochromeDialogFrame(
