@@ -53,11 +53,13 @@ sealed interface UpdateCheckResult {
 
 /**
  * GitHub Releases in-app updater supporting both stable and beta (prerelease) builds.
- * Queries `/releases?per_page=20` instead of `/releases/latest` because GitHub's `/latest`
- * endpoint hides prereleases and returns 404 for beta-only repositories.
+ * Queries `/releases?per_page=20` with ETag (`If-None-Match`) caching so `304 Not Modified`
+ * responses do not consume GitHub's unauthenticated rate limit.
+ * If rate limited (403/429), falls back to cached release JSON and reports retry window.
  */
 object GitHubUpdateChecker {
     private const val TAG = "serenade.update"
+    private const val PREFS_NAME = "serenade_update_cache"
     private val json = Json { ignoreUnknownKeys = true }
     private val SAFE_TAG_REGEX = Regex("[^a-zA-Z0-9._-]")
     private val PRE_STAGE_REGEX = Regex("^([a-zA-Z]+)[.-]?(\\d+)?$")
@@ -82,6 +84,7 @@ object GitHubUpdateChecker {
         currentVersion: String,
         repoSlugOrUrl: String,
         includeBetas: Boolean = true,
+        context: Context? = null,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val trimmed = repoSlugOrUrl.trim()
         if (trimmed.isBlank()) {
@@ -92,17 +95,40 @@ object GitHubUpdateChecker {
         } else {
             "https://api.github.com/repos/${trimmed.trim('/')}/releases?per_page=20"
         }
+
+        val prefs = context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cacheKey = endpointUrl.hashCode().toString()
+        val cachedEtag = prefs?.getString("etag_$cacheKey", null)
+        val cachedBody = prefs?.getString("body_$cacheKey", null)
+
         try {
-            val req = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url(endpointUrl)
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "serenade-android/$currentVersion")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .build()
-            metaClient.newCall(req).execute().use { resp ->
+            if (!cachedEtag.isNullOrBlank() && !cachedBody.isNullOrBlank()) {
+                reqBuilder.header("If-None-Match", cachedEtag)
+            }
+            metaClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code == 304 && !cachedBody.isNullOrBlank()) {
+                    return@use evaluateJsonBody(cachedBody, currentVersion, includeBetas)
+                }
+                if (resp.code == 403 || resp.code == 429) {
+                    Log.w(TAG, "Update check rate limited (${resp.code}): $endpointUrl")
+                    if (!cachedBody.isNullOrBlank()) {
+                        val cachedResult = evaluateJsonBody(cachedBody, currentVersion, includeBetas)
+                        if (cachedResult !is UpdateCheckResult.Error) return@use cachedResult
+                    }
+                    val resetEpochSec = resp.header("X-RateLimit-Reset")?.toLongOrNull()
+                    val mins = resetEpochSec?.let {
+                        ((it * 1000L - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
+                    }
+                    val msg = if (mins != null) "rate limit, retry in ${mins}m" else "github rate limit exceeded"
+                    return@use UpdateCheckResult.Error(msg)
+                }
                 if (!resp.isSuccessful) {
                     val reason = when (resp.code) {
-                        403 -> "github rate limit exceeded"
                         404 -> "releases not found"
                         else -> "server error (${resp.code})"
                     }
@@ -113,31 +139,50 @@ object GitHubUpdateChecker {
                 if (body.isBlank()) {
                     return@use UpdateCheckResult.Error("empty server response")
                 }
-
-                val candidates = if (body.startsWith("[")) {
-                    json.decodeFromString<List<GitHubReleaseInfo>>(body)
-                } else {
-                    listOf(json.decodeFromString<GitHubReleaseInfo>(body))
+                val newEtag = resp.header("ETag")
+                if (prefs != null) {
+                    val editor = prefs.edit().putString("body_$cacheKey", body)
+                    if (!newEtag.isNullOrBlank()) editor.putString("etag_$cacheKey", newEtag)
+                    editor.apply()
                 }
-
-                val eligible = candidates
-                    .filter { !it.draft }
-                    .filter { includeBetas || !it.prerelease }
-                    .filter { it.apkDownloadUrl != null || it.htmlUrl.isNotBlank() }
-
-                val latest = eligible.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
-                    ?: return@use UpdateCheckResult.UpToDate(null)
-
-                if (isNewerVersion(latest.tagName, currentVersion)) {
-                    UpdateCheckResult.Available(latest)
-                } else {
-                    UpdateCheckResult.UpToDate(latest.tagName)
-                }
+                evaluateJsonBody(body, currentVersion, includeBetas)
             }
         } catch (err: Exception) {
             Log.w(TAG, "Update check failed: ${err.message}")
+            if (!cachedBody.isNullOrBlank()) {
+                val cachedResult = evaluateJsonBody(cachedBody, currentVersion, includeBetas)
+                if (cachedResult !is UpdateCheckResult.Error) return@withContext cachedResult
+            }
             UpdateCheckResult.Error("no connection")
         }
+    }
+
+    private fun evaluateJsonBody(
+        body: String,
+        currentVersion: String,
+        includeBetas: Boolean,
+    ): UpdateCheckResult = runCatching {
+        val candidates = if (body.startsWith("[")) {
+            json.decodeFromString<List<GitHubReleaseInfo>>(body)
+        } else {
+            listOf(json.decodeFromString<GitHubReleaseInfo>(body))
+        }
+
+        val eligible = candidates
+            .filter { !it.draft }
+            .filter { includeBetas || !it.prerelease }
+            .filter { it.apkDownloadUrl != null || it.htmlUrl.isNotBlank() }
+
+        val latest = eligible.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
+            ?: return@runCatching UpdateCheckResult.UpToDate(null)
+
+        if (isNewerVersion(latest.tagName, currentVersion)) {
+            UpdateCheckResult.Available(latest)
+        } else {
+            UpdateCheckResult.UpToDate(latest.tagName)
+        }
+    }.getOrElse {
+        UpdateCheckResult.Error("invalid update data")
     }
 
     suspend fun downloadApk(

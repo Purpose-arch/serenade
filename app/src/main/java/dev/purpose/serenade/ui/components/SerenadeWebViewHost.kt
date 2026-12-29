@@ -170,6 +170,12 @@ fun SerenadeWebViewHost(
                                                     }
                                                 }
                                             }
+                                            "ptr_state" -> {
+                                                PullToReloadContainer.setPageAllowsPull(
+                                                    webView = webView,
+                                                    allowed = obj.optBoolean("allowed", true),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -324,7 +330,7 @@ fun SerenadeWebViewHost(
         // Liquid Glass floating pull-to-reload indicator (zero recomposition outside graphicsLayer)
         if (smoothPull > 0.01f) {
             val dropPx = with(density) { 68.dp.toPx() }
-            val ready = smoothPull >= 0.78f || isPullReloading
+            val ready = smoothPull >= PullToReloadContainer.TRIGGER_THRESHOLD_FRACTION || isPullReloading
             val indicatorColor = if (ready) palette.accent else palette.textPrimary
             val orbScale = if (ready && !isPullReloading) 1.09f else 1f
             Box(

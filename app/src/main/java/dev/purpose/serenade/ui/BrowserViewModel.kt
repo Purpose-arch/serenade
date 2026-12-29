@@ -698,7 +698,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(isCheckingUpdates = true) }
         showToast("checking for updates...")
         viewModelScope.launch {
-            val result = GitHubUpdateChecker.checkLatest(currentVersion, repoSlugOrUrl.ifBlank { "Purpose-arch/serenade" }, settings.value.includeBetaUpdates)
+            val result = GitHubUpdateChecker.checkLatest(currentVersion, repoSlugOrUrl.ifBlank { "Purpose-arch/serenade" }, settings.value.includeBetaUpdates, getApplication())
             _uiState.update { it.copy(isCheckingUpdates = false) }
             when (result) {
                 is UpdateCheckResult.Available -> _uiState.update { it.copy(updateState = InAppUpdateState(result.release, currentVersion)) }

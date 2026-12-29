@@ -124,6 +124,84 @@
       return r;
     };
   }
+  function isPtrBlocked(startTarget, touches) {
+    try {
+      if (touches && touches.length > 1) return true;
+      var vv = window.visualViewport;
+      if (vv && vv.scale && vv.scale > 1.03) return true;
+      var sel = window.getSelection ? String(window.getSelection()).trim() : '';
+      if (sel.length > 0) return true;
+
+      var docEl = document.documentElement;
+      var root = document.scrollingElement || docEl || document.body;
+      if (root && root.scrollTop > 1) return true;
+      if ((window.scrollY || window.pageYOffset || 0) > 1) return true;
+
+      if (docEl) {
+        var docStyle = getComputedStyle(docEl);
+        if (docStyle.overscrollBehaviorY === 'contain' || docStyle.overscrollBehaviorY === 'none') return true;
+      }
+      if (document.body) {
+        var bodyStyle = getComputedStyle(document.body);
+        if (bodyStyle.overscrollBehaviorY === 'contain' || bodyStyle.overscrollBehaviorY === 'none') return true;
+      }
+
+      var node = startTarget;
+      var depth = 0;
+      while (node && depth < 32) {
+        if (node.nodeType === 1) {
+          var tag = node.tagName;
+          if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return true;
+          if (node.isContentEditable) return true;
+          var role = node.getAttribute && node.getAttribute('role');
+          if (role === 'dialog' || role === 'listbox' || role === 'menu' || role === 'textbox' || role === 'combobox') return true;
+          if (node.getAttribute && node.getAttribute('aria-modal') === 'true') return true;
+
+          var cs = getComputedStyle(node);
+          var oy = cs.overflowY;
+          if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
+            var scrollable = node.scrollHeight > node.clientHeight + 2;
+            if (scrollable && node.scrollTop > 1) return true;
+            if (scrollable && (cs.overscrollBehaviorY === 'contain' || cs.overscrollBehaviorY === 'none')) return true;
+            // Fixed/absolute scrollable overlays (dropdowns, drawers, popovers, modals) should
+            // own vertical touch gestures even when still at scrollTop === 0.
+            if (scrollable && (cs.position === 'fixed' || cs.position === 'absolute')) return true;
+          }
+        }
+        node = node.assignedSlot || node.parentNode || node.host || null;
+        depth++;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function postPtrState(allowed) {
+    try {
+      if (window.SerenadePageBridge && typeof window.SerenadePageBridge.postMessage === 'function') {
+        window.SerenadePageBridge.postMessage(JSON.stringify({
+          type: 'ptr_state',
+          allowed: !!allowed,
+        }));
+      }
+    } catch (_) {}
+  }
+
+  document.addEventListener('touchstart', function (e) {
+    postPtrState(!isPtrBlocked(e.target, e.touches));
+  }, { capture: true, passive: true });
+
+  document.addEventListener('scroll', function () {
+    postPtrState(false);
+  }, { capture: true, passive: true });
+
+  document.addEventListener('touchend', function () {
+    postPtrState(true);
+  }, { capture: true, passive: true });
+
+  document.addEventListener('touchcancel', function () {
+    postPtrState(true);
+  }, { capture: true, passive: true });
+
   window.addEventListener('popstate', notifyRoute);
   window.addEventListener('hashchange', notifyRoute);
   window.addEventListener('scroll', notifyScrollColor, { passive: true });
