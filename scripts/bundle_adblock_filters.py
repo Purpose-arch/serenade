@@ -33,7 +33,7 @@ FILTER_LISTS = [
     ("01_easylist.txt", "https://easylist.to/easylist/easylist.txt", 200_000, 10_000),
     ("02_easyprivacy.txt", "https://easylist.to/easylist/easyprivacy.txt", 100_000, 5_000),
     ("03_ruadlist.txt", "https://easylist-downloads.adblockplus.org/advblock.txt", 50_000, 2_000),
-    ("04_easylist_cookie.txt", "https://easylist-downloads.adblockplus.org/easylist-cookie.txt", 20_000, 500),
+    ("04_easylist_cookie.txt", "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt", 20_000, 500),
     ("05_ublock_filters.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt", 50_000, 1_000),
     ("06_ublock_privacy.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt", 5_000, 50),
     ("07_ublock_badware.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt", 10_000, 200),

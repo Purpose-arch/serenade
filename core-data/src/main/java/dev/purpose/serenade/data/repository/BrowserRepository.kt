@@ -65,7 +65,7 @@ class BrowserRepository(context: Context) {
             ),
             FilterListEntity(
                 name = "cookie banners / annoyances",
-                url = "https://" + "easylist-downloads.adblockplus.org/easylist-cookie.txt",
+                url = "https://" + "secure.fanboy.co.nz/fanboy-cookiemonster.txt",
                 isCustom = false,
                 enabled = true,
             ),
