@@ -67,31 +67,32 @@ internal data class TactileCapsuleTransform(
 )
 
 /**
- * Omni-directional liquid-glass physics inspired by Serenity's tactile engine:
- * - smooth `tanh` displacement freely in any 2D direction (no hard walls or axis popping)
- * - continuous area-preserving elastic stretch along the actual drag vector
+ * Anchored omni-directional liquid-glass stretch physics:
+ * - tight translation anchor (mostly stays put instead of floating away)
+ * - pronounced area-preserving elastic stretch along the actual 2D pull vector
  */
 internal fun computeTactileCapsuleTransform(
     pressed: Boolean,
     dragDeltaX: Float,
     dragDeltaY: Float,
-    widthPx: Float,
+    @Suppress("UNUSED_PARAMETER") widthPx: Float,
     pressScale: Float = 1.10f,
-    maxDragPx: Float = 24f,
+    maxDragPx: Float = 10f,
     dragFalloffPx: Float = 96f,
 ): TactileCapsuleTransform {
     val safeFalloff = dragFalloffPx.coerceAtLeast(1f)
-    val safeWidth = widthPx.coerceAtLeast(48f)
-    val tx = if (pressed) maxDragPx * tanh((dragDeltaX / safeFalloff).toDouble()).toFloat() else 0f
-    val ty = if (pressed) maxDragPx * tanh((dragDeltaY / safeFalloff).toDouble()).toFloat() else 0f
+    // Keep displacement subtle so the element feels physically anchored in place.
+    val anchorMaxPx = (maxDragPx * 0.42f).coerceAtMost(14f)
+    val tx = if (pressed) anchorMaxPx * tanh((dragDeltaX / safeFalloff).toDouble()).toFloat() else 0f
+    val ty = if (pressed) anchorMaxPx * tanh((dragDeltaY / safeFalloff).toDouble()).toFloat() else 0f
     val grow = if (pressed) pressScale else 1f
-    val mag = if (pressed) hypot(tx, ty) else 0f
-    val stretchMag = (mag / (1.5f * safeWidth)).coerceIn(0f, 0.14f)
-    // Smooth directional bias in [-1, 1]: +1 pure horizontal, -1 pure vertical, 0 diagonal.
-    val denom = (abs(tx) + abs(ty)).coerceAtLeast(0.001f)
-    val bias = (abs(tx) - abs(ty)) / denom
-    val sx = grow * (1f + stretchMag * bias)
-    val sy = grow * (1f - stretchMag * bias)
+    val pullX = if (pressed) tanh((abs(dragDeltaX) / safeFalloff).toDouble()).toFloat() else 0f
+    val pullY = if (pressed) tanh((abs(dragDeltaY) / safeFalloff).toDouble()).toFloat() else 0f
+    // Pronounced elastic stretch along pull axis with gentle orthogonal squash.
+    val stretchX = pullX * 0.16f - pullY * 0.06f
+    val stretchY = pullY * 0.16f - pullX * 0.06f
+    val sx = (grow * (1f + stretchX)).coerceIn(0.86f, 1.34f)
+    val sy = (grow * (1f + stretchY)).coerceIn(0.86f, 1.34f)
     return TactileCapsuleTransform(
         translationX = tx,
         translationY = ty,

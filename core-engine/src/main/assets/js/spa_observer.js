@@ -95,10 +95,13 @@
       var rect = el.getBoundingClientRect();
       var usesStretch = isStretchValue(cs.minHeight) || isStretchValue(cs.height);
       var hasChildren = el.children && el.children.length > 0;
-      var isScrollLike = cs.overflowY === 'auto' || cs.overflowY === 'scroll' ||
-        el.hasAttribute('data-virtuoso-scroller') || el.hasAttribute('data-testid');
+      var isVirtuosoScroller = el.hasAttribute('data-virtuoso-scroller') ||
+        (el.getAttribute('data-testid') || '').indexOf('virtuoso') !== -1;
 
-      if (rect.height < 1 && rect.width >= minWidth && (usesStretch || isScrollLike || hasChildren)) {
+      // Only rescue elements genuinely collapsed by WebView 159 `stretch`/`-webkit-fill-available`
+      // or virtuoso scrollers. Never inflate arbitrary 0px wrapper divs that happen to have children
+      // (that created giant empty full-viewport gaps at the top of healthy websites).
+      if (rect.height < 1 && rect.width >= minWidth && (usesStretch || isVirtuosoScroller)) {
         el.style.setProperty('height', px, 'important');
         el.style.setProperty('min-height', px, 'important');
         touched = true;

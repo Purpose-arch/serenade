@@ -99,10 +99,11 @@ fun NewTabScreen(
     val horizThresholdPx = with(density) { 48.dp.toPx() }
     val vertThresholdPx = with(density) { 52.dp.toPx() }
     val canvasThresholdPx = with(density) { 60.dp.toPx() }
-    val maxPullXPx = with(density) { 28.dp.toPx() }
-    val maxPullYPx = with(density) { 18.dp.toPx() }
-    val falloffXPx = with(density) { 64.dp.toPx() }
-    val falloffYPx = with(density) { 58.dp.toPx() }
+    // Anchored liquid-glass stretch: subtle shift, elastic elongation along pull vector
+    val maxPullXPx = with(density) { 6.dp.toPx() }
+    val maxPullYPx = with(density) { 5.dp.toPx() }
+    val falloffXPx = with(density) { 68.dp.toPx() }
+    val falloffYPx = with(density) { 60.dp.toPx() }
 
     val currentOnSwipeTab by rememberUpdatedState(onSwipeTab)
     val currentOnSwipeToTabs by rememberUpdatedState(onSwipeToTabs)
@@ -264,13 +265,16 @@ fun NewTabScreen(
                             translationY = activeY
                             val normX = (activeX / maxPullXPx).coerceIn(-1f, 1f)
                             val normY = (activeY / maxPullYPx).coerceIn(-1f, 1f)
-                            val mag = hypot(normX, normY).coerceIn(0f, 1f)
-                            val stretchMag = mag * 0.032f
-                            val denom = (abs(activeX) + abs(activeY)).coerceAtLeast(0.001f)
-                            val bias = (abs(activeX) - abs(activeY)) / denom
-                            scaleX = 1f + stretchMag * bias + (if (isDraggingPill) 0.018f else 0f)
-                            scaleY = 1f - stretchMag * bias + (if (isDraggingPill) 0.018f else 0f)
-                            rotationZ = normX * 0.85f
+                            val pullX = abs(normX)
+                            val pullY = abs(normY)
+                            // Anchor pivot slightly opposite the pull edge so the glass feels pinned and stretched
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                                pivotFractionX = (0.5f - normX * 0.22f).coerceIn(0.25f, 0.75f),
+                                pivotFractionY = (0.5f - normY * 0.22f).coerceIn(0.25f, 0.75f),
+                            )
+                            scaleX = 1f + pullX * 0.085f - pullY * 0.03f + (if (isDraggingPill) 0.015f else 0f)
+                            scaleY = 1f + pullY * 0.14f - pullX * 0.05f + (if (isDraggingPill) 0.015f else 0f)
+                            rotationZ = normX * 0.45f
                         }
                         .sereneGlass(
                             shape = SereneShapes.Capsule,
@@ -398,7 +402,7 @@ fun NewTabScreen(
                         .sereneTactileCapsule(
                             shape = SereneShapes.Capsule,
                             pressScale = 1.12f,
-                            maxDragDp = 16f,
+                            maxDragDp = 4.5f,
                             glowAlpha = 0.28f,
                             consumeDrag = true,
                         )

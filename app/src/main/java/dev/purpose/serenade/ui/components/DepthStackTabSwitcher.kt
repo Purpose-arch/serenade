@@ -271,12 +271,8 @@ fun DepthStackTabSwitcher(
                     }
                     val cardZ by remember(index) {
                         derivedStateOf {
-                            val d = scrollSpring.value - index
-                            when {
-                                d > 5.0f || d < -1.5f -> -100f
-                                d >= 0f -> -d
-                                else -> 10f - (-d)
-                            }
+                            // Continuous z-ordering so cards never swap suddenly or flicker mid-scroll
+                            -(scrollSpring.value - index)
                         }
                     }
                     val isDraggingThis = draggingCardId == tab.id
@@ -290,35 +286,39 @@ fun DepthStackTabSwitcher(
                                 val d = scrollSpring.value - index
                                 val rv = cardReveal.value
                                 val dealOffsetY = (1f - rv) * 42f * density
-                                transformOrigin = TransformOrigin(0.5f, 0f)
-                                cameraDistance = 16f * density
-                                val isFrontExit = d < -0.55f
+                                transformOrigin = TransformOrigin(0.5f, 0.22f)
+                                cameraDistance = 24f * density
                                 if (d >= 0f) {
-                                    translationY = -d.pow(0.84f) * 62f * density + dealOffsetY
-                                    val s = (1f - d * 0.052f).coerceAtLeast(0.76f) * (0.96f + 0.04f * rv)
+                                    // Resting archive cards behind the active one:
+                                    // tilted back like physical index cards with crisp, opaque headers.
+                                    translationY = -d.pow(0.86f) * 58f * density + dealOffsetY
+                                    val s = (1f - d * 0.048f).coerceAtLeast(0.76f) * (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
-                                    rotationX = (-(d * 4.5f)).coerceIn(-12f, 0f)
-                                    // Keep stacked cards solid — depth uses a dim scrim overlay so headers
-                                    // and previews never bleed through each other or flicker.
-                                    alpha = if (d > 4.2f) (1f - (d - 4.2f) * 1.4f).coerceIn(0f, 1f) else 1f
+                                    // Focused card (d ≈ 0) stands upright & turns gently toward the user
+                                    rotationX = -(d * 10.5f).coerceIn(0f, 32f)
+                                    // Keep every visible card 100% solid opaque — fade only far back
+                                    alpha = if (d > 5.0f) (1f - (d - 5.0f) * 1.1f).coerceIn(0f, 1f) else 1f
                                 } else {
+                                    // Cards passed below: lean gently forward toward you while staying
+                                    // 100% opaque until sliding off the bottom edge (zero ghosting titles).
                                     val a = -d
-                                    translationY = a * 238f * density + dealOffsetY
-                                    val s = (1f + a * 0.02f).coerceAtMost(1.03f) * (0.96f + 0.04f * rv)
+                                    translationY = a * 260f * density + dealOffsetY
+                                    val s = (1f + a * 0.025f).coerceAtMost(1.04f) * (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
-                                    rotationX = (-(a * 5.2f)).coerceIn(-12f, 0f)
-                                    alpha = (1f - ((a - 0.55f) * 1.4f).coerceAtLeast(0f)).coerceIn(0f, 1f)
+                                    rotationX = (a * 14f).coerceIn(0f, 26f)
+                                    alpha = if (a > 1.05f) (1f - (a - 1.05f) * 1.6f).coerceIn(0f, 1f) else 1f
                                 }
 
                                 if (isDraggingThis) {
                                     val ox = dragOffsetAnim.value
                                     translationX = ox
-                                    rotationZ = (ox * 0.026f).coerceIn(-7.5f, 7.5f)
-                                    alpha *= (1f - (abs(ox) / (widthPx * 0.92f))).coerceIn(0f, 1f)
+                                    rotationZ = (ox * 0.024f).coerceIn(-7.5f, 7.5f)
+                                    rotationY = (ox * 0.032f).coerceIn(-12f, 12f)
+                                    alpha *= (1f - (abs(ox) / (widthPx * 0.96f))).coerceIn(0f, 1f)
                                 }
-                                compositingStrategy = if (isDraggingThis || isFrontExit || d > 4.2f) {
+                                compositingStrategy = if (isDraggingThis || d < -1.05f || d > 5.0f) {
                                     CompositingStrategy.Offscreen
                                 } else {
                                     CompositingStrategy.Auto
@@ -330,7 +330,7 @@ fun DepthStackTabSwitcher(
                             .drawWithContent {
                                 drawContent()
                                 val d = scrollSpring.value - index
-                                val dimAlpha = if (d > 0f) (d * 0.14f).coerceIn(0f, 0.56f) else 0f
+                                val dimAlpha = if (d > 0f) (d * 0.12f).coerceIn(0f, 0.52f) else 0f
                                 if (dimAlpha > 0.005f) {
                                     drawRect(color = Color.Black.copy(alpha = dimAlpha))
                                 }
@@ -350,13 +350,13 @@ fun DepthStackTabSwitcher(
                             ),
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Frosted card header bar with crisp hairline divider
+                            // Clean archive card header (swipe left/right closes tabs — no `×` button)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(38.dp)
                                     .background(if (tab.isPrivate) Color(0xFF262629) else Color(0xFF2C2C2E))
-                                    .padding(horizontal = 12.dp),
+                                    .padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
@@ -392,24 +392,6 @@ fun DepthStackTabSwitcher(
                                             modifier = Modifier.size(16.dp),
                                         )
                                     }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.20f, maxDragDp = 4f)
-                                        .background(Color.White.copy(alpha = 0.14f), SereneShapes.Capsule)
-                                        .clickable {
-                                            view.performSereneSegmentTick()
-                                            onCloseTab(tab.id)
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = SerenadeIcons.Close,
-                                        contentDescription = "close",
-                                        tint = Color.White.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(13.dp),
-                                    )
                                 }
                             }
                             Box(
