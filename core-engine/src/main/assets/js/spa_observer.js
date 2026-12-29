@@ -87,9 +87,20 @@
     }
   }
 
-  // Collect exact selectors from same-origin stylesheets that use `stretch` or `-webkit-fill-available`
-  // so Chromium WebView 159+ collapse is patched universally at the CSS root cause without touching
-  // unrelated layout elements on healthy websites.
+  function isRootSelector(sel) {
+    var parts = sel.split(',');
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i].trim().toLowerCase();
+      if (p === 'html' || p === 'body' || p === ':root' || p === '#root' || p === '#__next' || p === '#app') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Collect root-level selectors from same-origin stylesheets that use `stretch` or `-webkit-fill-available`
+  // so Chromium WebView 159+ collapse is patched at the document root without inflating inner cards/sections
+  // to the full viewport height (`var(--serenade-vh)`).
   function patchStretchStylesheets(vh) {
     var fp = computeSheetFingerprint();
     var existing = document.getElementById(VH_STYLE_ID);
@@ -113,7 +124,7 @@
           var h = (r.style.height || '').toLowerCase();
           if (isStretchValue(mh) || isStretchValue(h)) {
             var sel = r.selectorText.trim();
-            if (sel && !seen[sel]) {
+            if (sel && !seen[sel] && isRootSelector(sel)) {
               seen[sel] = true;
               var decl = '';
               if (isStretchValue(h)) decl += 'height:var(--serenade-vh)!important;';
@@ -211,14 +222,13 @@
     }
 
     // 2. Universal structural collapse rescue (no hostnames):
-    //    Runs ONLY when the root/app document itself is collapsed (scrollHeight < 80% of viewport)
-    //    or when `VH_STYLE_ID` is already active.
+    //    Runs ONLY when the root/app document itself is genuinely collapsed (scrollHeight < 80% of viewport).
+    //    Never runs on healthy pages just because VH_STYLE_ID exists, so inner cards/wrappers are never inflated.
     var docScrollH = Math.max(
       document.documentElement ? document.documentElement.scrollHeight : 0,
       document.body ? document.body.scrollHeight : 0
     );
-    var hasGuardStyle = !!document.getElementById(VH_STYLE_ID);
-    var pageLooksCollapsed = docScrollH < vh * 0.8 || hasGuardStyle;
+    var pageLooksCollapsed = docScrollH < vh * 0.8;
     if (!pageLooksCollapsed) return touched;
 
     var root = getAppRoot();
@@ -260,7 +270,7 @@
         el.children.length > 0 &&
         inInitialViewport &&
         hasSemanticContent &&
-        (hasGuardStyle || isScrollable || hasFlexGrow || el.hasAttribute('data-testid'));
+        (isScrollable || hasFlexGrow || el.hasAttribute('data-testid'));
 
       if ((alreadyFixedEl && lastSyncedVh !== vh) || isCollapsedWrapper) {
         var topOff = Math.max(0, Math.round(er.top));
@@ -356,11 +366,24 @@
     return '';
   }
 
+  function clearStaleVhOverrides() {
+    try {
+      var fixed = document.querySelectorAll('[data-serenade-vh-fixed="1"]');
+      for (var i = 0; i < fixed.length; i++) {
+        var el = fixed[i];
+        el.style.removeProperty('height');
+        el.style.removeProperty('min-height');
+        el.removeAttribute('data-serenade-vh-fixed');
+      }
+    } catch (_) {}
+  }
+
   function notifyRoute() {
     if (routeTimer) clearTimeout(routeTimer);
     routeTimer = setTimeout(function () {
       try {
         lastHref = location.href;
+        clearStaleVhOverrides();
         scheduleViewportSync();
         var color = sampleEdge();
         if (color) lastEdgeColor = color;
