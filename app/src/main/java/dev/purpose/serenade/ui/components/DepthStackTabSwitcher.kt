@@ -72,7 +72,6 @@ import dev.purpose.serenade.design.theme.sereneGlass
 import dev.purpose.serenade.engine.BrowserTab
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -286,42 +285,48 @@ fun DepthStackTabSwitcher(
                                 val d = scrollSpring.value - index
                                 val rv = cardReveal.value
                                 val dealOffsetY = (1f - rv) * 44f * density
-                                // Pivot near the lower third so top edge visibly leans back like physical
-                                // documents standing in an archive rack, with strong 3D trapezoid depth.
-                                transformOrigin = TransformOrigin(0.5f, 0.74f)
-                                cameraDistance = 8.5f * density
+                                // Anchor near the bottom edge so cards sit on an archive rack floor.
+                                // In Compose, POSITIVE rotationX tilts the TOP edge AWAY into the screen
+                                // (classic receding archive trapezoid); negative rotationX flares it toward you.
+                                transformOrigin = TransformOrigin(0.5f, 0.86f)
+                                cameraDistance = 12f * density
+                                val focal = 5.0f
+                                val depthStep = 0.62f
                                 if (d >= 0f) {
-                                    // Resting archive documents behind the active one:
-                                    // clearly tilted backward into depth with crisp, opaque headers.
-                                    translationY = -d.pow(0.84f) * 62f * density + dealOffsetY
-                                    val s = (1f - d * 0.055f).coerceAtLeast(0.74f) * (0.96f + 0.04f * rv)
+                                    // Real perspective projection: deeper cards are strictly smaller and
+                                    // rise monotonically with natural perspective foreshortening.
+                                    val zDepth = d * depthStep
+                                    val perspScale = focal / (focal + zDepth)
+                                    val s = perspScale * (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
-                                    // Active card (d ≈ 0) stands right up toward you (-6°), while
-                                    // documents behind lean noticeably back (-24° .. -42°).
-                                    rotationX = (-(6f + d * 14f)).coerceIn(-42f, -4f)
-                                    // Keep every visible card 100% solid opaque — fade only far back
-                                    alpha = if (d > 5.0f) (1f - (d - 5.0f) * 1.1f).coerceIn(0f, 1f) else 1f
+                                    // Monotonic foreshortened vertical rise matching a ~40° archive rack view:
+                                    // d=1 rises ~66dp, d=2 ~118dp, d=3 ~160dp, d=4 ~195dp.
+                                    val maxRisePx = 560f * density
+                                    translationY = -maxRisePx * (1f - perspScale) + dealOffsetY
+                                    // Active card stands nearly upright (+10°), receding cards lean back up to +38°.
+                                    rotationX = (10f + d * 8.5f).coerceIn(10f, 38f)
+                                    alpha = if (d > 4.5f) (1f - (d - 4.5f) * 1.1f).coerceIn(0f, 1f) else 1f
                                 } else {
-                                    // Documents flipped forward below: tilt smoothly toward you
-                                    // staying 100% solid opaque until off the bottom edge.
+                                    // Front-most passed cards slide smoothly downward out of view,
+                                    // straightening gently toward 0° without ballooning larger.
                                     val a = -d
-                                    translationY = a * 268f * density + dealOffsetY
-                                    val s = (1f + a * 0.025f).coerceAtMost(1.04f) * (0.96f + 0.04f * rv)
+                                    val s = (1f + 0.02f * a.coerceAtMost(1f)) * (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
-                                    rotationX = (-6f + a * 26f).coerceIn(-6f, 34f)
-                                    alpha = if (a > 1.05f) (1f - (a - 1.05f) * 1.6f).coerceIn(0f, 1f) else 1f
+                                    translationY = a * 290f * density + dealOffsetY
+                                    rotationX = (10f - a * 10f).coerceIn(0f, 10f)
+                                    alpha = (1f - (a - 0.15f) * 1.05f).coerceIn(0f, 1f)
                                 }
 
                                 if (isDraggingThis) {
                                     val ox = dragOffsetAnim.value
                                     translationX = ox
-                                    rotationZ = (ox * 0.026f).coerceIn(-8f, 8f)
-                                    rotationY = (ox * 0.042f).coerceIn(-16f, 16f)
+                                    rotationZ = (ox * 0.024f).coerceIn(-8f, 8f)
+                                    rotationY = (ox * 0.038f).coerceIn(-15f, 15f)
                                     alpha *= (1f - (abs(ox) / (widthPx * 0.96f))).coerceIn(0f, 1f)
                                 }
-                                compositingStrategy = if (isDraggingThis || d < -1.05f || d > 5.0f) {
+                                compositingStrategy = if (isDraggingThis || d < -0.15f || d > 4.5f) {
                                     CompositingStrategy.Offscreen
                                 } else {
                                     CompositingStrategy.Auto

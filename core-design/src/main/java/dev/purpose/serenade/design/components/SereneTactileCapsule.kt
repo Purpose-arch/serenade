@@ -363,11 +363,17 @@ private class TactileCapsuleNode(
                 y = raw.y.coerceIn(0f, size.height),
             )
             val outline = shape.createOutline(size, layoutDirection, this)
-            val radius = (size.maxDimension * 0.72f).coerceAtLeast(72f)
+            // Localized optical specular highlight proportional to capsule height/min dimension
+            // so even compact circular buttons (like `⋯`) show a crisp finger-tracking glow.
+            val radius = (size.minDimension * 0.85f).coerceAtMost(size.maxDimension * 0.56f).coerceAtLeast(36f)
             drawOutline(
                 outline = outline,
                 brush = Brush.radialGradient(
-                    colors = listOf(glowColor.copy(alpha = g), Color.Transparent),
+                    colorStops = arrayOf(
+                        0.0f to glowColor.copy(alpha = g),
+                        0.45f to glowColor.copy(alpha = g * 0.38f),
+                        1.0f to Color.Transparent,
+                    ),
                     center = clamped,
                     radius = radius,
                 ),

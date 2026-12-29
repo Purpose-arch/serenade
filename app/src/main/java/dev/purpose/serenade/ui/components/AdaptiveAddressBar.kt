@@ -425,7 +425,8 @@ fun AdaptiveAddressBar(
                         shape = SereneShapes.Capsule,
                         pressScale = 1.12f,
                         maxDragDp = 4.5f,
-                        glowAlpha = 0.28f,
+                        glowColor = if (barColors.lightStatusBarIcons) Color.Black else Color.White,
+                        glowAlpha = 0.24f,
                         consumeDrag = true,
                     )
                     .sereneGlass(

@@ -61,8 +61,64 @@
     return htmlH < 1 && bodyH < 1 && (isStretchValue(bodyCs.minHeight) || isStretchValue(bodyCs.height));
   }
 
-  // Deep BFS (depth <= 8, max 140 nodes) so nested flex/virtuoso scrollers collapsed by
-  // WebView 159 `min-height: stretch` / `-webkit-fill-available` are caught even when #root is non-zero.
+  // Direct rescue for virtualized chat scrollers (e.g. react-virtuoso on Janitor AI).
+  // Bypasses BFS depth/node limits and `position: fixed`/`absolute` skips because
+  // `getComputedStyle(el).height` always resolves `stretch` to `'0px'` in Blink/WebView 159.
+  function rescueVirtuosoScrollers(vh) {
+    var touched = false;
+    var nodes;
+    try {
+      nodes = document.querySelectorAll(
+        '[data-virtuoso-scroller], [data-testid="virtuoso-scroller"], [data-testid="virtuoso-item-list"]'
+      );
+    } catch (_) {
+      return false;
+    }
+    if (!nodes || nodes.length === 0) return false;
+
+    for (var i = 0; i < nodes.length; i++) {
+      var target = nodes[i];
+      if (!target || target.nodeType !== 1) continue;
+      var scroller = target.hasAttribute('data-virtuoso-scroller') ||
+        target.getAttribute('data-testid') === 'virtuoso-scroller'
+        ? target
+        : (target.closest && target.closest('[data-virtuoso-scroller], [data-testid="virtuoso-scroller"]')) || target;
+
+      var rect = scroller.getBoundingClientRect();
+      var alreadyFixed = scroller.getAttribute('data-serenade-vh-fixed') === '1';
+      if (alreadyFixed || rect.height < 40) {
+        var topPos = Math.max(0, Math.round(rect.top));
+        var avail = Math.max(260, vh - (topPos > 0 && topPos < vh - 120 ? topPos : 0));
+        var px = avail + 'px';
+
+        // Walk up collapsed ancestors so flex containers also expand cleanly
+        var cur = scroller;
+        var steps = 0;
+        while (cur && cur.nodeType === 1 && cur !== document.documentElement && steps < 8) {
+          var cRect = cur.getBoundingClientRect();
+          if (cur.getAttribute('data-serenade-vh-fixed') === '1' || cRect.height < 40) {
+            cur.style.setProperty('min-height', px, 'important');
+            if (cur === scroller || cRect.height < 4) {
+              cur.style.setProperty('height', px, 'important');
+            }
+            cur.setAttribute('data-serenade-vh-fixed', '1');
+            touched = true;
+          }
+          cur = cur.parentElement;
+          steps++;
+        }
+
+        try {
+          if (scroller.scrollTop === 0) scroller.scrollTop = 1;
+          scroller.dispatchEvent(new Event('scroll'));
+        } catch (_) {}
+      }
+    }
+    return touched;
+  }
+
+  // Deep BFS (depth <= 8, max 140 nodes) so nested inline `stretch`/`-webkit-fill-available`
+  // wrappers are caught without ever inflating normal 0px elements on healthy websites.
   function restoreCollapsedWrappers(vh) {
     var root = getAppRoot();
     if (!root) return false;
@@ -91,8 +147,6 @@
       if (
         cs.display === 'none' ||
         cs.visibility === 'hidden' ||
-        cs.position === 'fixed' ||
-        cs.position === 'absolute' ||
         cs.maxHeight === '0px' ||
         el.getAttribute('aria-hidden') === 'true' ||
         parseFloat(cs.opacity) === 0
@@ -101,7 +155,8 @@
       }
 
       var rect = el.getBoundingClientRect();
-      var usesStretch = isStretchValue(cs.minHeight) || isStretchValue(cs.height);
+      var usesStretch = isStretchValue(cs.minHeight) || isStretchValue(cs.height) ||
+        isStretchValue(el.style && el.style.minHeight) || isStretchValue(el.style && el.style.height);
       var hasChildren = el.children && el.children.length > 0;
       var isScrollable = cs.overflowY === 'auto' || cs.overflowY === 'scroll';
       var isVirtuosoScroller = el.hasAttribute('data-virtuoso-scroller') ||
@@ -110,9 +165,6 @@
       var isCollapsedScroller = isScrollable && (el.scrollHeight > 120 || hasFlexGrow);
       var alreadyFixed = el.getAttribute('data-serenade-vh-fixed') === '1';
 
-      // Rescue elements collapsed by WebView 159 `stretch`/`-webkit-fill-available`,
-      // virtuoso scrollers, or genuinely scrollable main containers with real overflow/flex-grow.
-      // Never inflate ordinary 0px wrappers or intentionally hidden accordions/dropdowns.
       if (alreadyFixed || (rect.height < 1 && rect.width >= minWidth && (usesStretch || isVirtuosoScroller || isCollapsedScroller))) {
         el.style.setProperty('height', px, 'important');
         el.style.setProperty('min-height', px, 'important');
@@ -157,8 +209,9 @@
       document.documentElement.style.setProperty('--serenade-vh', vh + 'px');
     }
 
+    var virtuosoFixed = rescueVirtuosoScrollers(vh);
     var nestedFixed = restoreCollapsedWrappers(vh);
-    if (nestedFixed || (rootCollapsed && !existing)) {
+    if (virtuosoFixed || nestedFixed || (rootCollapsed && !existing)) {
       try {
         window.dispatchEvent(new Event('resize'));
       } catch (_) {}

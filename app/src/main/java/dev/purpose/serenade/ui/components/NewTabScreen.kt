@@ -457,7 +457,8 @@ fun NewTabScreen(
                             shape = SereneShapes.Capsule,
                             pressScale = 1.12f,
                             maxDragDp = 4.5f,
-                            glowAlpha = 0.28f,
+                            glowColor = if (palette.isDark) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black,
+                            glowAlpha = 0.24f,
                             consumeDrag = true,
                         )
                         .sereneGlass(
