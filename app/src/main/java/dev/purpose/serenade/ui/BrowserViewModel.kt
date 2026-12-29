@@ -264,9 +264,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun cycleTab(delta: Int) {
         val state = _uiState.value
-        if (state.tabs.size < 2) return
+        val count = state.tabs.size
+        if (count < 2) return
         val idx = state.tabs.indexOfFirst { it.id == state.activeTabId }.coerceAtLeast(0)
-        val nextIdx = (idx + delta).coerceIn(0, state.tabs.lastIndex)
+        val nextIdx = ((idx + delta) % count + count) % count
         if (nextIdx != idx) selectTab(state.tabs[nextIdx].id)
     }
 

@@ -147,7 +147,7 @@ fun NewTabScreen(
                     onDrag = { change, dragAmount ->
                         canvasDx += dragAmount.x
                         canvasDy += dragAmount.y
-                        val horizFrac = (canvasDx / (canvasThresholdPx * 1.1f)).coerceIn(-1.2f, 1.2f)
+                        val horizFrac = (canvasDx / (canvasThresholdPx * 3.0f)).coerceIn(-1f, 1f)
                         val towardCenter = if (position == AddressBarPosition.TOP) canvasDy else -canvasDy
                         val vertFrac = (towardCenter / (canvasThresholdPx * 1.1f)).coerceIn(0f, 1.2f)
                         currentOnDragPreview(horizFrac, vertFrac)

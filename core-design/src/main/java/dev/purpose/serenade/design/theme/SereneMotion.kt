@@ -58,7 +58,7 @@ object SereneMotion {
     val TabStackExitSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 380f)
     val TabStackEnterOffsetSpring = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 300f)
     val TabStackExitOffsetSpring = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 380f)
-    val TabSwitchSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 210f)
+    val TabSwitchSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 190f)
     val HeroZoomEnterSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 260f)
     val SheetSlideSpring = spring<IntOffset>(dampingRatio = 0.90f, stiffness = 340f)
     val IosSheetEnterSpring = spring<IntOffset>(dampingRatio = 0.90f, stiffness = 340f)
@@ -68,7 +68,7 @@ object SereneMotion {
 
     // Color & surface transitions
     val ColorTween = tween<Color>(durationMillis = OVERLAY_FADE_MS, easing = EaseOut)
-    val AdaptiveBarColorTween = tween<Color>(durationMillis = OUTBOUND_MORPH_MS, easing = EaseOut)
+    val AdaptiveBarColorTween = tween<Color>(durationMillis = 480, easing = EaseOut)
 
     // Interactive UI physics
     val SpatialFast = spring<Float>(dampingRatio = 0.78f, stiffness = 380f)

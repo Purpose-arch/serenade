@@ -112,42 +112,40 @@ fun BrowserScreen(
     }
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     var barHeightPx by remember { mutableIntStateOf(0) }
-    val tabTransitionProgress = remember { Animatable(1f) }
-    var tabTransitionDir by remember { mutableIntStateOf(0) }
+    val tabSlideOffsetX = remember { Animatable(0f) }
     val heroZoomProgress = remember { Animatable(1f) }
     val sheetParallaxProgress = remember { Animatable(0f) }
     val archiveParallaxProgress = remember { Animatable(0f) }
     val barDragX = remember { Animatable(0f) }
     val barDragY = remember { Animatable(0f) }
+    val tabCount = state.tabs.size
     val onBarDragPreview: (Float, Float) -> Unit = { dxFrac, dyFrac ->
         if (!reducedMotion) {
+            val effectiveDx = if (tabCount > 1) dxFrac.coerceIn(-1f, 1f) else (dxFrac * 0.14f).coerceIn(-0.14f, 0.14f)
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                barDragX.snapTo(dxFrac.coerceIn(-1f, 1f))
+                barDragX.snapTo(effectiveDx)
                 barDragY.snapTo(dyFrac.coerceIn(0f, 1.15f))
             }
         }
     }
     val onBarDragRelease: (Boolean) -> Unit = { committed ->
-        if (reducedMotion || committed) {
+        if (reducedMotion) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 barDragX.snapTo(0f)
                 barDragY.snapTo(0f)
             }
+        } else if (committed) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { barDragY.snapTo(0f) }
         } else {
-            scope.launch {
-                barDragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 340f))
-            }
-            scope.launch {
-                barDragY.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 340f))
-            }
+            scope.launch { barDragX.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
+            scope.launch { barDragY.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
         }
     }
-    val tabSlideDistancePx = screenWidthPx
     val verticalPeekPx = with(density) { 24.dp.toPx() }
     val activeTab = state.activeTab
     val activeIdx = state.tabs.indexOfFirst { it.id == activeTab.id }.coerceAtLeast(0)
-    val prevTab = if (state.tabs.size > 1 && activeIdx > 0) state.tabs[activeIdx - 1] else null
-    val nextTab = if (state.tabs.size > 1 && activeIdx < state.tabs.lastIndex) state.tabs[activeIdx + 1] else null
+    val prevTab = if (tabCount > 1) state.tabs[(activeIdx - 1 + tabCount) % tabCount] else null
+    val nextTab = if (tabCount > 1) state.tabs[(activeIdx + 1) % tabCount] else null
     // Site dark mode automatically follows the app theme (Graphite = dark, Glass = light).
     val darkeningActive = palette.isDark
 
@@ -194,14 +192,16 @@ fun BrowserScreen(
         }
     }
 
-    // Synchronous zero-flash helpers for tab switches (snap before state update)
+    // Seamless drag-to-settle helpers for tab switches (zero teleport, zero alpha flash)
     val triggerCycleTab: (Int) -> Unit = { delta ->
-        if (!reducedMotion) {
-            tabTransitionDir = delta
+        if (!reducedMotion && state.tabs.size > 1) {
+            val startFrac = (delta.toFloat() + barDragX.value).coerceIn(-1f, 1f)
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                tabTransitionProgress.snapTo(0f)
-                tabTransitionProgress.animateTo(
-                    targetValue = 1f,
+                barDragX.snapTo(0f)
+                barDragY.snapTo(0f)
+                tabSlideOffsetX.snapTo(startFrac)
+                tabSlideOffsetX.animateTo(
+                    targetValue = 0f,
                     animationSpec = SereneMotion.TabSwitchSpring,
                 )
             }
@@ -210,8 +210,8 @@ fun BrowserScreen(
     }
     val triggerSelectTab: (String) -> Unit = { id ->
         if (!reducedMotion) {
-            tabTransitionDir = 0
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                tabSlideOffsetX.snapTo(0f)
                 heroZoomProgress.snapTo(0f)
                 heroZoomProgress.animateTo(
                     targetValue = 1f,
@@ -223,8 +223,8 @@ fun BrowserScreen(
     }
     val triggerNewTab: () -> Unit = {
         if (!reducedMotion) {
-            tabTransitionDir = 0
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                tabSlideOffsetX.snapTo(0f)
                 heroZoomProgress.snapTo(0f)
                 heroZoomProgress.animateTo(
                     targetValue = 1f,
@@ -300,16 +300,14 @@ fun BrowserScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val tp = tabTransitionProgress.value
+                            val slideX = tabSlideOffsetX.value
                             val hz = heroZoomProgress.value
-                            val invTp = 1f - tp
-                            translationX = tabTransitionDir * tabSlideDistancePx * invTp
+                            translationX = slideX * screenWidthPx
                             translationY = (1f - hz) * 30f * density.density
-                            val s = (0.96f + 0.04f * tp) * (0.90f + 0.10f * hz)
+                            val s = 0.90f + 0.10f * hz
                             scaleX = s
                             scaleY = s
-                            alpha = (0.60f + 0.40f * tp).coerceIn(0f, 1f) *
-                                (0.28f + 0.72f * hz).coerceIn(0f, 1f)
+                            alpha = (0.28f + 0.72f * hz).coerceIn(0f, 1f)
                         },
                 ) {
                     NewTabScreen(
@@ -401,16 +399,15 @@ fun BrowserScreen(
                                 },
                             )
                             .graphicsLayer {
-                                val tp = tabTransitionProgress.value
+                                val slideX = tabSlideOffsetX.value
                                 val hz = heroZoomProgress.value
                                 val dx = barDragX.value
                                 val dy = barDragY.value
-                                val invTp = 1f - tp
                                 val pullDir = if (isBarBottom) -1f else 1f
-                                // Brave-style 1:1 live horizontal slide with finger (no shrink/ghost fade)
-                                translationX = tabTransitionDir * (screenWidthPx * 0.35f) * invTp + dx * screenWidthPx
+                                // Continuous 1:1 slide with seamless drag-to-settle handoff (no flicker/alpha dip)
+                                translationX = (slideX + dx) * screenWidthPx
                                 translationY = (1f - hz) * 26f * density.density + pullDir * dy * verticalPeekPx
-                                val s = (0.88f + 0.12f * hz)
+                                val s = 0.88f + 0.12f * hz
                                 scaleX = s
                                 scaleY = s
                                 alpha = (0.72f + 0.28f * hz).coerceIn(0f, 1f)
