@@ -285,37 +285,40 @@ fun DepthStackTabSwitcher(
                             .graphicsLayer {
                                 val d = scrollSpring.value - index
                                 val rv = cardReveal.value
-                                val dealOffsetY = (1f - rv) * 42f * density
-                                transformOrigin = TransformOrigin(0.5f, 0.22f)
-                                cameraDistance = 24f * density
+                                val dealOffsetY = (1f - rv) * 44f * density
+                                // Pivot near the lower third so top edge visibly leans back like physical
+                                // documents standing in an archive rack, with strong 3D trapezoid depth.
+                                transformOrigin = TransformOrigin(0.5f, 0.74f)
+                                cameraDistance = 8.5f * density
                                 if (d >= 0f) {
-                                    // Resting archive cards behind the active one:
-                                    // tilted back like physical index cards with crisp, opaque headers.
-                                    translationY = -d.pow(0.86f) * 58f * density + dealOffsetY
-                                    val s = (1f - d * 0.048f).coerceAtLeast(0.76f) * (0.96f + 0.04f * rv)
+                                    // Resting archive documents behind the active one:
+                                    // clearly tilted backward into depth with crisp, opaque headers.
+                                    translationY = -d.pow(0.84f) * 62f * density + dealOffsetY
+                                    val s = (1f - d * 0.055f).coerceAtLeast(0.74f) * (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
-                                    // Focused card (d ≈ 0) stands upright & turns gently toward the user
-                                    rotationX = -(d * 10.5f).coerceIn(0f, 32f)
+                                    // Active card (d ≈ 0) stands right up toward you (-6°), while
+                                    // documents behind lean noticeably back (-24° .. -42°).
+                                    rotationX = (-(6f + d * 14f)).coerceIn(-42f, -4f)
                                     // Keep every visible card 100% solid opaque — fade only far back
                                     alpha = if (d > 5.0f) (1f - (d - 5.0f) * 1.1f).coerceIn(0f, 1f) else 1f
                                 } else {
-                                    // Cards passed below: lean gently forward toward you while staying
-                                    // 100% opaque until sliding off the bottom edge (zero ghosting titles).
+                                    // Documents flipped forward below: tilt smoothly toward you
+                                    // staying 100% solid opaque until off the bottom edge.
                                     val a = -d
-                                    translationY = a * 260f * density + dealOffsetY
+                                    translationY = a * 268f * density + dealOffsetY
                                     val s = (1f + a * 0.025f).coerceAtMost(1.04f) * (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
-                                    rotationX = (a * 14f).coerceIn(0f, 26f)
+                                    rotationX = (-6f + a * 26f).coerceIn(-6f, 34f)
                                     alpha = if (a > 1.05f) (1f - (a - 1.05f) * 1.6f).coerceIn(0f, 1f) else 1f
                                 }
 
                                 if (isDraggingThis) {
                                     val ox = dragOffsetAnim.value
                                     translationX = ox
-                                    rotationZ = (ox * 0.024f).coerceIn(-7.5f, 7.5f)
-                                    rotationY = (ox * 0.032f).coerceIn(-12f, 12f)
+                                    rotationZ = (ox * 0.026f).coerceIn(-8f, 8f)
+                                    rotationY = (ox * 0.042f).coerceIn(-16f, 16f)
                                     alpha *= (1f - (abs(ox) / (widthPx * 0.96f))).coerceIn(0f, 1f)
                                 }
                                 compositingStrategy = if (isDraggingThis || d < -1.05f || d > 5.0f) {

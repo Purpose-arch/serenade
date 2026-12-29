@@ -190,17 +190,30 @@ private class TactileCapsuleNode(
     private val animSx = Animatable(1f)
     private val animSy = Animatable(1f)
     private val animGlow = Animatable(0f)
+    private var releaseTxJob: Job? = null
+    private var releaseTyJob: Job? = null
+    private var releaseSxJob: Job? = null
+    private var releaseSyJob: Job? = null
+    private var releaseGlowJob: Job? = null
 
     @Suppress("unused")
     private val pointerInputNode = delegate(
         SuspendingPointerInputModifierNode {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // Cancel any lingering release animations so press #2, #3, ... always track immediately
+                releaseTxJob?.cancel()
+                releaseTyJob?.cancel()
+                releaseSxJob?.cancel()
+                releaseSyJob?.cancel()
+                releaseGlowJob?.cancel()
+
                 reducedMotion = readReducedMotionSetting(currentValueOf(LocalContext))
                 val startPos = down.position
                 pointerPos = startPos
                 isPressed = true
                 invalidatePlacement()
+                invalidateDraw()
 
                 val glowJob: Job = coroutineScope.launch {
                     animGlow.animateTo(glowAlpha, EffectsFastSpring)
@@ -269,12 +282,12 @@ private class TactileCapsuleNode(
                     pressSyJob?.cancel()
                     dragSnapJob?.cancel()
                     glowJob.cancel()
-                    coroutineScope.launch { animGlow.animateTo(0f, EffectsFastSpring) }
+                    releaseGlowJob = coroutineScope.launch { animGlow.animateTo(0f, EffectsFastSpring) }
                     if (!reducedMotion) {
-                        coroutineScope.launch { animTx.animateTo(0f, ReleaseSpatialSpring) }
-                        coroutineScope.launch { animTy.animateTo(0f, ReleaseSpatialSpring) }
-                        coroutineScope.launch { animSx.animateTo(1f, ReleaseSpatialSpring) }
-                        coroutineScope.launch { animSy.animateTo(1f, ReleaseSpatialSpring) }
+                        releaseTxJob = coroutineScope.launch { animTx.animateTo(0f, ReleaseSpatialSpring) }
+                        releaseTyJob = coroutineScope.launch { animTy.animateTo(0f, ReleaseSpatialSpring) }
+                        releaseSxJob = coroutineScope.launch { animSx.animateTo(1f, ReleaseSpatialSpring) }
+                        releaseSyJob = coroutineScope.launch { animSy.animateTo(1f, ReleaseSpatialSpring) }
                     }
                 }
             }
@@ -284,6 +297,11 @@ private class TactileCapsuleNode(
     override fun onDetach() {
         isPressed = false
         pointerPos = Offset.Unspecified
+        releaseTxJob?.cancel()
+        releaseTyJob?.cancel()
+        releaseSxJob?.cancel()
+        releaseSyJob?.cancel()
+        releaseGlowJob?.cancel()
     }
 
     fun updateParams(
@@ -338,15 +356,19 @@ private class TactileCapsuleNode(
     override fun ContentDrawScope.draw() {
         drawContent()
         val g = animGlow.value
-        val p = pointerPos
-        if (g > 0.005f && p != Offset.Unspecified) {
+        val raw = pointerPos
+        if (g > 0.005f && raw != Offset.Unspecified) {
+            val clamped = Offset(
+                x = raw.x.coerceIn(0f, size.width),
+                y = raw.y.coerceIn(0f, size.height),
+            )
             val outline = shape.createOutline(size, layoutDirection, this)
-            val radius = (size.maxDimension * 0.78f).coerceAtLeast(64f)
+            val radius = (size.maxDimension * 0.72f).coerceAtLeast(72f)
             drawOutline(
                 outline = outline,
                 brush = Brush.radialGradient(
                     colors = listOf(glowColor.copy(alpha = g), Color.Transparent),
-                    center = p,
+                    center = clamped,
                     radius = radius,
                 ),
             )

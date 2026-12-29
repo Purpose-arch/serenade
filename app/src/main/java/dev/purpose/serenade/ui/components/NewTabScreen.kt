@@ -6,6 +6,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +42,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -112,6 +115,8 @@ fun NewTabScreen(
 
     val pillOffsetX = remember { Animatable(0f) }
     val pillOffsetY = remember { Animatable(0f) }
+    val pillGlowAlpha = remember { Animatable(0f) }
+    var pillGlowCenter by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Unspecified) }
     var livePullX by remember { mutableFloatStateOf(0f) }
     var livePullY by remember { mutableFloatStateOf(0f) }
     var isDraggingPill by remember { mutableStateOf(false) }
@@ -283,6 +288,55 @@ fun NewTabScreen(
                             rimBottom = palette.rimBottom,
                             rimWidth = 0.5.dp,
                         )
+                        .pointerInput(Unit) {
+                            var activeGlowJob: kotlinx.coroutines.Job? = null
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial,
+                                )
+                                pillGlowCenter = down.position
+                                activeGlowJob?.cancel()
+                                activeGlowJob = scope.launch {
+                                    pillGlowAlpha.animateTo(0.26f, spring(dampingRatio = 1f, stiffness = 680f))
+                                }
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) break
+                                        pillGlowCenter = change.position
+                                    }
+                                } finally {
+                                    activeGlowJob?.cancel()
+                                    activeGlowJob = scope.launch {
+                                        pillGlowAlpha.animateTo(0f, spring(dampingRatio = 1f, stiffness = 480f))
+                                    }
+                                }
+                            }
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            val g = pillGlowAlpha.value
+                            val gc = pillGlowCenter
+                            if (g > 0.005f && gc != androidx.compose.ui.geometry.Offset.Unspecified) {
+                                val clamped = androidx.compose.ui.geometry.Offset(
+                                    x = gc.x.coerceIn(0f, size.width),
+                                    y = gc.y.coerceIn(0f, size.height),
+                                )
+                                val glowTint = if (palette.isDark) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black
+                                val radius = (size.maxDimension * 0.48f).coerceAtLeast(110f)
+                                val corner = androidx.compose.ui.geometry.CornerRadius(size.height * 0.49f, size.height * 0.49f)
+                                drawRoundRect(
+                                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                        colors = listOf(glowTint.copy(alpha = g * 0.85f), androidx.compose.ui.graphics.Color.Transparent),
+                                        center = clamped,
+                                        radius = radius,
+                                    ),
+                                    cornerRadius = corner,
+                                )
+                            }
+                        }
                         .pointerInput(position, horizThresholdPx, vertThresholdPx) {
                             var pillDx = 0f
                             var pillDy = 0f

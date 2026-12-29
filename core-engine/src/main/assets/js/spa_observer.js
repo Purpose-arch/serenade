@@ -61,7 +61,7 @@
     return htmlH < 1 && bodyH < 1 && (isStretchValue(bodyCs.minHeight) || isStretchValue(bodyCs.height));
   }
 
-  // Shallow BFS (depth <= 6, max 80 nodes) so nested flex/virtuoso scrollers collapsed by
+  // Deep BFS (depth <= 8, max 140 nodes) so nested flex/virtuoso scrollers collapsed by
   // WebView 159 `min-height: stretch` / `-webkit-fill-available` are caught even when #root is non-zero.
   function restoreCollapsedWrappers(vh) {
     var root = getAppRoot();
@@ -75,7 +75,7 @@
     }
     var visited = 0;
 
-    while (queue.length > 0 && visited < 80) {
+    while (queue.length > 0 && visited < 140) {
       visited++;
       var item = queue.shift();
       var el = item.el;
@@ -88,24 +88,37 @@
       ) continue;
 
       var cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position === 'fixed' || cs.position === 'absolute') {
+      if (
+        cs.display === 'none' ||
+        cs.visibility === 'hidden' ||
+        cs.position === 'fixed' ||
+        cs.position === 'absolute' ||
+        cs.maxHeight === '0px' ||
+        el.getAttribute('aria-hidden') === 'true' ||
+        parseFloat(cs.opacity) === 0
+      ) {
         continue;
       }
 
       var rect = el.getBoundingClientRect();
       var usesStretch = isStretchValue(cs.minHeight) || isStretchValue(cs.height);
       var hasChildren = el.children && el.children.length > 0;
+      var isScrollable = cs.overflowY === 'auto' || cs.overflowY === 'scroll';
       var isVirtuosoScroller = el.hasAttribute('data-virtuoso-scroller') ||
         (el.getAttribute('data-testid') || '').indexOf('virtuoso') !== -1;
+      var hasFlexGrow = cs.flexGrow && cs.flexGrow !== '0';
+      var isCollapsedScroller = isScrollable && (el.scrollHeight > 120 || hasFlexGrow);
+      var alreadyFixed = el.getAttribute('data-serenade-vh-fixed') === '1';
 
-      // Only rescue elements genuinely collapsed by WebView 159 `stretch`/`-webkit-fill-available`
-      // or virtuoso scrollers. Never inflate arbitrary 0px wrapper divs that happen to have children
-      // (that created giant empty full-viewport gaps at the top of healthy websites).
-      if (rect.height < 1 && rect.width >= minWidth && (usesStretch || isVirtuosoScroller)) {
+      // Rescue elements collapsed by WebView 159 `stretch`/`-webkit-fill-available`,
+      // virtuoso scrollers, or genuinely scrollable main containers with real overflow/flex-grow.
+      // Never inflate ordinary 0px wrappers or intentionally hidden accordions/dropdowns.
+      if (alreadyFixed || (rect.height < 1 && rect.width >= minWidth && (usesStretch || isVirtuosoScroller || isCollapsedScroller))) {
         el.style.setProperty('height', px, 'important');
         el.style.setProperty('min-height', px, 'important');
+        el.setAttribute('data-serenade-vh-fixed', '1');
         touched = true;
-        if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') {
+        if (isScrollable && !alreadyFixed) {
           try {
             el.scrollTop = Math.max(el.scrollTop, 1);
             el.dispatchEvent(new Event('scroll'));
@@ -113,7 +126,7 @@
         }
       }
 
-      if (item.depth < 6 && hasChildren) {
+      if (item.depth < 8 && hasChildren) {
         for (var i = 0; i < el.children.length; i++) {
           queue.push({ el: el.children[i], depth: item.depth + 1 });
         }

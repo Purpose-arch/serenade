@@ -13,6 +13,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -152,6 +154,8 @@ fun AdaptiveAddressBar(
 
     val dragOffsetX = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+    val glowAlpha = remember { Animatable(0f) }
+    var glowCenter by remember { mutableStateOf(Offset.Unspecified) }
     var livePullX by remember { mutableFloatStateOf(0f) }
     var livePullY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
@@ -205,8 +209,54 @@ fun AdaptiveAddressBar(
                         rimWidth = 0.7.dp,
                         specularTopAlpha = 0.08f,
                     )
+                    .pointerInput(Unit) {
+                        var activeGlowJob: kotlinx.coroutines.Job? = null
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial,
+                            )
+                            glowCenter = down.position
+                            activeGlowJob?.cancel()
+                            activeGlowJob = scope.launch {
+                                glowAlpha.animateTo(0.28f, spring(dampingRatio = 1f, stiffness = 680f))
+                            }
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    glowCenter = change.position
+                                }
+                            } finally {
+                                activeGlowJob?.cancel()
+                                activeGlowJob = scope.launch {
+                                    glowAlpha.animateTo(0f, spring(dampingRatio = 1f, stiffness = 480f))
+                                }
+                            }
+                        }
+                    }
                     .drawWithContent {
                         drawContent()
+                        val g = glowAlpha.value
+                        val gc = glowCenter
+                        if (g > 0.005f && gc != Offset.Unspecified) {
+                            val clamped = Offset(
+                                x = gc.x.coerceIn(0f, size.width),
+                                y = gc.y.coerceIn(0f, size.height),
+                            )
+                            val glowTint = if (barColors.lightStatusBarIcons) Color.Black else Color.White
+                            val radius = (size.maxDimension * 0.48f).coerceAtLeast(110f)
+                            val corner = androidx.compose.ui.geometry.CornerRadius(size.height * 0.49f, size.height * 0.49f)
+                            drawRoundRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(glowTint.copy(alpha = g * 0.85f), Color.Transparent),
+                                    center = clamped,
+                                    radius = radius,
+                                ),
+                                cornerRadius = corner,
+                            )
+                        }
                         if (isLoading) {
                             val startX = size.width * (shimmerProgress - 0.38f)
                             val endX = size.width * (shimmerProgress + 0.38f)

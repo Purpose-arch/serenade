@@ -126,22 +126,22 @@ fun BrowserScreen(
             }
         }
     }
-    val onBarDragRelease: (Boolean) -> Unit = { committed ->
-        if (reducedMotion || committed) {
+    val onBarDragRelease: (Boolean) -> Unit = { _ ->
+        if (reducedMotion) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 barDragX.snapTo(0f)
                 barDragY.snapTo(0f)
             }
         } else {
             scope.launch {
-                barDragX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 360f))
+                barDragX.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 240f))
             }
             scope.launch {
-                barDragY.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 360f))
+                barDragY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 240f))
             }
         }
     }
-    val tabSlideDistancePx = with(density) { 108.dp.toPx() }
+    val tabSlideDistancePx = with(density) { 56.dp.toPx() }
     val verticalPeekPx = with(density) { 24.dp.toPx() }
     val activeTab = state.activeTab
     // Site dark mode automatically follows the app theme (Graphite = dark, Glass = light).
