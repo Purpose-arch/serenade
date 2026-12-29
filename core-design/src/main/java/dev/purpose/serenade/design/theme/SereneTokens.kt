@@ -25,10 +25,10 @@ object SereneTokens {
     val SectionGap = 16.dp
     val ItemGap = 12.dp
 
-    // Top / Bottom address bar geometry
-    val AddressBarHeight = 56.dp
-    val AddressCapsuleHeight = 42.dp
-    val MenuCircleSize = 42.dp
+    // Top / Bottom address bar geometry (unified across New Tab and all webpages)
+    val AddressBarHeight = 64.dp
+    val AddressCapsuleHeight = 44.dp
+    val MenuCircleSize = 44.dp
     val TouchTargetMin = 48.dp
 
     // Cards & rows

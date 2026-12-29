@@ -4,8 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -239,7 +241,7 @@ fun PrismMorphMenu(
                     },
                 verticalArrangement = Arrangement.spacedBy(MenuItemGap),
             ) {
-                // Row 1: 4 symmetrical icon-only library buttons (single clean background)
+                // Row 1: 3 symmetrical icon-only library buttons (bookmarks opened via long-press on add/remove bookmark)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(MenuItemGap),
@@ -253,16 +255,6 @@ fun PrismMorphMenu(
                         glowColor = adaptiveGlow,
                         modifier = Modifier.weight(1f),
                         onClick = onOpenTabs,
-                    )
-                    SheetIconTile(
-                        icon = SerenadeIcons.Bookmark,
-                        contentDescription = stringResource(R.string.bookmarks),
-                        fillColor = tileFill,
-                        rimTop = tileRimTop,
-                        rimBottom = tileRimBottom,
-                        glowColor = adaptiveGlow,
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenBookmarks,
                     )
                     SheetIconTile(
                         icon = SerenadeIcons.History,
@@ -307,6 +299,7 @@ fun PrismMorphMenu(
                                 onToggleBookmark()
                                 onDismiss()
                             },
+                            onLongClick = onOpenBookmarks,
                         )
                         SheetIconTile(
                             icon = SerenadeIcons.Desktop,
@@ -405,6 +398,7 @@ fun PrismMorphMenu(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SheetIconTile(
     icon: ImageVector,
@@ -416,6 +410,7 @@ private fun SheetIconTile(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
@@ -442,12 +437,20 @@ private fun SheetIconTile(
                 rimWidth = 0.65.dp,
                 specularTopAlpha = 0.05f,
             )
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = {
                     view.performSereneSegmentTick()
                     onClick()
+                },
+                onLongClick = if (onLongClick != null) {
+                    {
+                        view.performSereneSegmentTick()
+                        onLongClick()
+                    }
+                } else {
+                    null
                 },
             ),
         contentAlignment = Alignment.Center,

@@ -25,6 +25,7 @@ class SerenadeWebViewClient(
     private val adblockManager: AdblockManager,
     private val isHttpsOnlyEnabled: () -> Boolean,
     private val isBarAtBottom: () -> Boolean = { false },
+    private val isDarkeningEnabled: () -> Boolean = { false },
     private val onPageStartedCallback: (url: String) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String) -> Unit,
     private val onDominantColorSampled: (hexColor: String) -> Unit,
@@ -35,6 +36,10 @@ class SerenadeWebViewClient(
     private val onSslErrorPrompt: (PendingSslError) -> Unit,
     private val onRenderCrash: (tabId: String) -> Unit,
 ) : WebViewClient() {
+
+    @Volatile
+    var hasActiveChallenge: Boolean = false
+        private set
 
     @Volatile
     private var currentPageUrl: String = ""
@@ -82,6 +87,17 @@ class SerenadeWebViewClient(
             return null
         }
 
+        // Disable algorithmic darkening when any interactive challenge/captcha iframe or script loads
+        // on the current page (Chromium AutoDark corrupts cross-origin Turnstile/captcha widgets).
+        if (HardenedWebSettings.isChallengeUri(uri)) {
+            if (!hasActiveChallenge) {
+                hasActiveChallenge = true
+                if (isDarkeningEnabled()) {
+                    view.post { HardenedWebSettings.applyDarkening(view, false) }
+                }
+            }
+            return null
+        }
         // Fast-path reuse of parsed Uri (avoids Uri.parse overhead on every page resource).
         if (HardenedWebSettings.isAuthOrChallengeUri(uri)) {
             return null
@@ -153,9 +169,11 @@ class SerenadeWebViewClient(
         pendingSampleRunnable?.let { view.removeCallbacks(it) }
         pendingSampleRunnable = null
 
-        if (HardenedWebSettings.isAuthOrChallengeUrl(url)) {
-            HardenedWebSettings.applyDarkening(view, false)
-        }
+        hasActiveChallenge = HardenedWebSettings.isAuthOrChallengeUrl(url)
+        HardenedWebSettings.applyDarkening(
+            webView = view,
+            enabled = if (hasActiveChallenge) false else isDarkeningEnabled(),
+        )
         onPageStartedCallback(url)
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
     }

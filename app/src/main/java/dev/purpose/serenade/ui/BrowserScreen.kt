@@ -20,17 +20,20 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,7 +46,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.abs
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -59,6 +61,7 @@ import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.SereneGlassToastHost
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.engine.AuthTabLauncher
 import dev.purpose.serenade.engine.HardenedWebSettings
@@ -111,7 +114,6 @@ fun BrowserScreen(
         LocalConfiguration.current.screenWidthDp.dp.toPx().coerceAtLeast(1f)
     }
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
-    var barHeightPx by remember { mutableIntStateOf(0) }
     val tabSlideOffsetX = remember { Animatable(0f) }
     val heroZoomProgress = remember { Animatable(1f) }
     val sheetParallaxProgress = remember { Animatable(0f) }
@@ -130,12 +132,10 @@ fun BrowserScreen(
     }
     val onBarDragRelease: (Boolean) -> Unit = { committed ->
         if (reducedMotion) {
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                barDragX.snapTo(0f)
-                barDragY.snapTo(0f)
-            }
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { barDragX.snapTo(0f); barDragY.snapTo(0f) }
         } else if (committed) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) { barDragY.snapTo(0f) }
+            if (tabCount <= 1) scope.launch { barDragX.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
         } else {
             scope.launch { barDragX.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
             scope.launch { barDragY.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
@@ -205,6 +205,9 @@ fun BrowserScreen(
                     animationSpec = SereneMotion.TabSwitchSpring,
                 )
             }
+        } else {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { barDragY.snapTo(0f) }
+            scope.launch { barDragX.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
         }
         viewModel.cycleTab(delta)
     }
@@ -233,6 +236,13 @@ fun BrowserScreen(
             }
         }
         viewModel.openNewTab()
+    }
+
+    // Ensure horizontal drag/slide offsets can never stay stuck when any overlay opens
+    LaunchedEffect(state.overlay) {
+        if (state.overlay != ActiveOverlay.NONE) {
+            barDragX.snapTo(0f); barDragY.snapTo(0f); tabSlideOffsetX.snapTo(0f)
+        }
     }
 
     // Keep system status/nav bar icon polarity crisp on NewTab, Crash overlay, and every full-screen sheet
@@ -267,7 +277,8 @@ fun BrowserScreen(
     LaunchedEffect(darkeningActive, activeTab.id, activeTab.isNewTab) {
         if (activeTab.isNewTab) return@LaunchedEffect
         val wv = viewModel.webViewPool.getExisting(activeTab.id) ?: return@LaunchedEffect
-        val isChallenge = HardenedWebSettings.isAuthOrChallengeUrl(wv.url)
+        val wvcChallenge = (wv.webViewClient as? SerenadeWebViewClient)?.hasActiveChallenge == true
+        val isChallenge = wvcChallenge || HardenedWebSettings.isAuthOrChallengeUrl(wv.url)
         HardenedWebSettings.applyDarkening(
             webView = wv,
             enabled = if (isChallenge) false else darkeningActive,
@@ -295,125 +306,98 @@ fun BrowserScreen(
                     }
                 },
         ) {
-            if (activeTab.isNewTab) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val slideX = tabSlideOffsetX.value
-                            val hz = heroZoomProgress.value
-                            translationX = slideX * screenWidthPx
-                            translationY = (1f - hz) * 30f * density.density
-                            val s = 0.90f + 0.10f * hz
-                            scaleX = s
-                            scaleY = s
-                            alpha = (0.28f + 0.72f * hz).coerceIn(0f, 1f)
-                        },
-                ) {
-                    NewTabScreen(
-                        isPrivate = activeTab.isPrivate,
-                        favorites = bookmarks,
-                        position = settings.addressBarPosition,
-                        canvasModifier = Modifier.graphicsLayer {
-                            val dx = barDragX.value
-                            val dy = barDragY.value
-                            val pullDir = if (settings.addressBarPosition == AddressBarPosition.TOP) 1f else -1f
-                            // Brave-style 1:1 live horizontal slide with finger
-                            translationX = dx * screenWidthPx
-                            translationY = pullDir * dy * verticalPeekPx
-                        },
-                        onOpenFavorite = { url -> viewModel.navigateActive(url) },
-                        onRemoveFavorite = { url ->
-                            viewModel.removeBookmark(url, showFeedback = true)
-                        },
-                        onSearchClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
-                        onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
-                        onMenuAnchorPositioned = { rect -> menuAnchor = rect },
-                        onSwipeToTabs = { viewModel.setOverlay(ActiveOverlay.TABS) },
-                        onSwipeTab = triggerCycleTab,
-                        onDragPreview = onBarDragPreview,
-                        onDragRelease = onBarDragRelease,
-                    )
+            val isBarBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
+            val barInsetDp = SereneTokens.AddressBarHeight + (if (isBarBottom) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+
+            // Unified fixed-slot shell: New Tab, Crash recovery, and every WebView share the exact
+            // same inset container, swipe preview, and single AdaptiveAddressBar.
+            Box(modifier = Modifier.fillMaxSize()) {
+                val dragXNow = barDragX.value
+                val neighborTab = when {
+                    dragXNow < -0.005f -> nextTab
+                    dragXNow > 0.005f -> prevTab
+                    else -> null
                 }
-            } else if (activeTab.isCrashed) {
-                CrashRecoveryOverlay(
-                    onReload = { viewModel.navigateActive(activeTab.url) },
-                )
-            } else {
-                val isBarBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
-                val barInsetDp = with(density) { barHeightPx.toDp() }
-
-                // Fixed-slot Box layout: WebView stays in the exact same composition slot when switching
-                // TOP <-> BOTTOM, eliminating the blank/empty rectangle bug caused by Column reordering.
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // Brave-style adjacent tab peek rendered live beside the current page while swiping
-                    val dragXNow = barDragX.value
-                    val neighborTab = when {
-                        dragXNow < -0.005f -> nextTab
-                        dragXNow > 0.005f -> prevTab
-                        else -> null
-                    }
-                    if (neighborTab != null && !reducedMotion) {
-                        val neighborThumb = remember(neighborTab.id) { viewModel.getThumbnail(neighborTab.id) }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (isBarBottom) {
-                                        Modifier.statusBarsPadding().padding(bottom = barInsetDp)
-                                    } else {
-                                        Modifier.navigationBarsPadding().padding(top = barInsetDp)
-                                    },
-                                )
-                                .graphicsLayer {
-                                    val side = if (dragXNow < 0f) 1f else -1f
-                                    translationX = side * screenWidthPx + dragXNow * screenWidthPx
-                                }
-                                .background(palette.background),
-                        ) {
-                            if (neighborThumb != null) {
-                                androidx.compose.foundation.Image(
-                                    bitmap = neighborThumb.asImageBitmap(),
-                                    contentDescription = null,
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
-                    }
-
+                if (neighborTab != null && !reducedMotion) {
+                    val neighborThumb = remember(neighborTab.id, neighborTab.url) { viewModel.getThumbnail(neighborTab.id) }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
                                 if (isBarBottom) {
-                                    Modifier
-                                        .statusBarsPadding()
-                                        .imePadding()
-                                        .padding(bottom = barInsetDp)
+                                    Modifier.statusBarsPadding().padding(bottom = barInsetDp)
                                 } else {
-                                    Modifier
-                                        .navigationBarsPadding()
-                                        .imePadding()
-                                        .padding(top = barInsetDp)
+                                    Modifier.navigationBarsPadding().padding(top = barInsetDp)
                                 },
                             )
                             .graphicsLayer {
-                                val slideX = tabSlideOffsetX.value
-                                val hz = heroZoomProgress.value
-                                val dx = barDragX.value
-                                val dy = barDragY.value
-                                val pullDir = if (isBarBottom) -1f else 1f
-                                // Continuous 1:1 slide with seamless drag-to-settle handoff (no flicker/alpha dip)
-                                translationX = (slideX + dx) * screenWidthPx
-                                translationY = (1f - hz) * 26f * density.density + pullDir * dy * verticalPeekPx
-                                val s = 0.88f + 0.12f * hz
-                                scaleX = s
-                                scaleY = s
-                                alpha = (0.72f + 0.28f * hz).coerceIn(0f, 1f)
-                            },
+                                val side = if (dragXNow < 0f) 1f else -1f
+                                // Integer px snap + 2px overlap removes the center subpixel seam during swipe
+                                val base = kotlin.math.round((side + dragXNow) * screenWidthPx)
+                                translationX = base + if (dragXNow < 0f) -2f else 2f
+                            }
+                            .background(palette.background),
+                        contentAlignment = Alignment.Center,
                     ) {
-                    key(activeTab.id, activeTab.crashCount) {
+                        if (neighborThumb != null) {
+                            androidx.compose.foundation.Image(
+                                bitmap = neighborThumb.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            androidx.compose.material3.Text(
+                                text = if (neighborTab.isNewTab) "new tab" else neighborTab.displayDomain.lowercase(),
+                                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                                color = palette.textSecondary.copy(alpha = 0.7f),
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (isBarBottom) {
+                                Modifier
+                                    .statusBarsPadding()
+                                    .imePadding()
+                                    .padding(bottom = barInsetDp)
+                            } else {
+                                Modifier
+                                    .navigationBarsPadding()
+                                    .imePadding()
+                                    .padding(top = barInsetDp)
+                            },
+                        )
+                        .graphicsLayer {
+                            val slideX = tabSlideOffsetX.value
+                            val hz = heroZoomProgress.value
+                            val dx = barDragX.value
+                            val dy = barDragY.value
+                            val pullDir = if (isBarBottom) -1f else 1f
+                            translationX = kotlin.math.round((slideX + dx) * screenWidthPx)
+                            translationY = (1f - hz) * 26f * density.density + pullDir * dy * verticalPeekPx
+                            val s = 0.88f + 0.12f * hz
+                            scaleX = s
+                            scaleY = s
+                            alpha = (0.72f + 0.28f * hz).coerceIn(0f, 1f)
+                        },
+                ) {
+                    if (activeTab.isNewTab) {
+                        NewTabScreen(
+                            isPrivate = activeTab.isPrivate,
+                            favorites = bookmarks,
+                            onOpenFavorite = { url -> viewModel.navigateActive(url) },
+                            onRemoveFavorite = { url -> viewModel.removeBookmark(url, showFeedback = true) },
+                        )
+                    } else if (activeTab.isCrashed) {
+                        CrashRecoveryOverlay(
+                            onReload = { viewModel.navigateActive(activeTab.url) },
+                        )
+                    } else key(activeTab.id, activeTab.crashCount) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { _ ->
@@ -486,6 +470,9 @@ fun BrowserScreen(
                                         isHttpsOnlyEnabled = { viewModel.settings.value.httpsOnlyEnabled },
                                         isBarAtBottom = {
                                             viewModel.settings.value.addressBarPosition == AddressBarPosition.BOTTOM
+                                        },
+                                        isDarkeningEnabled = {
+                                            viewModel.settings.value.isDarkTheme
                                         },
                                         onPageStartedCallback = { u -> viewModel.onPageStarted(activeTab.id, u) },
                                         onPageFinishedCallback = { u, t ->
@@ -563,13 +550,17 @@ fun BrowserScreen(
                     domain = activeTab.displayDomain,
                     isSecure = activeTab.isSecure,
                     isLoading = activeTab.isLoading,
-                    sampledColorHex = activeTab.dominantColorHex,
+                    sampledColorHex = if (activeTab.isNewTab) "" else activeTab.dominantColorHex,
                     darkeningActive = darkeningActive,
                     position = settings.addressBarPosition,
+                    isNewTab = activeTab.isNewTab,
+                    isPrivate = activeTab.isPrivate,
                     onBarClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
                     onBarLongClick = {
-                        clipboard.setText(AnnotatedString(activeTab.url))
-                        viewModel.showToast("скопировано")
+                        if (!activeTab.isNewTab) {
+                            clipboard.setText(AnnotatedString(activeTab.url))
+                            viewModel.showToast("скопировано")
+                        }
                     },
                     onSwipeTab = triggerCycleTab,
                     onSwipeToTabs = {
@@ -581,12 +572,9 @@ fun BrowserScreen(
                     onMenuAnchorPositioned = { rect -> menuAnchor = rect },
                     onDragPreview = onBarDragPreview,
                     onDragRelease = onBarDragRelease,
-                    modifier = Modifier
-                        .align(if (isBarBottom) Alignment.BottomCenter else Alignment.TopCenter)
-                        .onSizeChanged { size -> barHeightPx = size.height },
+                    modifier = Modifier.align(if (isBarBottom) Alignment.BottomCenter else Alignment.TopCenter),
                 )
             }
-        }
         }
 
         // Animated iOS 15 context menu (`⋯`)

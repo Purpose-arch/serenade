@@ -53,9 +53,11 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import dev.purpose.serenade.R
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.AdaptiveColorUtils
 import dev.purpose.serenade.design.components.sereneTactileCapsule
@@ -97,15 +99,17 @@ fun AdaptiveAddressBar(
     modifier: Modifier = Modifier,
     onDragPreview: (dxFraction: Float, dyFraction: Float) -> Unit = { _, _ -> },
     onDragRelease: (committed: Boolean) -> Unit = {},
+    isNewTab: Boolean = false,
+    isPrivate: Boolean = false,
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberPrefersReducedMotion()
-    val fallbackSurface = if (darkeningActive || palette.isDark) Color(0xFF14151A) else Color(0xFFF2F3F5)
+    val fallbackSurface = palette.background
     val parsedColor = remember(sampledColorHex, darkeningActive, fallbackSurface) {
         val raw = AdaptiveColorUtils.parseHexColor(sampledColorHex) ?: fallbackSurface
-        AdaptiveColorUtils.applyDarkModeClamp(raw, darkeningActive)
+        if (sampledColorHex.isBlank()) raw else AdaptiveColorUtils.applyDarkModeClamp(raw, darkeningActive)
     }
     val animatedBg by animateColorAsState(
         targetValue = parsedColor,
@@ -171,7 +175,7 @@ fun AdaptiveAddressBar(
                     Modifier.navigationBarsPadding()
                 },
             )
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -398,16 +402,21 @@ fun AdaptiveAddressBar(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
-                        imageVector = if (isSecure) SerenadeIcons.Lock else SerenadeIcons.LockOpen,
+                        imageVector = when {
+                            isNewTab && isPrivate -> SerenadeIcons.PrivateTab
+                            isNewTab -> SerenadeIcons.Search
+                            isSecure -> SerenadeIcons.Lock
+                            else -> SerenadeIcons.LockOpen
+                        },
                         contentDescription = null,
                         tint = barColors.secondaryInk,
-                        modifier = Modifier.size(13.dp),
+                        modifier = Modifier.size(if (isNewTab) 15.dp else 13.dp),
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(if (isNewTab) 8.dp else 6.dp))
                     Text(
-                        text = domain.lowercase(),
+                        text = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase(),
                         style = MaterialTheme.typography.labelLarge,
-                        color = barColors.ink,
+                        color = if (isNewTab) barColors.secondaryInk else barColors.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

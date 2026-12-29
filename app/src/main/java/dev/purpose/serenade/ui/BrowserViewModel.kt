@@ -236,6 +236,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 return
             }
         }
+        captureActiveThumbnail()
         val newTab = BrowserTab(url = url, isPrivate = isPrivate)
         _uiState.update {
             it.copy(
@@ -249,6 +250,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectTab(tabId: String) {
+        if (_uiState.value.activeTabId != tabId) {
+            captureActiveThumbnail()
+        }
         _uiState.update { state ->
             if (state.tabs.none { it.id == tabId }) return@update state
             state.copy(
@@ -261,6 +265,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         trimPool()
         refreshBookmarkState()
+    }
+
+    private fun captureActiveThumbnail() {
+        val active = _uiState.value.activeTab
+        if (active.isNewTab || active.isCrashed) return
+        webViewPool.getExisting(active.id)?.let { wv ->
+            thumbnailCache.captureFromWebView(active.id, wv)
+        }
     }
 
     fun cycleTab(delta: Int) {
@@ -408,6 +420,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (tab != null && !tab.isPrivate && !tab.isNewTab && isHttp) {
             viewModelScope.launch { repository.recordVisit(url, title.ifBlank { tab.title }) }
         }
+        if (tab != null && !tab.isNewTab && isHttp) {
+            webViewPool.getExisting(tabId)?.let { wv ->
+                wv.postDelayed({
+                    if (wv.isAttachedToWindow) thumbnailCache.captureFromWebView(tabId, wv)
+                }, 180L)
+            }
+        }
         refreshBookmarkState()
     }
 
@@ -519,7 +538,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 webViewPool.getExisting(tab.id)?.let { wv ->
                     HardenedWebSettings.applyCookiePolicy(wv, after.blockThirdPartyCookies)
                     HardenedWebSettings.applyBfCache(wv, after.bfCacheEnabled)
-                    if (before.isDarkTheme != darkNow && !HardenedWebSettings.isAuthOrChallengeUrl(wv.url)) {
+                    val hasChallenge = (wv.webViewClient as? dev.purpose.serenade.engine.SerenadeWebViewClient)?.hasActiveChallenge == true
+                    if (before.isDarkTheme != darkNow && !hasChallenge && !HardenedWebSettings.isAuthOrChallengeUrl(wv.url)) {
                         HardenedWebSettings.applyDarkening(wv, darkNow)
                     }
                 }

@@ -127,6 +127,25 @@ object HardenedWebSettings {
     }
 
     /**
+     * Strictly matches interactive captcha / bot-challenge hosts and endpoints
+     * where Chromium algorithmic darkening corrupts rendering (Turnstile, reCAPTCHA,
+     * hCaptcha, Arkose/FunCaptcha). Excludes passive analytics scripts.
+     */
+    fun isChallengeUri(uri: Uri?): Boolean {
+        if (uri == null) return false
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.isNotEmpty() && CHALLENGE_SUFFIXES.any { host == it || host.endsWith(".$it") }) {
+            return true
+        }
+        val path = uri.path?.lowercase().orEmpty()
+        if (path.isEmpty()) return false
+        if ((host == "google.com" || host.endsWith(".google.com")) && path.startsWith("/recaptcha")) {
+            return true
+        }
+        return path.contains("cdn-cgi/challenge-platform") || path.contains("turnstile")
+    }
+
+    /**
      * Fast-path overload that reuses an already-parsed [Uri] (zero `Uri.parse` allocation
      * on hot `shouldInterceptRequest` calls).
      */
@@ -195,7 +214,6 @@ object HardenedWebSettings {
     private val CHALLENGE_SUFFIXES = arrayOf(
         "challenges.cloudflare.com",
         "turnstile.cloudflare.com",
-        "static.cloudflareinsights.com",
         "recaptcha.net",
         "hcaptcha.com",
         "arkoselabs.com",
@@ -203,6 +221,7 @@ object HardenedWebSettings {
     )
 
     private val AUTH_SUFFIXES = arrayOf(
+        "static.cloudflareinsights.com",
         "accounts.google.com",
         "apis.google.com",
         "oauth2.googleapis.com",
