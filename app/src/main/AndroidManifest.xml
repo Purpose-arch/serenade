@@ -74,20 +74,23 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <activity
-            android:name=".MainActivity"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:supportsPictureInPicture="true"
-            android:windowSoftInputMode="adjustResize">
-
+        <service
+            android:name=".SerenadeCustomTabsService"
+            android:exported="true">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <action android:name="android.support.customtabs.action.CustomTabsService" />
             </intent-filter>
+        </service>
 
-            <!-- Primary default-browser handler for http/https links -->
+        <activity
+            android:name=".IntentReceiverActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:relinquishTaskIdentity="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+
+            <!-- Primary default-browser handler for http/https links (NO mimeType, NO host, NO path) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -96,7 +99,7 @@
                 <data android:scheme="https" />
             </intent-filter>
 
-            <!-- Handles http/https VIEW intents that explicitly specify a MIME type -->
+            <!-- Separate filter for http/https VIEW intents that explicitly specify a MIME type -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -131,6 +134,22 @@
             <intent-filter>
                 <action android:name="com.google.android.gms.actions.SEARCH_ACTION" />
                 <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
+            android:windowSoftInputMode="adjustResize">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.APP_BROWSER" />
             </intent-filter>
         </activity>
     </application>

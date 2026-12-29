@@ -82,8 +82,8 @@
   }
 
   function isElementVisible(el, win) {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.hasAttribute && (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true')) {
+    if (!el || el.nodeType !== 1 || el.isConnected === false) return false;
+    if (el.hasAttribute && (el.hasAttribute('hidden') || el.hasAttribute('inert') || el.getAttribute('aria-hidden') === 'true')) {
       return false;
     }
     var style;

@@ -54,11 +54,17 @@ object BrowserFeatureActions {
     ) {
         val script = EngineBootstrap.loadJsAsset(app, "page_text_extractor.js")
         if (script.isBlank()) {
+            android.util.Log.w("serenade.text", "page_text_extractor.js asset is missing or empty")
             onResult(emptyList())
             return
         }
-        webView.evaluateJavascript(script) { raw ->
-            onResult(parseExtractedBlocks(raw))
+        webView.post {
+            webView.evaluateJavascript(script) { raw ->
+                if (raw.isNullOrBlank() || raw == "null") {
+                    android.util.Log.w("serenade.text", "evaluateJavascript returned null/empty")
+                }
+                onResult(parseExtractedBlocks(raw))
+            }
         }
     }
 
