@@ -184,9 +184,10 @@ fun DepthStackTabSwitcher(
                             change.consume()
                         } else if (lockHorizontal == false) {
                             val maxIdx = (tabs.size - 1).coerceAtLeast(0).toFloat()
-                            val next = (scrollSpring.target - drag.y / (210f * density))
-                                .coerceIn(-0.35f, maxIdx + 0.35f)
-                            scrollSpring.springTo(next, SereneDockPhysics.StackScrollSpring)
+                            val next = (scrollSpring.value - drag.y / (220f * density))
+                                .coerceIn(-0.28f, maxIdx + 0.28f)
+                            // Direct 1:1 tracking while dragging eliminates spring micro-jitter
+                            scrollSpring.jumpTo(next)
                             change.consume()
                         }
                     },
@@ -216,7 +217,7 @@ fun DepthStackTabSwitcher(
                             }
                         } else {
                             val maxIdx = (tabs.size - 1).coerceAtLeast(0)
-                            val snap = scrollSpring.target.roundToInt().coerceIn(0, maxIdx).toFloat()
+                            val snap = scrollSpring.value.roundToInt().coerceIn(0, maxIdx).toFloat()
                             scrollSpring.springTo(snap, SereneDockPhysics.StackSnapSpring)
                         }
                         lockHorizontal = null
@@ -286,36 +287,29 @@ fun DepthStackTabSwitcher(
                                 val rv = cardReveal.value
                                 val dealOffsetY = (1f - rv) * 44f * density
                                 // Anchor near the bottom edge so cards sit on an archive rack floor.
-                                // In Compose, POSITIVE rotationX tilts the TOP edge AWAY into the screen
-                                // (classic receding archive trapezoid); negative rotationX flares it toward you.
+                                // Active card (d == 0) is perfectly flat straight-on (0°).
+                                // Receding cards (d > 0) tilt backward (+rotationX) into 3D perspective.
                                 transformOrigin = TransformOrigin(0.5f, 0.86f)
                                 cameraDistance = 12f * density
                                 val focal = 5.0f
                                 val depthStep = 0.62f
                                 if (d >= 0f) {
-                                    // Real perspective projection: deeper cards are strictly smaller and
-                                    // rise monotonically with natural perspective foreshortening.
                                     val zDepth = d * depthStep
                                     val perspScale = focal / (focal + zDepth)
                                     val s = perspScale * (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
-                                    // Monotonic foreshortened vertical rise matching a ~40° archive rack view:
-                                    // d=1 rises ~66dp, d=2 ~118dp, d=3 ~160dp, d=4 ~195dp.
                                     val maxRisePx = 560f * density
                                     translationY = -maxRisePx * (1f - perspScale) + dealOffsetY
-                                    // Active card stands nearly upright (+10°), receding cards lean back up to +38°.
-                                    rotationX = (10f + d * 8.5f).coerceIn(10f, 38f)
+                                    rotationX = (d * 11f).coerceIn(0f, 36f)
                                     alpha = if (d > 4.5f) (1f - (d - 4.5f) * 1.1f).coerceIn(0f, 1f) else 1f
                                 } else {
-                                    // Front-most passed cards slide smoothly downward out of view,
-                                    // straightening gently toward 0° without ballooning larger.
                                     val a = -d
-                                    val s = (1f + 0.02f * a.coerceAtMost(1f)) * (0.96f + 0.04f * rv)
+                                    val s = (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
                                     translationY = a * 290f * density + dealOffsetY
-                                    rotationX = (10f - a * 10f).coerceIn(0f, 10f)
+                                    rotationX = 0f
                                     alpha = (1f - (a - 0.15f) * 1.05f).coerceIn(0f, 1f)
                                 }
 
@@ -326,7 +320,7 @@ fun DepthStackTabSwitcher(
                                     rotationY = (ox * 0.038f).coerceIn(-15f, 15f)
                                     alpha *= (1f - (abs(ox) / (widthPx * 0.96f))).coerceIn(0f, 1f)
                                 }
-                                compositingStrategy = if (isDraggingThis || d < -0.15f || d > 4.5f) {
+                                compositingStrategy = if (alpha < 0.99f) {
                                     CompositingStrategy.Offscreen
                                 } else {
                                     CompositingStrategy.Auto
@@ -409,11 +403,11 @@ fun DepthStackTabSwitcher(
                                     .background(Color(0xFF38383A)),
                             )
 
-                            // Preview area
+                            // Preview area (clean empty surface for New Tab — no "serenade" text)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color(0xFF202026)),
+                                    .background(if (tab.isNewTab) palette.background else Color(0xFF202026)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (thumb != null) {
@@ -422,12 +416,6 @@ fun DepthStackTabSwitcher(
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Text(
-                                        text = tab.displayDomain.ifBlank { "serenade" }.lowercase(),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = palette.textSecondary.copy(alpha = 0.55f),
                                     )
                                 }
                             }

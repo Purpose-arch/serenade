@@ -61,23 +61,85 @@
     return htmlH < 1 && bodyH < 1 && (isStretchValue(bodyCs.minHeight) || isStretchValue(bodyCs.height));
   }
 
-  // Direct rescue for virtualized chat scrollers (e.g. react-virtuoso on Janitor AI).
-  // Bypasses BFS depth/node limits and `position: fixed`/`absolute` skips because
-  // `getComputedStyle(el).height` always resolves `stretch` to `'0px'` in Blink/WebView 159.
-  function rescueVirtuosoScrollers(vh) {
-    var touched = false;
-    var nodes;
-    try {
-      nodes = document.querySelectorAll(
-        '[data-virtuoso-scroller], [data-testid="virtuoso-scroller"], [data-testid="virtuoso-item-list"]'
-      );
-    } catch (_) {
-      return false;
+  // Collect exact selectors from same-origin stylesheets that use `stretch` or `-webkit-fill-available`
+  // so Chromium WebView 159+ collapse is patched universally at the CSS root cause without touching
+  // unrelated layout elements on healthy websites.
+  function patchStretchStylesheets(vh) {
+    var selectors = [];
+    var seen = {};
+    function scanRules(rules) {
+      if (!rules) return;
+      for (var i = 0; i < rules.length; i++) {
+        var r = rules[i];
+        if (!r) continue;
+        if (r.type === 1 && r.style && r.selectorText) {
+          var mh = (r.style.minHeight || '').toLowerCase();
+          var h = (r.style.height || '').toLowerCase();
+          if (isStretchValue(mh) || isStretchValue(h)) {
+            var sel = r.selectorText.trim();
+            if (sel && !seen[sel]) {
+              seen[sel] = true;
+              var decl = '';
+              if (isStretchValue(h)) decl += 'height:var(--serenade-vh)!important;';
+              if (isStretchValue(mh)) decl += 'min-height:var(--serenade-vh)!important;';
+              selectors.push(sel + '{' + decl + '}');
+            }
+          }
+        } else if (r.cssRules) {
+          // @media / @supports / @layer nested rules
+          scanRules(r.cssRules);
+        }
+      }
     }
-    if (!nodes || nodes.length === 0) return false;
 
-    for (var i = 0; i < nodes.length; i++) {
-      var target = nodes[i];
+    try {
+      var sheets = document.styleSheets;
+      for (var s = 0; s < sheets.length; s++) {
+        try {
+          scanRules(sheets[s].cssRules);
+        } catch (_) {
+          // Cross-origin stylesheet without CORS — handled by universal structural rescue below.
+        }
+      }
+    } catch (_) {}
+
+    if (selectors.length === 0) return false;
+    document.documentElement.style.setProperty('--serenade-vh', vh + 'px');
+    var existing = document.getElementById(VH_STYLE_ID);
+    var cssText = selectors.join('\n');
+    if (!existing) {
+      var style = document.createElement('style');
+      style.id = VH_STYLE_ID;
+      style.textContent = cssText;
+      (document.head || document.documentElement).appendChild(style);
+      attachResizeObserver();
+      return true;
+    } else if (existing.textContent !== cssText) {
+      existing.textContent = cssText;
+      return true;
+    }
+    return false;
+  }
+
+  // Universal rescue for ANY website whose virtualized/scrollable container or full-screen SPA
+  // shell collapsed to 0px (e.g. WebView 159 `stretch` collapse via cross-origin CSS).
+  // Never inflates empty placeholders or normal healthy webpages.
+  function rescueCollapsedScrollersAndShell(vh) {
+    var touched = false;
+    var minWidth = Math.max(200, window.innerWidth * 0.55);
+
+    // 1. Direct universal scroller rescue (catches virtuoso & any collapsed overflow scroller
+    //    with real content or flex-grow, even inside `position: fixed`/`absolute` chat shells).
+    var scrollerCandidates = [];
+    try {
+      var explicit = document.querySelectorAll(
+        '[data-virtuoso-scroller], [data-testid="virtuoso-scroller"], [data-testid="virtuoso-item-list"], [role="log"]'
+      );
+      for (var e = 0; e < explicit.length; e++) scrollerCandidates.push(explicit[e]);
+    } catch (_) {}
+
+    for (var i = 0; i < scrollerCandidates.length; i++) {
+      var target = scrollerCandidates[i];
       if (!target || target.nodeType !== 1) continue;
       var scroller = target.hasAttribute('data-virtuoso-scroller') ||
         target.getAttribute('data-testid') === 'virtuoso-scroller'
@@ -86,17 +148,16 @@
 
       var rect = scroller.getBoundingClientRect();
       var alreadyFixed = scroller.getAttribute('data-serenade-vh-fixed') === '1';
-      if (alreadyFixed || rect.height < 40) {
+      if (alreadyFixed || rect.height < 60) {
         var topPos = Math.max(0, Math.round(rect.top));
-        var avail = Math.max(260, vh - (topPos > 0 && topPos < vh - 120 ? topPos : 0));
+        var avail = Math.max(280, vh - (topPos > 0 && topPos < vh - 120 ? topPos : 0));
         var px = avail + 'px';
 
-        // Walk up collapsed ancestors so flex containers also expand cleanly
         var cur = scroller;
         var steps = 0;
-        while (cur && cur.nodeType === 1 && cur !== document.documentElement && steps < 8) {
+        while (cur && cur.nodeType === 1 && cur !== document.documentElement && steps < 10) {
           var cRect = cur.getBoundingClientRect();
-          if (cur.getAttribute('data-serenade-vh-fixed') === '1' || cRect.height < 40) {
+          if (cur.getAttribute('data-serenade-vh-fixed') === '1' || cRect.height < 60) {
             cur.style.setProperty('min-height', px, 'important');
             if (cur === scroller || cRect.height < 4) {
               cur.style.setProperty('height', px, 'important');
@@ -107,92 +168,82 @@
           cur = cur.parentElement;
           steps++;
         }
-
         try {
           if (scroller.scrollTop === 0) scroller.scrollTop = 1;
           scroller.dispatchEvent(new Event('scroll'));
         } catch (_) {}
       }
     }
-    return touched;
-  }
 
-  // Deep BFS (depth <= 8, max 140 nodes) so nested inline `stretch`/`-webkit-fill-available`
-  // wrappers are caught without ever inflating normal 0px elements on healthy websites.
-  function restoreCollapsedWrappers(vh) {
+    // 2. Universal structural collapse rescue (no hostnames):
+    //    Runs ONLY when the root/app document itself is collapsed (scrollHeight < 80% of viewport)
+    //    or when `VH_STYLE_ID` is already active. Walks only non-empty content wrappers with
+    //    real child DOM / scrollable overflow so empty top placeholders on healthy sites are untouched.
+    var docScrollH = Math.max(
+      document.documentElement ? document.documentElement.scrollHeight : 0,
+      document.body ? document.body.scrollHeight : 0
+    );
+    var pageLooksCollapsed = docScrollH < vh * 0.8 || !!document.getElementById(VH_STYLE_ID);
+    if (!pageLooksCollapsed) return touched;
+
     var root = getAppRoot();
-    if (!root) return false;
-    var px = vh + 'px';
-    var minWidth = Math.max(200, window.innerWidth * 0.55);
-    var touched = false;
-    var queue = [];
-    for (var k = 0; k < root.children.length; k++) {
-      queue.push({ el: root.children[k], depth: 1 });
-    }
+    if (!root) return touched;
+    var queue = Array.prototype.slice.call(root.children);
     var visited = 0;
-
-    while (queue.length > 0 && visited < 140) {
+    while (queue.length > 0 && visited < 160) {
       visited++;
-      var item = queue.shift();
-      var el = item.el;
+      var el = queue.shift();
       if (!el || el.nodeType !== 1) continue;
       var tag = el.tagName;
       if (
         tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' ||
+        tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER' || tag === 'ASIDE' ||
         tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'BUTTON' || tag === 'SVG' ||
         tag === 'PATH' || tag === 'IMG' || tag === 'NOSCRIPT'
       ) continue;
 
       var cs = getComputedStyle(el);
       if (
-        cs.display === 'none' ||
-        cs.visibility === 'hidden' ||
-        cs.maxHeight === '0px' ||
-        el.getAttribute('aria-hidden') === 'true' ||
+        cs.display === 'none' || cs.visibility === 'hidden' ||
+        cs.maxHeight === '0px' || el.getAttribute('aria-hidden') === 'true' ||
         parseFloat(cs.opacity) === 0
-      ) {
-        continue;
-      }
+      ) continue;
 
-      var rect = el.getBoundingClientRect();
-      var usesStretch = isStretchValue(cs.minHeight) || isStretchValue(cs.height) ||
-        isStretchValue(el.style && el.style.minHeight) || isStretchValue(el.style && el.style.height);
-      var hasChildren = el.children && el.children.length > 0;
+      var er = el.getBoundingClientRect();
       var isScrollable = cs.overflowY === 'auto' || cs.overflowY === 'scroll';
-      var isVirtuosoScroller = el.hasAttribute('data-virtuoso-scroller') ||
-        (el.getAttribute('data-testid') || '').indexOf('virtuoso') !== -1;
       var hasFlexGrow = cs.flexGrow && cs.flexGrow !== '0';
-      var isCollapsedScroller = isScrollable && (el.scrollHeight > 120 || hasFlexGrow);
-      var alreadyFixed = el.getAttribute('data-serenade-vh-fixed') === '1';
+      var alreadyFixedEl = el.getAttribute('data-serenade-vh-fixed') === '1';
+      var isCollapsedWrapper = er.height < 4 && er.width >= minWidth &&
+        el.children.length > 0 && (isScrollable || hasFlexGrow || docScrollH < 120);
 
-      if (alreadyFixed || (rect.height < 1 && rect.width >= minWidth && (usesStretch || isVirtuosoScroller || isCollapsedScroller))) {
-        el.style.setProperty('height', px, 'important');
-        el.style.setProperty('min-height', px, 'important');
+      if (alreadyFixedEl || isCollapsedWrapper) {
+        var topOff = Math.max(0, Math.round(er.top));
+        var hPx = Math.max(280, vh - (topOff > 0 && topOff < vh - 120 ? topOff : 0)) + 'px';
+        el.style.setProperty('height', hPx, 'important');
+        el.style.setProperty('min-height', hPx, 'important');
         el.setAttribute('data-serenade-vh-fixed', '1');
         touched = true;
-        if (isScrollable && !alreadyFixed) {
+        if (isScrollable && !alreadyFixedEl) {
           try {
             el.scrollTop = Math.max(el.scrollTop, 1);
             el.dispatchEvent(new Event('scroll'));
           } catch (_) {}
         }
       }
-
-      if (item.depth < 8 && hasChildren) {
-        for (var i = 0; i < el.children.length; i++) {
-          queue.push({ el: el.children[i], depth: item.depth + 1 });
-        }
+      if (el.children.length > 0) {
+        for (var c = 0; c < el.children.length; c++) queue.push(el.children[c]);
       }
     }
     return touched;
   }
 
   // Chromium WebView 159+ can collapse `min-height: stretch` (-webkit-fill-available) to 0px,
-  // starving virtualized scrollers (e.g. react-virtuoso on Janitor AI). No-op on healthy pages.
+  // starving virtualized scrollers across SPAs. Universal no-op on healthy pages.
   function syncViewportHeight() {
     var vh = viewportHeightPx();
     if (vh <= 0) return;
 
+    var cssPatched = patchStretchStylesheets(vh);
     var existing = document.getElementById(VH_STYLE_ID);
     var rootCollapsed = hasCollapsedStretchRoot();
     if (rootCollapsed) {
@@ -209,9 +260,8 @@
       document.documentElement.style.setProperty('--serenade-vh', vh + 'px');
     }
 
-    var virtuosoFixed = rescueVirtuosoScrollers(vh);
-    var nestedFixed = restoreCollapsedWrappers(vh);
-    if (virtuosoFixed || nestedFixed || (rootCollapsed && !existing)) {
+    var shellFixed = rescueCollapsedScrollersAndShell(vh);
+    if (cssPatched || shellFixed || (rootCollapsed && !existing)) {
       try {
         window.dispatchEvent(new Event('resize'));
       } catch (_) {}

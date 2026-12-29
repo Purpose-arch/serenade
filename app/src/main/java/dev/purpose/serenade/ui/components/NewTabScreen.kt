@@ -389,7 +389,7 @@ fun NewTabScreen(
                                     livePullX = maxPullXPx * tanh((pillDx / falloffXPx).toDouble()).toFloat()
                                     livePullY = maxPullYPx * tanh((pillDy / falloffYPx).toDouble()).toFloat()
 
-                                    val horizFrac = (pillDx / horizThresholdPx).coerceIn(-1.2f, 1.2f)
+                                    val horizFrac = (pillDx / (horizThresholdPx * 3.8f)).coerceIn(-1f, 1f)
                                     val towardCenterPx = if (position == AddressBarPosition.TOP) pillDy else -pillDy
                                     val vertFrac = (towardCenterPx / vertThresholdPx).coerceIn(0f, 1.2f)
                                     currentOnDragPreview(horizFrac, vertFrac)

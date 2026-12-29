@@ -340,8 +340,8 @@ fun AdaptiveAddressBar(
                                 livePullX = maxPullXPx * tanh((totalDx / falloffXPx).toDouble()).toFloat()
                                 livePullY = maxPullYPx * tanh((totalDy / falloffYPx).toDouble()).toFloat()
 
-                                // Continuous preview intent sent live to BrowserScreen
-                                val horizFrac = (totalDx / horizThresholdPx).coerceIn(-1.2f, 1.2f)
+                                // Continuous 1:1 preview intent (normalized to screen width for Brave-style tab swipe)
+                                val horizFrac = (totalDx / (horizThresholdPx * 3.8f)).coerceIn(-1f, 1f)
                                 val towardCenterPx = if (position == AddressBarPosition.TOP) totalDy else -totalDy
                                 val vertFrac = (towardCenterPx / vertThresholdPx).coerceIn(0f, 1.2f)
                                 currentOnDragPreview(horizFrac, vertFrac)

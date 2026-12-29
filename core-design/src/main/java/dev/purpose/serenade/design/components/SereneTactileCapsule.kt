@@ -178,7 +178,7 @@ private class TactileCapsuleNode(
     DrawModifierNode,
     CompositionLocalConsumerModifierNode {
 
-    private var pointerPos: Offset = Offset.Unspecified
+    private var pointerPosState = androidx.compose.runtime.mutableStateOf(Offset.Unspecified)
     private var widthPx: Float = 0f
     private var isPressed: Boolean = false
     private var reducedMotion: Boolean = false
@@ -210,7 +210,7 @@ private class TactileCapsuleNode(
 
                 reducedMotion = readReducedMotionSetting(currentValueOf(LocalContext))
                 val startPos = down.position
-                pointerPos = startPos
+                pointerPosState.value = startPos
                 isPressed = true
                 invalidatePlacement()
                 invalidateDraw()
@@ -241,7 +241,7 @@ private class TactileCapsuleNode(
                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
-                        pointerPos = change.position
+                        pointerPosState.value = change.position
                         invalidateDraw()
                         val d = change.position - startPos
                         if (consumeDrag) {
@@ -278,6 +278,7 @@ private class TactileCapsuleNode(
                 } finally {
                     isPressed = false
                     invalidatePlacement()
+                    invalidateDraw()
                     pressSxJob?.cancel()
                     pressSyJob?.cancel()
                     dragSnapJob?.cancel()
@@ -296,7 +297,7 @@ private class TactileCapsuleNode(
 
     override fun onDetach() {
         isPressed = false
-        pointerPos = Offset.Unspecified
+        pointerPosState.value = Offset.Unspecified
         releaseTxJob?.cancel()
         releaseTyJob?.cancel()
         releaseSxJob?.cancel()
@@ -356,22 +357,21 @@ private class TactileCapsuleNode(
     override fun ContentDrawScope.draw() {
         drawContent()
         val g = animGlow.value
-        val raw = pointerPos
+        val raw = pointerPosState.value
         if (g > 0.005f && raw != Offset.Unspecified) {
             val clamped = Offset(
                 x = raw.x.coerceIn(0f, size.width),
                 y = raw.y.coerceIn(0f, size.height),
             )
             val outline = shape.createOutline(size, layoutDirection, this)
-            // Localized optical specular highlight proportional to capsule height/min dimension
-            // so even compact circular buttons (like `⋯`) show a crisp finger-tracking glow.
-            val radius = (size.minDimension * 0.85f).coerceAtMost(size.maxDimension * 0.56f).coerceAtLeast(36f)
+            // Crisp finger-tracking optical spot (stays localized even on compact 44dp circular buttons).
+            val radius = (size.minDimension * 0.68f).coerceAtMost(size.maxDimension * 0.48f).coerceAtLeast(30f)
             drawOutline(
                 outline = outline,
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to glowColor.copy(alpha = g),
-                        0.45f to glowColor.copy(alpha = g * 0.38f),
+                        0.0f to glowColor.copy(alpha = (g * 1.15f).coerceAtMost(0.55f)),
+                        0.48f to glowColor.copy(alpha = g * 0.42f),
                         1.0f to Color.Transparent,
                     ),
                     center = clamped,

@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.abs
 import androidx.compose.ui.layout.onSizeChanged
@@ -121,29 +122,32 @@ fun BrowserScreen(
     val onBarDragPreview: (Float, Float) -> Unit = { dxFrac, dyFrac ->
         if (!reducedMotion) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                barDragX.snapTo(dxFrac.coerceIn(-1.15f, 1.15f))
+                barDragX.snapTo(dxFrac.coerceIn(-1f, 1f))
                 barDragY.snapTo(dyFrac.coerceIn(0f, 1.15f))
             }
         }
     }
-    val onBarDragRelease: (Boolean) -> Unit = { _ ->
-        if (reducedMotion) {
+    val onBarDragRelease: (Boolean) -> Unit = { committed ->
+        if (reducedMotion || committed) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 barDragX.snapTo(0f)
                 barDragY.snapTo(0f)
             }
         } else {
             scope.launch {
-                barDragX.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 240f))
+                barDragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 340f))
             }
             scope.launch {
-                barDragY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 240f))
+                barDragY.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 340f))
             }
         }
     }
-    val tabSlideDistancePx = with(density) { 56.dp.toPx() }
+    val tabSlideDistancePx = screenWidthPx
     val verticalPeekPx = with(density) { 24.dp.toPx() }
     val activeTab = state.activeTab
+    val activeIdx = state.tabs.indexOfFirst { it.id == activeTab.id }.coerceAtLeast(0)
+    val prevTab = if (state.tabs.size > 1 && activeIdx > 0) state.tabs[activeIdx - 1] else null
+    val nextTab = if (state.tabs.size > 1 && activeIdx < state.tabs.lastIndex) state.tabs[activeIdx + 1] else null
     // Site dark mode automatically follows the app theme (Graphite = dark, Glass = light).
     val darkeningActive = palette.isDark
 
@@ -316,12 +320,9 @@ fun BrowserScreen(
                             val dx = barDragX.value
                             val dy = barDragY.value
                             val pullDir = if (settings.addressBarPosition == AddressBarPosition.TOP) 1f else -1f
-                            translationX = dx * screenWidthPx * 0.16f
+                            // Brave-style 1:1 live horizontal slide with finger
+                            translationX = dx * screenWidthPx
                             translationY = pullDir * dy * verticalPeekPx
-                            val dragScale = (1f - abs(dx) * 0.036f - dy * 0.032f).coerceIn(0.92f, 1f)
-                            scaleX = dragScale
-                            scaleY = dragScale
-                            alpha = (1f - abs(dx) * 0.12f - dy * 0.06f).coerceIn(0.80f, 1f)
                         },
                         onOpenFavorite = { url -> viewModel.navigateActive(url) },
                         onRemoveFavorite = { url ->
@@ -347,6 +348,42 @@ fun BrowserScreen(
                 // Fixed-slot Box layout: WebView stays in the exact same composition slot when switching
                 // TOP <-> BOTTOM, eliminating the blank/empty rectangle bug caused by Column reordering.
                 Box(modifier = Modifier.fillMaxSize()) {
+                    // Brave-style adjacent tab peek rendered live beside the current page while swiping
+                    val dragXNow = barDragX.value
+                    val neighborTab = when {
+                        dragXNow < -0.005f -> nextTab
+                        dragXNow > 0.005f -> prevTab
+                        else -> null
+                    }
+                    if (neighborTab != null && !reducedMotion) {
+                        val neighborThumb = remember(neighborTab.id) { viewModel.getThumbnail(neighborTab.id) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (isBarBottom) {
+                                        Modifier.statusBarsPadding().padding(bottom = barInsetDp)
+                                    } else {
+                                        Modifier.navigationBarsPadding().padding(top = barInsetDp)
+                                    },
+                                )
+                                .graphicsLayer {
+                                    val side = if (dragXNow < 0f) 1f else -1f
+                                    translationX = side * screenWidthPx + dragXNow * screenWidthPx
+                                }
+                                .background(palette.background),
+                        ) {
+                            if (neighborThumb != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = neighborThumb.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -370,15 +407,13 @@ fun BrowserScreen(
                                 val dy = barDragY.value
                                 val invTp = 1f - tp
                                 val pullDir = if (isBarBottom) -1f else 1f
-                                translationX = tabTransitionDir * tabSlideDistancePx * invTp + dx * screenWidthPx * 0.16f
+                                // Brave-style 1:1 live horizontal slide with finger (no shrink/ghost fade)
+                                translationX = tabTransitionDir * (screenWidthPx * 0.35f) * invTp + dx * screenWidthPx
                                 translationY = (1f - hz) * 26f * density.density + pullDir * dy * verticalPeekPx
-                                val dragScale = (1f - abs(dx) * 0.036f - dy * 0.032f).coerceIn(0.92f, 1f)
-                                val s = (0.96f + 0.04f * tp) * (0.88f + 0.12f * hz) * dragScale
+                                val s = (0.88f + 0.12f * hz)
                                 scaleX = s
                                 scaleY = s
-                                alpha = (0.60f + 0.40f * tp).coerceIn(0f, 1f) *
-                                    (0.72f + 0.28f * hz).coerceIn(0f, 1f) *
-                                    (1f - abs(dx) * 0.12f - dy * 0.06f).coerceIn(0.80f, 1f)
+                                alpha = (0.72f + 0.28f * hz).coerceIn(0f, 1f)
                             },
                     ) {
                     key(activeTab.id, activeTab.crashCount) {
