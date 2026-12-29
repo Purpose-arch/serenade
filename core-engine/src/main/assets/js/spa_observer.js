@@ -252,8 +252,14 @@
       var isScrollable = cs.overflowY === 'auto' || cs.overflowY === 'scroll';
       var hasFlexGrow = cs.flexGrow && cs.flexGrow !== '0';
       var alreadyFixedEl = el.getAttribute('data-serenade-vh-fixed') === '1';
+      var hasSemanticContent = el.hasAttribute('data-testid') ||
+        (el.textContent && el.textContent.trim().length > 0) ||
+        !!el.querySelector('[data-virtuoso-scroller],[data-testid="virtuoso-scroller"],[role="log"],img,video,canvas,iframe,textarea,input');
+      var inInitialViewport = er.top >= -vh * 0.5 && er.top <= vh * 0.9;
       var isCollapsedWrapper = er.height < 1 && er.width >= minWidth &&
         el.children.length > 0 &&
+        inInitialViewport &&
+        hasSemanticContent &&
         (hasGuardStyle || isScrollable || hasFlexGrow || el.hasAttribute('data-testid'));
 
       if ((alreadyFixedEl && lastSyncedVh !== vh) || isCollapsedWrapper) {

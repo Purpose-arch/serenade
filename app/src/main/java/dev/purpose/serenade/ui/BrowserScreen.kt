@@ -4,9 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.view.View
-import android.view.ViewGroup
-import android.webkit.JavascriptInterface
-import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import androidx.compose.animation.AnimatedVisibility
@@ -22,17 +19,20 @@ import androidx.compose.foundation.background
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +53,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import dev.purpose.serenade.BuildConfig
 import dev.purpose.serenade.adblock.FilterUpdateWorker
@@ -61,13 +60,9 @@ import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.SereneGlassToastHost
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
-import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
-import dev.purpose.serenade.engine.AuthTabLauncher
 import dev.purpose.serenade.engine.HardenedWebSettings
-import dev.purpose.serenade.engine.SerenadeWebChromeClient
 import dev.purpose.serenade.engine.SerenadeWebViewClient
-import dev.purpose.serenade.engine.UserscriptInjector
 import dev.purpose.serenade.ui.components.AdaptiveAddressBar
 import dev.purpose.serenade.ui.components.ArchiveSheet
 import dev.purpose.serenade.ui.components.BookmarksSheet
@@ -80,11 +75,11 @@ import dev.purpose.serenade.ui.components.FlagsDebugScreen
 import dev.purpose.serenade.ui.components.HistorySheet
 import dev.purpose.serenade.ui.components.NewTabScreen
 import dev.purpose.serenade.ui.components.PrismMorphMenu
+import dev.purpose.serenade.ui.components.SerenadeWebViewHost
 import dev.purpose.serenade.ui.components.SettingsScreen
 import dev.purpose.serenade.ui.components.SheetNavigationHost
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 @Composable
 fun BrowserScreen(
@@ -140,6 +135,10 @@ fun BrowserScreen(
     val onBarDragPreview: (Float, Float) -> Unit = { dxFrac, dyFrac ->
         if (!reducedMotion) {
             val effectiveDx = if (tabCount > 1) dxFrac.coerceIn(-1f, 1f) else (dxFrac * 0.14f).coerceIn(-0.14f, 0.14f)
+            if (abs(effectiveDx) > 0.005f && outgoingTab != null) {
+                outgoingTab = null
+                outgoingDelta = 0
+            }
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 barDragX.snapTo(effectiveDx)
                 barDragY.snapTo(dyFrac.coerceIn(0f, 1.15f))
@@ -210,6 +209,9 @@ fun BrowserScreen(
 
     // Seamless drag-to-settle helpers for tab switches (zero teleport, zero alpha flash)
     val triggerCycleTab: (Int) -> Unit = { delta ->
+        if (!activeTab.isNewTab) {
+            viewModel.captureThumbnail(activeTab.id, viewModel.webViewPool.getExisting(activeTab.id))
+        }
         if (!reducedMotion && spaceTabs.size > 1) {
             outgoingTab = activeTab
             outgoingDelta = delta
@@ -368,15 +370,22 @@ fun BrowserScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .then(if (isBarBottom) Modifier.statusBarsPadding() else Modifier.navigationBarsPadding())
+                        .then(
+                            if (isBarBottom) {
+                                Modifier.statusBarsPadding()
+                            } else {
+                                // Restore IME inset dropped in a9b8823 so focused inputs lift above the keyboard.
+                                Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                            },
+                        )
                         .clipToBounds(),
                 ) {
                     val dragXNow = barDragX.value
                     val slideXNow = tabSlideOffsetX.value
                     val previewTab = when {
-                        outgoingTab != null && abs(slideXNow) > 0.001f -> outgoingTab
                         dragXNow < -0.005f -> nextTab
                         dragXNow > 0.005f -> prevTab
+                        outgoingTab != null && abs(slideXNow) > 0.001f -> outgoingTab
                         else -> null
                     }
                     if (previewTab != null && !reducedMotion) {
@@ -420,10 +429,8 @@ fun BrowserScreen(
                                 val slideX = tabSlideOffsetX.value
                                 val hz = heroZoomProgress.value
                                 val dx = barDragX.value
-                                val dy = barDragY.value
-                                val pullDir = if (isBarBottom) -1f else 1f
                                 translationX = (slideX + dx) * screenWidthPx
-                                translationY = (1f - hz) * 24f * density.density + pullDir * dy * verticalPeekPx
+                                translationY = (1f - hz) * 24f * density.density
                                 val s = 0.90f + 0.10f * hz
                                 scaleX = s
                                 scaleY = s
@@ -441,154 +448,16 @@ fun BrowserScreen(
                         CrashRecoveryOverlay(
                             onReload = { viewModel.navigateActive(activeTab.url) },
                         )
-                    } else key(activeTab.id, activeTab.crashCount) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { _ ->
-                                val wv = viewModel.webViewPool.getOrCreate(
-                                    tabId = activeTab.id,
-                                    isPrivate = activeTab.isPrivate,
-                                ) { webView ->
-                                    HardenedWebSettings.apply(
-                                        webView = webView,
-                                        darkeningEnabled = darkeningActive,
-                                        blockThirdPartyCookies = settings.blockThirdPartyCookies || activeTab.isPrivate,
-                                        desktopMode = activeTab.isDesktopMode,
-                                        bfCacheEnabled = settings.bfCacheEnabled,
-                                    )
-                                    if (activeTab.isPrivate) {
-                                        HardenedWebSettings.applyPrivateHardening(webView)
-                                    }
-                                    UserscriptInjector.installDocumentStartPolyfill(
-                                        context = context,
-                                        webView = webView,
-                                        hasEnabledScripts = viewModel.userscripts.value.any { it.enabled },
-                                    )
-                                    webView.addJavascriptInterface(
-                                        object {
-                                            @JavascriptInterface
-                                            fun postMessage(payload: String) {
-                                                runCatching {
-                                                    val obj = JSONObject(payload)
-                                                    val name = obj.optString("name", "download.bin")
-                                                    val mime = obj.optString("mime", "application/octet-stream")
-                                                    val dataUrl = obj.optString("dataUrl", "")
-                                                    if (dataUrl.isNotBlank()) {
-                                                        viewModel.saveBlobDownload(name, mime, dataUrl)
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        "SerenadeBlobBridge",
-                                    )
-                                    webView.addJavascriptInterface(
-                                        object {
-                                            @JavascriptInterface
-                                            fun postMessage(payload: String) {
-                                                if (payload.length > 65_536) return
-                                                runCatching {
-                                                    val obj = JSONObject(payload)
-                                                    when (obj.optString("type")) {
-                                                        "spa_route" -> {
-                                                            val url = obj.optString("url", "")
-                                                            val color = obj.optString("color", "")
-                                                            webView.post {
-                                                                viewModel.onSpaRoute(activeTab.id, url, color)
-                                                            }
-                                                        }
-                                                        "edge_color" -> {
-                                                            val color = obj.optString("color", "").lowercase()
-                                                            if (color.startsWith("#") && color.length == 7) {
-                                                                webView.post {
-                                                                    viewModel.onDominantColor(activeTab.id, color)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        "SerenadePageBridge",
-                                    )
-                                    webView.webViewClient = SerenadeWebViewClient(
-                                        context = context,
-                                        tabId = activeTab.id,
-                                        adblockManager = viewModel.adblockManager,
-                                        isHttpsOnlyEnabled = { viewModel.settings.value.httpsOnlyEnabled },
-                                        isBarAtBottom = {
-                                            viewModel.settings.value.addressBarPosition == AddressBarPosition.BOTTOM
-                                        },
-                                        isDarkeningEnabled = {
-                                            viewModel.settings.value.isDarkTheme
-                                        },
-                                        onPageStartedCallback = { u -> viewModel.onPageStarted(activeTab.id, u) },
-                                        onPageFinishedCallback = { u, t ->
-                                            viewModel.onPageFinished(activeTab.id, u, t)
-                                            UserscriptInjector.injectMatching(
-                                                context,
-                                                webView,
-                                                u,
-                                                viewModel.userscripts.value,
-                                            )
-                                        },
-                                        onDominantColorSampled = { c -> viewModel.onDominantColor(activeTab.id, c) },
-                                        onHistoryStateChanged = { b, f -> viewModel.onHistoryState(activeTab.id, b, f) },
-                                        onHttpsUpgradeFailed = { httpUrl ->
-                                            viewModel.showToast(
-                                                message = "сайт не поддерживает https",
-                                                actionLabel = "открыть http?",
-                                                onAction = { viewModel.webViewPool.getExisting(activeTab.id)?.loadUrl(httpUrl) },
-                                            )
-                                        },
-                                        onExternalAppIntent = { label, intent ->
-                                            viewModel.offerExternalApp(label, intent)
-                                        },
-                                        onOAuthDetected = { oauthUrl ->
-                                            AuthTabLauncher.launch(context, oauthUrl)
-                                        },
-                                        onSslErrorPrompt = { err -> viewModel.setSslError(err) },
-                                        onRenderCrash = { id -> viewModel.onRenderProcessCrash(id) },
-                                    )
-                                    webView.webChromeClient = SerenadeWebChromeClient(
-                                        onProgressChangedCallback = {},
-                                        onTitleChangedCallback = { t ->
-                                            viewModel.onTitleChanged(activeTab.id, t)
-                                        },
-                                        onShowCustomViewCallback = onShowCustomView,
-                                        onHideCustomViewCallback = onHideCustomView,
-                                        onShowFileChooserCallback = onRequestFileChooser,
-                                        onPermissionPrompt = { p -> viewModel.setPermissionPrompt(p) },
-                                        onJsDialog = { d -> viewModel.setJsDialog(d) },
-                                        onOpenNewTabUrl = { u -> viewModel.openNewTab(u) },
-                                    )
-                                    webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-                                        val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                                        if (url.startsWith("blob:") || url.startsWith("data:")) {
-                                            val qUrl = JSONObject.quote(url)
-                                            val qName = JSONObject.quote(fileName)
-                                            val qMime = JSONObject.quote(mimeType)
-                                            webView.evaluateJavascript(
-                                                "if(window.__serenadeFetchBlob){window.__serenadeFetchBlob($qUrl,$qName,$qMime);}",
-                                                null,
-                                            )
-                                        } else {
-                                            viewModel.enqueueDownload(url, fileName, mimeType, userAgent)
-                                        }
-                                    }
-                                    val saved = activeTab.savedState
-                                    if (saved != null) {
-                                        webView.restoreState(saved)
-                                        viewModel.clearTabSavedState(activeTab.id)
-                                    } else {
-                                        webView.loadUrl(activeTab.url)
-                                    }
-                                }
-                                if (activity != null) {
-                                    viewModel.webViewPool.attachToActivity(activeTab.id, activity)
-                                }
-                                (wv.parent as? ViewGroup)?.removeView(wv)
-                                wv
-                            },
+                    } else {
+                        SerenadeWebViewHost(
+                            viewModel = viewModel,
+                            activeTab = activeTab,
+                            darkeningActive = darkeningActive,
+                            blockThirdPartyCookies = settings.blockThirdPartyCookies,
+                            bfCacheEnabled = settings.bfCacheEnabled,
+                            onShowCustomView = onShowCustomView,
+                            onHideCustomView = onHideCustomView,
+                            onRequestFileChooser = onRequestFileChooser,
                         )
                     }
                     }

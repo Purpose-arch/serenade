@@ -293,8 +293,11 @@ fun AdaptiveAddressBar(
                         }
                     }
                     .pointerInput(position, horizThresholdPx, vertThresholdPx, maxPullXPx, maxPullYPx) {
+                        val axisLockSlopPx = with(density) { 8.dp.toPx() }
                         var totalDx = 0f
                         var totalDy = 0f
+                        // 0 = unlocked, 1 = horizontal tab swipe, 2 = vertical tabs pull
+                        var lockedAxis = 0
                         var crossedHoriz = false
                         var crossedVert = false
 
@@ -306,6 +309,7 @@ fun AdaptiveAddressBar(
                             livePullY = 0f
                             totalDx = 0f
                             totalDy = 0f
+                            lockedAxis = 0
                             crossedHoriz = false
                             crossedVert = false
                             currentOnDragRelease(committed)
@@ -327,6 +331,7 @@ fun AdaptiveAddressBar(
                             onDragStart = {
                                 totalDx = 0f
                                 totalDy = 0f
+                                lockedAxis = 0
                                 crossedHoriz = false
                                 crossedVert = false
                                 livePullX = 0f
@@ -344,20 +349,40 @@ fun AdaptiveAddressBar(
                                 totalDx += dragAmount.x
                                 totalDy += dragAmount.y
 
-                                // Free omni-directional tanh rubber-band (no rigid axis lock)
-                                livePullX = maxPullXPx * tanh((totalDx / falloffXPx).toDouble()).toFloat()
-                                livePullY = maxPullYPx * tanh((totalDy / falloffYPx).toDouble()).toFloat()
+                                // Lock dominant gesture axis once past slop so vertical pulls never move the page horizontally.
+                                if (lockedAxis == 0 && hypot(totalDx, totalDy) >= axisLockSlopPx) {
+                                    lockedAxis = if (abs(totalDx) >= abs(totalDy) * 1.15f) 1 else 2
+                                }
 
-                                // Continuous 1:1 preview intent (normalized to screen width for Brave-style tab swipe)
-                                val horizFrac = (totalDx / (horizThresholdPx * 3.8f)).coerceIn(-1f, 1f)
+                                // Elastic tanh rubber-band for the bar capsule itself
+                                livePullX = if (lockedAxis == 2) {
+                                    0f
+                                } else {
+                                    maxPullXPx * tanh((totalDx / falloffXPx).toDouble()).toFloat()
+                                }
+                                livePullY = if (lockedAxis == 1) {
+                                    0f
+                                } else {
+                                    maxPullYPx * tanh((totalDy / falloffYPx).toDouble()).toFloat()
+                                }
+
+                                // Continuous preview strictly respects the locked axis
+                                val horizFrac = if (lockedAxis == 1) {
+                                    (totalDx / (horizThresholdPx * 3.8f)).coerceIn(-1f, 1f)
+                                } else {
+                                    0f
+                                }
                                 val towardCenterPx = if (position == AddressBarPosition.TOP) totalDy else -totalDy
-                                val vertFrac = (towardCenterPx / vertThresholdPx).coerceIn(0f, 1.2f)
+                                val vertFrac = if (lockedAxis == 2) {
+                                    (towardCenterPx / vertThresholdPx).coerceIn(0f, 1.2f)
+                                } else {
+                                    0f
+                                }
                                 currentOnDragPreview(horizFrac, vertFrac)
 
                                 // Crisp single haptic tick when crossing either threshold (with hysteresis)
-                                val isHorizDominant = abs(totalDx) >= abs(totalDy) * 0.9f
-                                val horizCrossedNow = isHorizDominant && abs(totalDx) >= horizThresholdPx
-                                val vertCrossedNow = !isHorizDominant && towardCenterPx >= vertThresholdPx
+                                val horizCrossedNow = lockedAxis == 1 && abs(totalDx) >= horizThresholdPx
+                                val vertCrossedNow = lockedAxis == 2 && towardCenterPx >= vertThresholdPx
 
                                 if (horizCrossedNow && !crossedHoriz) {
                                     crossedHoriz = true
@@ -378,9 +403,10 @@ fun AdaptiveAddressBar(
                             onDragEnd = {
                                 val finalDx = totalDx
                                 val finalDy = totalDy
+                                val finalAxis = lockedAxis
                                 val towardCenterPx = if (position == AddressBarPosition.TOP) finalDy else -finalDy
-                                val commitHoriz = abs(finalDx) >= horizThresholdPx && abs(finalDx) >= abs(finalDy) * 0.9f
-                                val commitVert = !commitHoriz && (towardCenterPx >= vertThresholdPx || abs(finalDy) >= vertThresholdPx * 1.25f)
+                                val commitHoriz = finalAxis == 1 && abs(finalDx) >= horizThresholdPx
+                                val commitVert = finalAxis == 2 && (towardCenterPx >= vertThresholdPx || abs(finalDy) >= vertThresholdPx * 1.25f)
                                 releaseSpring(committed = commitHoriz || commitVert)
                                 when {
                                     commitHoriz -> currentOnSwipeTab(if (finalDx < 0f) 1 else -1)
