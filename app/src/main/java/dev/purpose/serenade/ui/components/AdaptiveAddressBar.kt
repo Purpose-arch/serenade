@@ -96,7 +96,7 @@ fun AdaptiveAddressBar(
     position: AddressBarPosition,
     onBarClick: () -> Unit,
     onBarLongClick: () -> Unit,
-    onSwipeTab: (delta: Int) -> Unit,
+    onSwipeTab: (delta: Int, fast: Boolean) -> Unit,
     onSwipeToTabs: () -> Unit,
     onMenuClick: () -> Unit,
     onMenuAnchorPositioned: (Rect) -> Unit,
@@ -300,8 +300,10 @@ fun AdaptiveAddressBar(
                         var lockedAxis = 0
                         var crossedHoriz = false
                         var crossedVert = false
+                        var lastEventMs = 0L
+                        var smoothedVelX = 0f
 
-                        fun releaseSpring(committed: Boolean) {
+                        fun releaseSpring(committed: Boolean, fast: Boolean = false) {
                             val releaseX = livePullX
                             val releaseY = livePullY
                             isDragging = false
@@ -312,17 +314,23 @@ fun AdaptiveAddressBar(
                             lockedAxis = 0
                             crossedHoriz = false
                             crossedVert = false
+                            smoothedVelX = 0f
+                            lastEventMs = 0L
                             currentOnDragRelease(committed)
                             if (releaseX != 0f || dragOffsetX.value != 0f) {
                                 scope.launch {
                                     dragOffsetX.snapTo(releaseX)
-                                    dragOffsetX.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 320f))
+                                    if (fast && committed) {
+                                        dragOffsetX.animateTo(0f, tween(95, easing = SereneMotion.EaseOutCubic))
+                                    } else {
+                                        dragOffsetX.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
+                                    }
                                 }
                             }
                             if (releaseY != 0f || dragOffsetY.value != 0f) {
                                 scope.launch {
                                     dragOffsetY.snapTo(releaseY)
-                                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 320f))
+                                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
                                 }
                             }
                         }
@@ -346,6 +354,13 @@ fun AdaptiveAddressBar(
                                 releaseSpring(committed = false)
                             },
                             onDrag = { change, dragAmount ->
+                                val nowMs = change.uptimeMillis
+                                if (lastEventMs > 0L) {
+                                    val dt = ((nowMs - lastEventMs) / 1000f).coerceAtLeast(0.004f)
+                                    val instVx = dragAmount.x / dt
+                                    smoothedVelX = smoothedVelX * 0.45f + instVx * 0.55f
+                                }
+                                lastEventMs = nowMs
                                 totalDx += dragAmount.x
                                 totalDy += dragAmount.y
 
@@ -404,12 +419,14 @@ fun AdaptiveAddressBar(
                                 val finalDx = totalDx
                                 val finalDy = totalDy
                                 val finalAxis = lockedAxis
+                                val vx = smoothedVelX
                                 val towardCenterPx = if (position == AddressBarPosition.TOP) finalDy else -finalDy
-                                val commitHoriz = finalAxis == 1 && abs(finalDx) >= horizThresholdPx
+                                val isFastFlick = finalAxis == 1 && abs(vx) >= 720f * density.density
+                                val commitHoriz = finalAxis == 1 && (abs(finalDx) >= horizThresholdPx || (isFastFlick && abs(finalDx) >= 18f * density.density))
                                 val commitVert = finalAxis == 2 && (towardCenterPx >= vertThresholdPx || abs(finalDy) >= vertThresholdPx * 1.25f)
-                                releaseSpring(committed = commitHoriz || commitVert)
+                                releaseSpring(committed = commitHoriz || commitVert, fast = isFastFlick)
                                 when {
-                                    commitHoriz -> currentOnSwipeTab(if (finalDx < 0f) 1 else -1)
+                                    commitHoriz -> currentOnSwipeTab(if ((if (isFastFlick) vx else finalDx) < 0f) 1 else -1, isFastFlick)
                                     commitVert -> currentOnSwipeToTabs()
                                 }
                             },

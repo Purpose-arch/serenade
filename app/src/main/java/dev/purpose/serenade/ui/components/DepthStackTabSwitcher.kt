@@ -171,15 +171,25 @@ fun DepthStackTabSwitcher(
                 var lockHorizontal: Boolean? = null
                 var activeDragTabId: String? = null
                 var accX = 0f
+                var lastMs = 0L
+                var velX = 0f
                 val dragSlopPx = 4f * density
                 detectDragGestures(
                     onDragStart = {
                         lockHorizontal = null
                         accX = 0f
+                        lastMs = 0L
+                        velX = 0f
                         val idx = scrollSpring.value.roundToInt().coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
                         activeDragTabId = tabs.getOrNull(idx)?.id
                     },
                     onDrag = { change, drag ->
+                        val nowMs = change.uptimeMillis
+                        if (lastMs > 0L) {
+                            val dt = ((nowMs - lastMs) / 1000f).coerceAtLeast(0.004f)
+                            velX = velX * 0.45f + (drag.x / dt) * 0.55f
+                        }
+                        lastMs = nowMs
                         if (lockHorizontal == null && (abs(drag.x) > dragSlopPx || abs(drag.y) > dragSlopPx)) {
                             lockHorizontal = abs(drag.x) > abs(drag.y) * 1.15f
                         }
@@ -200,15 +210,18 @@ fun DepthStackTabSwitcher(
                     onDragEnd = {
                         val dragId = activeDragTabId
                         if (lockHorizontal == true && dragId != null) {
-                            if (abs(accX) > widthPx * 0.28f) {
+                            val fastDismiss = abs(velX) > 780f * density && abs(accX) > widthPx * 0.08f
+                            if (abs(accX) > widthPx * 0.26f || fastDismiss) {
                                 view.performSereneSegmentTick()
-                                val targetX = if (accX >= 0f) widthPx * 1.15f else -widthPx * 1.15f
+                                val dir = if ((if (fastDismiss) velX else accX) >= 0f) 1f else -1f
+                                val targetX = dir * widthPx * 1.25f
                                 scope.launch {
                                     dragOffsetAnim.animateTo(
                                         targetValue = targetX,
-                                        animationSpec = tween(180, easing = SereneMotion.EaseOutCubic),
+                                        animationSpec = tween(if (fastDismiss) 190 else 250, easing = SereneMotion.EaseOutCubic),
                                     )
                                     onCloseTab(dragId)
+                                    kotlinx.coroutines.delay(16L)
                                     draggingCardId = null
                                     dragOffsetAnim.snapTo(0f)
                                 }
@@ -275,17 +288,14 @@ fun DepthStackTabSwitcher(
                             if (d >= 0f) d <= 4.2f else (-d) <= 3.2f
                         }
                     }
-                    val cardZ by remember(index) {
-                        derivedStateOf {
-                            // Continuous z-ordering so cards never swap suddenly or flicker mid-scroll
-                            -(scrollSpring.value - index)
-                        }
-                    }
                     val isDraggingThis = draggingCardId == tab.id
 
                     Box(
                         modifier = Modifier
-                            .zIndex(cardZ)
+                            // `-(scrollSpring.value - index) == index - scrollSpring.value` is strictly
+                            // monotonic with `index`, so static `index.toFloat()` yields identical z-order
+                            // without triggering per-frame layout/z-sort updates during stack scroll.
+                            .zIndex(index.toFloat())
                             .fillMaxWidth()
                             .height(330.dp)
                             .graphicsLayer {
@@ -328,16 +338,15 @@ fun DepthStackTabSwitcher(
 
                                 if (isDraggingThis) {
                                     val ox = dragOffsetAnim.value
+                                    val progress = (abs(ox) / (widthPx * 1.15f)).coerceIn(0f, 1f)
                                     translationX = ox
-                                    rotationZ = (ox * 0.024f).coerceIn(-8f, 8f)
-                                    rotationY = (ox * 0.038f).coerceIn(-15f, 15f)
-                                    alpha *= (1f - (abs(ox) / (widthPx * 0.96f))).coerceIn(0f, 1f)
+                                    scaleX *= (1f - progress * 0.14f)
+                                    scaleY *= (1f - progress * 0.14f)
+                                    rotationZ = (ox * 0.028f).coerceIn(-10f, 10f)
+                                    rotationY = (ox * 0.042f).coerceIn(-16f, 16f)
+                                    alpha *= (1f - progress * 1.15f).coerceIn(0f, 1f)
                                 }
-                                compositingStrategy = if (alpha < 0.99f) {
-                                    CompositingStrategy.Offscreen
-                                } else {
-                                    CompositingStrategy.Auto
-                                }
+                                compositingStrategy = CompositingStrategy.Auto
                                 shape = SereneShapes.Outer
                                 clip = true
                             }
@@ -559,11 +568,12 @@ fun DepthStackTabSwitcher(
                     )
                 }
 
-                // Icon-only circular `+` button
+                // Icon-only circular `+` button with playful spin pop on tap
+                val plusSpin = remember { Animatable(0f) }
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.07f)
+                        .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.09f)
                         .sereneGlass(
                             shape = SereneShapes.Capsule,
                             fillColor = palette.accent,
@@ -572,6 +582,10 @@ fun DepthStackTabSwitcher(
                         )
                         .clickable(onClick = {
                             view.performSereneSegmentTick()
+                            scope.launch {
+                                plusSpin.snapTo(0f)
+                                plusSpin.animateTo(90f, spring(dampingRatio = 0.62f, stiffness = 420f))
+                            }
                             onNewTab()
                         }),
                     contentAlignment = Alignment.Center,
@@ -580,7 +594,9 @@ fun DepthStackTabSwitcher(
                         imageVector = SerenadeIcons.Plus,
                         contentDescription = "new tab",
                         tint = if (dev.purpose.serenade.design.components.AdaptiveColorUtils.isLightSurface(palette.accent)) Color.Black else Color.White,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer { rotationZ = plusSpin.value },
                     )
                 }
             }

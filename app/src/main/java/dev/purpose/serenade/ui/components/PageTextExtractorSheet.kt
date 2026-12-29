@@ -3,7 +3,10 @@ package dev.purpose.serenade.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -302,10 +305,16 @@ fun PageTextExtractorSheet(
                                 verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
+                                val checkScale by animateFloatAsState(
+                                    targetValue = if (isSelected) 1f else 0.88f,
+                                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                                    label = "checkScale",
+                                )
                                 Box(
                                     modifier = Modifier
                                         .padding(top = 2.dp)
                                         .size(20.dp)
+                                        .graphicsLayer { scaleX = checkScale; scaleY = checkScale }
                                         .clip(CircleShape)
                                         .background(if (isSelected) palette.accent else Color.Transparent)
                                         .border(
@@ -330,12 +339,23 @@ fun PageTextExtractorSheet(
                                     "code" -> MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
                                     else -> MaterialTheme.typography.bodyMedium
                                 }
-                                Text(
-                                    text = block.text,
-                                    style = textStyle,
-                                    color = palette.textPrimary,
+                                Column(
                                     modifier = Modifier.weight(1f),
-                                )
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (block.kind != "text") {
+                                        Text(
+                                            text = block.kind,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = palette.accent.copy(alpha = 0.78f),
+                                        )
+                                    }
+                                    Text(
+                                        text = block.text,
+                                        style = textStyle,
+                                        color = palette.textPrimary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -370,6 +390,9 @@ fun PageTextExtractorSheet(
         ) {
             val orderedSelected = blocks.filter { it.id in selectedIds }
             val combinedText = orderedSelected.joinToString("\n\n") { it.text }
+            val wordCount = remember(combinedText) {
+                combinedText.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+            }
             Row(
                 modifier = Modifier
                     .shadow(
@@ -414,7 +437,7 @@ fun PageTextExtractorSheet(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "${stringResource(R.string.copy).lowercase()} (${orderedSelected.size})",
+                        text = "${stringResource(R.string.copy).lowercase()} · $wordCount w",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = if (palette.isDark) Color.Black else Color.White,
                     )

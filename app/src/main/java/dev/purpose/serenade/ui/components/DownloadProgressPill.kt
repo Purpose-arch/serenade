@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,10 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -60,8 +54,7 @@ import kotlin.math.roundToInt
 
 /**
  * Floating Liquid Glass download progress pill showing live circular progress ring,
- * percentage readout, formatted bytes, multi-download badge, and a sleek shimmering
- * horizontal progress track along the bottom edge.
+ * percentage readout, formatted bytes, and multi-download badge.
  */
 @Composable
 fun DownloadProgressPillHost(
@@ -83,26 +76,6 @@ fun DownloadProgressPillHost(
         targetValue = rawProgress,
         animationSpec = tween(durationMillis = 240, easing = SereneMotion.EaseOutCubic),
         label = "downloadPillProgress",
-    )
-
-    val infinite = rememberInfiniteTransition(label = "downloadPillShimmer")
-    val shimmerX by infinite.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "downloadShimmerX",
-    )
-    val spinAngle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "downloadSpin",
     )
 
     Box(
@@ -174,7 +147,7 @@ fun DownloadProgressPillHost(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 16.dp, top = 9.dp, bottom = 7.dp),
+                        .padding(start = 12.dp, end = 16.dp, top = 9.dp, bottom = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -185,13 +158,13 @@ fun DownloadProgressPillHost(
                     ) {
                         val trackColor = palette.textSecondary.copy(alpha = 0.22f)
                         val arcColor = palette.accent
-                        Canvas(modifier = Modifier.size(26.dp)) {
-                            val strokeW = 2.6.dp.toPx()
-                            drawCircle(
-                                color = trackColor,
-                                style = Stroke(width = strokeW),
-                            )
-                            if (hasTotal) {
+                        if (hasTotal) {
+                            Canvas(modifier = Modifier.size(26.dp)) {
+                                val strokeW = 2.6.dp.toPx()
+                                drawCircle(
+                                    color = trackColor,
+                                    style = Stroke(width = strokeW),
+                                )
                                 drawArc(
                                     color = arcColor,
                                     startAngle = -90f,
@@ -199,15 +172,12 @@ fun DownloadProgressPillHost(
                                     useCenter = false,
                                     style = Stroke(width = strokeW, cap = StrokeCap.Round),
                                 )
-                            } else {
-                                drawArc(
-                                    color = arcColor,
-                                    startAngle = spinAngle,
-                                    sweepAngle = 92f,
-                                    useCenter = false,
-                                    style = Stroke(width = strokeW, cap = StrokeCap.Round),
-                                )
                             }
+                        } else {
+                            IndeterminateDownloadRing(
+                                trackColor = trackColor,
+                                arcColor = arcColor,
+                            )
                         }
                     }
 
@@ -255,56 +225,39 @@ fun DownloadProgressPillHost(
                         )
                     }
                 }
-
-                // Sleek bottom progress track with subtle animated shimmer
-                val trackBg = palette.textSecondary.copy(alpha = 0.14f)
-                val fillColor = palette.accent
-                val shimmerHighlight = Color.White.copy(alpha = 0.42f)
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
-                        .padding(bottom = 5.dp)
-                        .height(2.5.dp),
-                ) {
-                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                    drawRoundRect(color = trackBg, cornerRadius = corner)
-                    if (hasTotal) {
-                        val w = (size.width * smoothProgress).coerceIn(size.height, size.width)
-                        drawRoundRect(
-                            color = fillColor,
-                            size = Size(w, size.height),
-                            cornerRadius = corner,
-                        )
-                        if (!reducedMotion && w > 8f) {
-                            val sx = w * shimmerX
-                            drawRoundRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(Color.Transparent, shimmerHighlight, Color.Transparent),
-                                    startX = sx - 42f,
-                                    endX = sx + 42f,
-                                ),
-                                size = Size(w, size.height),
-                                cornerRadius = corner,
-                            )
-                        }
-                    } else {
-                        val segW = size.width * 0.34f
-                        val start = (size.width + segW) * ((shimmerX + 0.35f) / 1.7f) - segW
-                        val left = start.coerceIn(0f, size.width)
-                        val right = (start + segW).coerceIn(0f, size.width)
-                        if (right > left) {
-                            drawRoundRect(
-                                color = fillColor,
-                                topLeft = Offset(left, 0f),
-                                size = Size(right - left, size.height),
-                                cornerRadius = corner,
-                            )
-                        }
-                    }
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun IndeterminateDownloadRing(
+    trackColor: Color,
+    arcColor: Color,
+) {
+    val infinite = rememberInfiniteTransition(label = "downloadPillSpin")
+    val spinAngle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "downloadSpin",
+    )
+    Canvas(modifier = Modifier.size(26.dp)) {
+        val strokeW = 2.6.dp.toPx()
+        drawCircle(
+            color = trackColor,
+            style = Stroke(width = strokeW),
+        )
+        drawArc(
+            color = arcColor,
+            startAngle = spinAngle,
+            sweepAngle = 92f,
+            useCenter = false,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+        )
     }
 }
 

@@ -9,12 +9,11 @@ import kotlin.math.abs
 import kotlin.math.tanh
 
 /**
- * Lightweight FrameLayout wrapper providing smooth pull-to-reload for WebView
- * with strict gesture isolation:
- * - Only intercepts single-pointer downward pulls when WebView is strictly at top (`scrollY == 0`
- *   and `!canScrollVertically(-1)`).
- * - Immediately cancels on pinch-zoom (`pointerCount > 1`) or horizontal swipe.
- * - Releases cleanly if the user drags back upward.
+ * Strict, scroll-friendly pull-to-reload container for WebView:
+ * - Only arms when the touch STARTS strictly at the very top (`scrollY == 0` and
+ *   `!canScrollVertically(-1)`). Scrolling up from mid-page into the top NEVER triggers reload.
+ * - Immediately disarms for the entire gesture on any upward move, horizontal swipe, or multi-touch.
+ * - Requires deliberate downward effort with smooth tanh rubber-band resistance.
  */
 class PullToReloadContainer(
     context: Context,
@@ -26,26 +25,31 @@ class PullToReloadContainer(
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val density = context.resources.displayMetrics.density
-    private val maxPullPx = 108f * density
-    private val triggerThresholdFraction = 0.68f
+    private val maxPullPx = 148f * density
+    private val triggerThresholdFraction = 0.78f
+    private val armDeadZonePx = (touchSlop * 2.4f).coerceAtLeast(22f * density)
 
     private var startX = 0f
     private var startY = 0f
+    private var pullAnchorY = 0f
     private var canPull = false
     private var isPulling = false
     private var currentFraction = 0f
     private var crossedThreshold = false
+
+    private fun isStrictlyAtTop(): Boolean =
+        webView.scrollY <= 0 && !webView.canScrollVertically(-1)
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 startX = ev.x
                 startY = ev.y
+                pullAnchorY = ev.y
                 isPulling = false
                 crossedThreshold = false
-                canPull = ev.pointerCount == 1 &&
-                    webView.scrollY == 0 &&
-                    !webView.canScrollVertically(-1)
+                currentFraction = 0f
+                canPull = ev.pointerCount == 1 && isStrictlyAtTop()
                 return false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -55,19 +59,21 @@ class PullToReloadContainer(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!canPull || ev.pointerCount > 1) return false
-                if (webView.scrollY > 0 || webView.canScrollVertically(-1)) {
+                if (!isStrictlyAtTop()) {
                     canPull = false
                     return false
                 }
                 val dx = ev.x - startX
                 val dy = ev.y - startY
-                if (dy > touchSlop * 1.35f && dy > abs(dx) * 1.6f) {
-                    isPulling = true
-                    startY = ev.y
-                    return true
-                }
-                if (abs(dx) > touchSlop * 1.2f && abs(dx) > abs(dy)) {
+                // Any upward scroll or horizontal gesture permanently disarms pull for this touch.
+                if (dy < -touchSlop * 0.5f || (abs(dx) > touchSlop * 1.1f && abs(dx) >= abs(dy) * 0.85f)) {
                     canPull = false
+                    return false
+                }
+                if (dy > armDeadZonePx && dy > abs(dx) * 2.2f) {
+                    isPulling = true
+                    pullAnchorY = ev.y
+                    return true
                 }
                 return false
             }
@@ -88,15 +94,15 @@ class PullToReloadContainer(
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
-                val dy = (event.y - startY).coerceAtLeast(0f)
-                val eased = tanh((dy / (maxPullPx * 1.65f)).toDouble()).toFloat()
+                val dy = (event.y - pullAnchorY).coerceAtLeast(0f)
+                val eased = tanh((dy / (maxPullPx * 1.95f)).toDouble()).toFloat()
                 currentFraction = eased.coerceIn(0f, 1.05f)
                 onPullFractionChanged(currentFraction)
 
                 if (currentFraction >= triggerThresholdFraction && !crossedThreshold) {
                     crossedThreshold = true
                     onThresholdCrossed()
-                } else if (currentFraction < triggerThresholdFraction * 0.85f && crossedThreshold) {
+                } else if (currentFraction < triggerThresholdFraction * 0.86f && crossedThreshold) {
                     crossedThreshold = false
                 }
                 return true

@@ -9,8 +9,17 @@ import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,15 +77,32 @@ fun SerenadeWebViewHost(
     val density = LocalDensity.current
     val effectiveDarkening = activeTab.darkModeOverride ?: darkeningActive
     var pullFraction by remember(activeTab.id) { mutableFloatStateOf(0f) }
+    var isPullReloading by remember(activeTab.id) { mutableStateOf(false) }
+    LaunchedEffect(isPullReloading) {
+        if (isPullReloading) {
+            delay(560L)
+            isPullReloading = false
+        }
+    }
+    val effectivePull = if (isPullReloading) 0.82f else pullFraction
     val smoothPull by animateFloatAsState(
-        targetValue = pullFraction,
-        animationSpec = if (pullFraction > 0.01f) {
-            spring(dampingRatio = 1f, stiffness = 900f)
+        targetValue = effectivePull,
+        animationSpec = if (pullFraction > 0.01f && !isPullReloading) {
+            spring(dampingRatio = 0.92f, stiffness = 680f)
         } else {
-            spring(dampingRatio = 0.78f, stiffness = 360f)
+            spring(dampingRatio = 0.72f, stiffness = 320f)
         },
         label = "pullToReload",
     )
+    val spinAngle = if (isPullReloading) {
+        val inf = rememberInfiniteTransition(label = "pullSpin")
+        inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(640, easing = LinearEasing), RepeatMode.Restart),
+            label = "pullSpinDeg",
+        ).value
+    } else 0f
 
     Box(modifier = Modifier.fillMaxSize()) {
         key(activeTab.id, activeTab.crashCount) {
@@ -271,6 +297,7 @@ fun SerenadeWebViewHost(
                         onPullFractionChanged = { f -> pullFraction = f },
                         onTriggerReload = {
                             hostView.performSereneSegmentTick()
+                            isPullReloading = true
                             wv.reload()
                         },
                         onThresholdCrossed = {
@@ -297,21 +324,22 @@ fun SerenadeWebViewHost(
         // Liquid Glass floating pull-to-reload indicator (zero recomposition outside graphicsLayer)
         if (smoothPull > 0.01f) {
             val dropPx = with(density) { 68.dp.toPx() }
-            val ready = smoothPull >= 0.68f
+            val ready = smoothPull >= 0.78f || isPullReloading
             val indicatorColor = if (ready) palette.accent else palette.textPrimary
+            val orbScale = if (ready && !isPullReloading) 1.09f else 1f
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 8.dp)
                     .graphicsLayer {
                         val p = smoothPull.coerceIn(0f, 1.05f)
-                        translationY = (p * dropPx) - (16f * density.density)
-                        val s = (0.72f + 0.28f * p).coerceIn(0.72f, 1.08f)
+                        translationY = (p * dropPx) - (18f * density.density)
+                        val s = ((0.68f + 0.32f * p) * orbScale).coerceIn(0.68f, 1.14f)
                         scaleX = s
                         scaleY = s
-                        alpha = (p * 1.6f).coerceIn(0f, 1f)
+                        alpha = (p * 1.75f).coerceIn(0f, 1f)
                     }
-                    .size(40.dp)
+                    .size(42.dp)
                     .shadow(
                         elevation = 8.dp,
                         shape = SereneShapes.Capsule,
@@ -328,15 +356,15 @@ fun SerenadeWebViewHost(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(modifier = Modifier.size(19.dp)) {
-                    val sweep = (smoothPull.coerceIn(0f, 1f) * 290f).coerceAtLeast(24f)
-                    val startAngle = -90f + (smoothPull * 180f)
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val sweep = if (isPullReloading) 265f else (smoothPull.coerceIn(0f, 1f) * 300f).coerceAtLeast(28f)
+                    val startAngle = if (isPullReloading) (-90f + spinAngle) else (-90f + smoothPull * 220f)
                     drawArc(
                         color = indicatorColor,
                         startAngle = startAngle,
                         sweepAngle = sweep,
                         useCenter = false,
-                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                        style = Stroke(width = if (ready) 2.5.dp.toPx() else 2.2.dp.toPx(), cap = StrokeCap.Round),
                     )
                 }
             }

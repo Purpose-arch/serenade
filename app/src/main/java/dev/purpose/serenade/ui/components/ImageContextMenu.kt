@@ -5,6 +5,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,8 +73,11 @@ fun ImageContextMenu(
     val reducedMotion = rememberPrefersReducedMotion()
     var retainedUrl by remember { mutableStateOf(imageUrl) }
     var isRendered by remember { mutableStateOf(imageUrl != null) }
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
     var sheetHeightPx by remember { mutableFloatStateOf(1f) }
     val progress = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
 
     BackHandler(enabled = imageUrl != null) { onDismiss() }
 
@@ -77,10 +85,11 @@ fun ImageContextMenu(
         if (imageUrl != null) {
             retainedUrl = imageUrl
             isRendered = true
+            dragOffsetY.snapTo(0f)
             if (reducedMotion) {
                 progress.snapTo(1f)
             } else {
-                progress.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 340f))
+                progress.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 330f))
             }
         } else if (isRendered) {
             if (reducedMotion) {
@@ -88,6 +97,7 @@ fun ImageContextMenu(
             } else {
                 progress.animateTo(0f, spring(dampingRatio = 0.92f, stiffness = 420f))
             }
+            dragOffsetY.snapTo(0f)
             isRendered = false
         }
     }
@@ -112,7 +122,10 @@ fun ImageContextMenu(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+                .graphicsLayer {
+                    val dragFactor = (1f - (dragOffsetY.value / sheetHeightPx.coerceAtLeast(1f))).coerceIn(0f, 1f)
+                    alpha = (progress.value * dragFactor).coerceIn(0f, 1f)
+                }
                 .background(Color.Black.copy(alpha = 0.42f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -126,7 +139,29 @@ fun ImageContextMenu(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
-                .graphicsLayer { translationY = sheetHeightPx * (1f - progress.value) }
+                .graphicsLayer { translationY = sheetHeightPx * (1f - progress.value) + dragOffsetY.value }
+                .pointerInput(sheetHeightPx) {
+                    detectVerticalDragGestures(
+                        onDragCancel = {
+                            scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 420f)) }
+                        },
+                        onDragEnd = {
+                            val threshold = (sheetHeightPx * 0.28f).coerceAtLeast(72f)
+                            if (dragOffsetY.value > threshold) {
+                                view.performSereneSegmentTick()
+                                onDismiss()
+                            } else {
+                                scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 420f)) }
+                            }
+                        },
+                        onVerticalDrag = { change, amount ->
+                            val next = (dragOffsetY.value + amount).coerceAtLeast(-20f)
+                            val damped = if (next < 0f) next * 0.2f else next
+                            change.consume()
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
+                        },
+                    )
+                }
                 .sereneGlass(
                     shape = ImageSheetShape,
                     fillColor = sheetFill,

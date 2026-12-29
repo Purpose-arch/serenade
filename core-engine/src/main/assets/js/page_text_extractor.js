@@ -1,9 +1,9 @@
 (function () {
   'use strict';
 
-  var MAX_NODES = 14000;
-  var MAX_BLOCKS = 450;
-  var MAX_TOTAL_CHARS = 360000;
+  var MAX_NODES = 18000;
+  var MAX_BLOCKS = 600;
+  var MAX_TOTAL_CHARS = 480000;
 
   var SKIP_TAGS = {
     SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, MATH: 1,
@@ -42,6 +42,8 @@
 
   var CODE_JUNK_RE = /(?:^|\s)(?:function\s*\(|const\s+\w+\s*=|let\s+\w+\s*=|var\s+\w+\s*=|window\.__|document\.querySelector|rgba?\(\s*\d|hsla?\(\s*\d|data:image\/|var\(--|@media\s|@keyframes\s)/i;
   var PURE_URL_RE = /^(?:https?:\/\/|www\.|mailto:|tel:)\S+$/i;
+  var SR_ONLY_RE = /(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text|screenreader-only|d-none|hidden)(?:\s|$)/i;
+  var LEADING_BULLET_RE = /^[•‣◦⁃∙\-\*·]+\s*/;
 
   function normalizeText(raw, keepNewlines) {
     if (!raw) return '';
@@ -86,6 +88,8 @@
     if (el.hasAttribute && (el.hasAttribute('hidden') || el.hasAttribute('inert') || el.getAttribute('aria-hidden') === 'true')) {
       return false;
     }
+    var cls = typeof el.className === 'string' ? el.className : '';
+    if (cls && SR_ONLY_RE.test(cls)) return false;
     var style;
     try {
       style = win.getComputedStyle(el);
@@ -226,10 +230,16 @@
             var leafRaw = el.innerText !== undefined ? el.innerText : el.textContent;
             var keepNl = (el.tagName === 'P' || el.tagName === 'BLOCKQUOTE' || el.tagName === 'LI' || el.tagName === 'ARTICLE');
             var clean = normalizeText(leafRaw, keepNl);
-            if (!isGarbage(clean, false)) {
-              var kind = el.tagName === 'H1' || el.tagName === 'H2' || el.tagName === 'H3' || el.tagName === 'H4' || el.tagName === 'H5' || el.tagName === 'H6'
+            var isTinyUiControl = (el.tagName === 'BUTTON' || (el.getAttribute && el.getAttribute('role') === 'button')) && clean.split(/\s+/).length <= 2 && clean.length < 22;
+            if (!isTinyUiControl && !isGarbage(clean, false)) {
+              var tag = el.tagName;
+              var kind = (tag === 'H1' || tag === 'H2' || tag === 'H3' || tag === 'H4' || tag === 'H5' || tag === 'H6')
                 ? 'heading'
-                : (el.tagName === 'BLOCKQUOTE' ? 'quote' : (el.tagName === 'LI' ? 'list' : 'text'));
+                : (tag === 'BLOCKQUOTE'
+                  ? 'quote'
+                  : (tag === 'LI' || tag === 'DD' || tag === 'DT'
+                    ? 'list'
+                    : (tag === 'TD' || tag === 'TH' || tag === 'CAPTION' ? 'table' : 'text')));
               pushBlock(state, clean, kind);
               continue;
             }
@@ -270,8 +280,8 @@
     if (text.length > 8000) {
       text = text.slice(0, 8000).trim();
     }
-    var key = text.toLowerCase().replace(/\s+/g, ' ');
-    if (state.seen[key]) return;
+    var key = text.toLowerCase().replace(LEADING_BULLET_RE, '').replace(/[\s\u00A0]+/g, ' ').replace(/[.,;:!?]+$/, '').trim();
+    if (!key || state.seen[key]) return;
     state.seen[key] = 1;
     state.blocks.push({ t: text, k: kind });
     state.totalChars += text.length;

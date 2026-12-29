@@ -213,7 +213,7 @@ fun BrowserScreen(
     }
 
     // Seamless drag-to-settle helpers for tab switches (zero teleport, zero alpha flash)
-    val triggerCycleTab: (Int) -> Unit = { delta ->
+    val triggerCycleTab: (Int, Boolean) -> Unit = { delta, fast ->
         if (!activeTab.isNewTab) {
             viewModel.captureThumbnail(activeTab.id, viewModel.webViewPool.getExisting(activeTab.id))
         }
@@ -227,7 +227,11 @@ fun BrowserScreen(
                 tabSlideOffsetX.snapTo(startFrac)
                 tabSlideOffsetX.animateTo(
                     targetValue = 0f,
-                    animationSpec = SereneMotion.TabSwitchSpring,
+                    animationSpec = if (fast) {
+                        tween(durationMillis = 145, easing = SereneMotion.EaseOutCubic)
+                    } else {
+                        SereneMotion.TabSwitchSpring
+                    },
                 )
                 outgoingTab = null
                 outgoingDelta = 0
@@ -236,7 +240,7 @@ fun BrowserScreen(
             outgoingTab = null
             outgoingDelta = 0
             scope.launch(start = CoroutineStart.UNDISPATCHED) { barDragY.snapTo(0f) }
-            scope.launch { barDragX.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
+            scope.launch { barDragX.animateTo(0f, tween(120, easing = SereneMotion.EaseOutCubic)) }
         }
         viewModel.cycleTab(delta)
     }
@@ -257,10 +261,12 @@ fun BrowserScreen(
         if (!reducedMotion) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 tabSlideOffsetX.snapTo(0f)
+                barDragX.snapTo(0f)
+                barDragY.snapTo(0f)
                 heroZoomProgress.snapTo(0f)
                 heroZoomProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = SereneMotion.HeroZoomEnterSpring,
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 300f),
                 )
             }
         }
@@ -385,22 +391,29 @@ fun BrowserScreen(
                         )
                         .clipToBounds(),
                 ) {
-                    val dragXNow = barDragX.value
-                    val slideXNow = tabSlideOffsetX.value
-                    val previewTab = when {
-                        dragXNow < -0.005f -> nextTab
-                        dragXNow > 0.005f -> prevTab
-                        outgoingTab != null && abs(slideXNow) > 0.001f -> outgoingTab
-                        else -> null
+                    val previewTab by remember(nextTab, prevTab, outgoingTab) {
+                        androidx.compose.runtime.derivedStateOf {
+                            val dragXNow = barDragX.value
+                            val slideXNow = tabSlideOffsetX.value
+                            when {
+                                dragXNow < -0.005f -> nextTab
+                                dragXNow > 0.005f -> prevTab
+                                outgoingTab != null && abs(slideXNow) > 0.001f -> outgoingTab
+                                else -> null
+                            }
+                        }
                     }
-                    if (previewTab != null && !reducedMotion) {
-                        val previewThumb = remember(previewTab.id, previewTab.url, outgoingTab?.id) {
-                            viewModel.getThumbnail(previewTab.id)
+                    val currentPreviewTab = previewTab
+                    if (currentPreviewTab != null && !reducedMotion) {
+                        val previewThumb = remember(currentPreviewTab.id, currentPreviewTab.url, outgoingTab?.id) {
+                            viewModel.getThumbnail(currentPreviewTab.id)
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
+                                    val dragXNow = barDragX.value
+                                    val slideXNow = tabSlideOffsetX.value
                                     if (outgoingTab != null && abs(slideXNow) > 0.001f) {
                                         val dir = if (outgoingDelta >= 0) -1f else 1f
                                         translationX = (slideXNow + dir) * screenWidthPx + (if (outgoingDelta >= 0) 2f else -2f)
@@ -409,7 +422,7 @@ fun BrowserScreen(
                                         translationX = (side + dragXNow) * screenWidthPx + (if (dragXNow < 0f) -2f else 2f)
                                     }
                                 }
-                                .background(if (previewTab.isPrivate) Color(0xFF0D0D14) else palette.background),
+                                .background(if (currentPreviewTab.isPrivate) Color(0xFF0D0D14) else palette.background),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (previewThumb != null) {
@@ -421,7 +434,7 @@ fun BrowserScreen(
                                 )
                             } else {
                                 androidx.compose.material3.Text(
-                                    text = if (previewTab.isNewTab) "new tab" else previewTab.displayDomain.lowercase(),
+                                    text = if (currentPreviewTab.isNewTab) "new tab" else currentPreviewTab.displayDomain.lowercase(),
                                     style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
                                     color = palette.textSecondary.copy(alpha = 0.7f),
                                 )
