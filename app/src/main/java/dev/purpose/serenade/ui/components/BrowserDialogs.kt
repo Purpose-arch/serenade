@@ -58,6 +58,7 @@ import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.engine.PendingJsDialog
 import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError
+import dev.purpose.serenade.ui.PendingExternalAppPrompt
 
 private val IosAlertShape = RoundedCornerShape(14.dp)
 
@@ -230,19 +231,23 @@ fun BrowserDialogsHost(
     permission: PendingPermissionPrompt?,
     jsDialog: PendingJsDialog?,
     sslError: PendingSslError?,
+    externalApp: PendingExternalAppPrompt?,
     onClearPermission: () -> Unit,
     onClearJsDialog: () -> Unit,
     onClearSslError: () -> Unit,
+    onClearExternalApp: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
     val reducedMotion = rememberPrefersReducedMotion()
     var retainedPermission by remember { mutableStateOf(permission) }
     var retainedJs by remember { mutableStateOf(jsDialog) }
     var retainedSsl by remember { mutableStateOf(sslError) }
+    var retainedExternalApp by remember { mutableStateOf(externalApp) }
 
     LaunchedEffect(permission) { if (permission != null) retainedPermission = permission }
     LaunchedEffect(jsDialog) { if (jsDialog != null) retainedJs = jsDialog }
     LaunchedEffect(sslError) { if (sslError != null) retainedSsl = sslError }
+    LaunchedEffect(externalApp) { if (externalApp != null) retainedExternalApp = externalApp }
 
     val cardEnter = if (reducedMotion) {
         fadeIn(tween(100))
@@ -372,6 +377,33 @@ fun BrowserDialogsHost(
             onPrimary = {
                 active.onBack()
                 onClearSslError()
+            },
+            cardModifier = Modifier.animateEnterExit(enter = cardEnter, exit = cardExit),
+        )
+    }
+
+    AnimatedVisibility(
+        visible = externalApp != null,
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(140)),
+    ) {
+        val active = retainedExternalApp ?: return@AnimatedVisibility
+        MonochromeDialogFrame(
+            title = stringResource(R.string.open_in_app, active.appLabel),
+            message = active.targetSummary.ifBlank { active.appLabel },
+            onDismiss = {
+                active.onStay()
+                onClearExternalApp()
+            },
+            secondaryLabel = stringResource(R.string.stay_in_browser),
+            onSecondary = {
+                active.onStay()
+                onClearExternalApp()
+            },
+            primaryLabel = stringResource(R.string.open),
+            onPrimary = {
+                active.onOpen()
+                onClearExternalApp()
             },
             cardModifier = Modifier.animateEnterExit(enter = cardEnter, exit = cardExit),
         )

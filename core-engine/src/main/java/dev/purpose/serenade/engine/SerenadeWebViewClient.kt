@@ -2,7 +2,9 @@ package dev.purpose.serenade.engine
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.util.Log
@@ -31,7 +33,7 @@ class SerenadeWebViewClient(
     private val onDominantColorSampled: (hexColor: String) -> Unit,
     private val onHistoryStateChanged: (canBack: Boolean, canForward: Boolean) -> Unit,
     private val onHttpsUpgradeFailed: (httpFallbackUrl: String) -> Unit,
-    private val onExternalAppIntent: (label: String, intent: Intent) -> Unit,
+    private val onExternalAppIntent: (label: String, targetSummary: String, intent: Intent, onStay: () -> Unit) -> Unit,
     private val onOAuthDetected: (oauthUrl: String) -> Unit,
     private val onSslErrorPrompt: (PendingSslError) -> Unit,
     private val onRenderCrash: (tabId: String) -> Unit,
@@ -48,6 +50,7 @@ class SerenadeWebViewClient(
     private var lastUpgradedHttpUrl: String? = null
     private var lastSslOrigin: String? = null
     private var pendingSampleRunnable: Runnable? = null
+    private val allowedInBrowserOnce = mutableSetOf<String>()
     private val cosmeticInstaller = CosmeticScriptInstaller()
 
     private val combinedCoreJs: String by lazy {
@@ -83,8 +86,8 @@ class SerenadeWebViewClient(
         val reqHost = uri.host?.lowercase().orEmpty()
         if (request.isForMainFrame && adblockManager.isPhishingDomain(reqHost)) {
             val html = "<html><body style='background:#000;color:#e5e7eb;font-family:sans-serif;padding:48px 24px;'>" +
-                "<h2 style='font-weight:500;'>заблокировано</h2>" +
-                "<p style='color:#9ca3af;'>домен найден в локальном списке фишинга</p></body></html>"
+                "<h2 style='font-weight:500;'>blocked</h2>" +
+                "<p style='color:#9ca3af;'>domain found in local phishing list</p></body></html>"
             return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
         }
         // Never intercept non-GET requests (chat/API POST, PUT, PATCH, DELETE, OPTIONS).
@@ -93,13 +96,10 @@ class SerenadeWebViewClient(
             return null
         }
 
-        // Fast-path reuse of parsed Uri (avoids Uri.parse overhead on every page resource).
         if (HardenedWebSettings.isChallengeUri(uri) || HardenedWebSettings.isAuthOrChallengeUri(uri)) {
             return null
         }
 
-        // Pre-warm cosmetic CSS & scriptlets on WebView's IO thread before the document commits
-        // so onPageStarted / onPageCommitVisible have a warm cache hit with zero UI-thread stall.
         if (request.isForMainFrame) {
             val mainUrl = uri.toString()
             if (mainUrl.startsWith("https://", ignoreCase = true) || mainUrl.startsWith("http://", ignoreCase = true)) {
@@ -115,22 +115,24 @@ class SerenadeWebViewClient(
         val url = uri.toString()
         val scheme = uri.scheme?.lowercase().orEmpty()
 
-        // Handle intent:// cleanly with fallback URL
+        // Handle intent:// cleanly with app selection dialog and fallback URL.
         if (scheme == "intent") {
             return handleIntentScheme(view, url)
         }
 
-        // External schemes (tg:, tel:, mailto:, geo:) -> gentle glass pill
+        // Handle custom schemes (tg:, tel:, mailto:, geo:, sms:, market:, etc.) via selection dialog.
         if (scheme !in ALLOWED_INTERNAL_SCHEMES) {
             val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val appLabel = uri.scheme ?: "app"
-            if (runCatching { intent.resolveActivity(context.packageManager) }.getOrNull() != null) {
-                onExternalAppIntent(appLabel, intent)
+            val resolved = resolveNonSelfApp(intent)
+            if (resolved != null) {
+                val (label, targetIntent) = resolved
+                val summary = uri.host?.takeIf { it.isNotBlank() } ?: uri.scheme.orEmpty()
+                onExternalAppIntent(label, summary, targetIntent) {}
             }
             return true
         }
 
-        // HTTPS-Only upgrade for non-LAN HTTP hosts
+        // HTTPS-Only upgrade for non-LAN HTTP hosts.
         if (scheme == "http" && isHttpsOnlyEnabled()) {
             val upgraded = SearchResolver.maybeUpgradeHttps(url)
             if (upgraded != url) {
@@ -139,6 +141,26 @@ class SerenadeWebViewClient(
                 return true
             }
         }
+
+        // Universal http/https app links on user gesture -> offer choice to open in native app or stay.
+        if ((scheme == "http" || scheme == "https") && request.isForMainFrame && request.hasGesture()) {
+            if (allowedInBrowserOnce.remove(url)) {
+                return false
+            }
+            if (!HardenedWebSettings.isAuthOrChallengeUri(uri)) {
+                val nativeMatch = findNativeAppForHttpUri(uri)
+                if (nativeMatch != null) {
+                    val (label, targetIntent) = nativeMatch
+                    val summary = uri.host?.lowercase().orEmpty()
+                    onExternalAppIntent(label, summary, targetIntent) {
+                        allowedInBrowserOnce.add(url)
+                        view.post { view.loadUrl(url) }
+                    }
+                    return true
+                }
+            }
+        }
+
         return false
     }
 
@@ -146,19 +168,91 @@ class SerenadeWebViewClient(
         val intent = runCatching {
             Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME)
         }.getOrNull() ?: return true
+        intent.addCategory(Intent.CATEGORY_BROWSABLE)
+        intent.component = null
+        intent.selector = null
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-        val resolved = runCatching { intent.resolveActivity(context.packageManager) }.getOrNull()
+        val fallback = intent.getStringExtra("browser_fallback_url")
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
+
+        val resolved = resolveNonSelfApp(intent)
         if (resolved != null) {
-            val label = intent.`package`?.substringAfterLast('.') ?: "приложении"
-            onExternalAppIntent(label, intent)
+            val (label, targetIntent) = resolved
+            val summary = intent.data?.host?.takeIf { it.isNotBlank() }
+                ?: fallback?.let { SearchResolver.extractHost(it) }
+                ?: intent.`package`.orEmpty()
+            onExternalAppIntent(label, summary, targetIntent) {
+                if (fallback != null) {
+                    allowedInBrowserOnce.add(fallback)
+                    view.post { view.loadUrl(fallback) }
+                }
+            }
             return true
         }
-        val fallback = intent.getStringExtra("browser_fallback_url")
-        if (!fallback.isNullOrBlank() && (fallback.startsWith("https://", ignoreCase = true) || fallback.startsWith("http://", ignoreCase = true))) {
+        if (fallback != null) {
             view.loadUrl(fallback)
         }
         return true
+    }
+
+    private fun resolveNonSelfApp(intent: Intent): Pair<String, Intent>? {
+        val pm = context.packageManager
+        val info = runCatching {
+            pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrNull() ?: return null
+        val pkg = info.activityInfo?.packageName ?: return null
+        if (pkg == context.packageName) return null
+        val label = runCatching { info.loadLabel(pm).toString() }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: pkg.substringAfterLast('.')
+        return label.lowercase() to Intent(intent).setPackage(pkg)
+    }
+
+    private fun findNativeAppForHttpUri(uri: Uri): Pair<String, Intent>? {
+        val pm = context.packageManager
+        val viewIntent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+        val candidates = runCatching {
+            pm.queryIntentActivities(viewIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrDefault(emptyList())
+        if (candidates.isEmpty()) return null
+
+        val genericBrowsers = queryGenericBrowserPackages(pm)
+        val currentHost = SearchResolver.extractHost(currentPageUrl).orEmpty()
+        val targetHost = uri.host?.lowercase().orEmpty()
+        // Never prompt when navigating within the same site (e.g. clicking inside an already-open web app).
+        if (currentHost.isNotEmpty() && targetHost.isNotEmpty() && currentHost == targetHost) {
+            return null
+        }
+
+        val nativeMatch = candidates.firstOrNull { info ->
+            val pkg = info.activityInfo?.packageName ?: return@firstOrNull false
+            pkg != context.packageName && pkg !in genericBrowsers
+        } ?: return null
+
+        val pkg = nativeMatch.activityInfo.packageName
+        val label = runCatching { nativeMatch.loadLabel(pm).toString() }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: pkg.substringAfterLast('.')
+        val launchIntent = Intent(Intent.ACTION_VIEW, uri)
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .setPackage(pkg)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return label.lowercase() to launchIntent
+    }
+
+    private fun queryGenericBrowserPackages(pm: PackageManager): Set<String> {
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        return runCatching {
+            pm.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+                .mapNotNull { it.activityInfo?.packageName }
+                .toSet()
+        }.getOrDefault(emptySet())
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -166,7 +260,6 @@ class SerenadeWebViewClient(
         lastInjectedUrl = ""
         lastCosmeticUrl = ""
         lastSslOrigin = null
-        // Clear stale HTTPS-upgrade fallback if navigating to a different host.
         val pendingFallback = lastUpgradedHttpUrl
         if (pendingFallback != null && SearchResolver.extractHost(pendingFallback) != SearchResolver.extractHost(url)) {
             lastUpgradedHttpUrl = null
@@ -179,10 +272,6 @@ class SerenadeWebViewClient(
             webView = view,
             enabled = isDarkeningEnabled(),
         )
-        // Register per-origin document-start cosmetic script early using the cache
-        // pre-warmed in shouldInterceptRequest(main_frame). Do not evaluateJavascript
-        // here because `onPageStarted` can still execute against the previous document;
-        // `onPageCommitVisible` guarantees injection onto the newly committed DOM.
         if (!hasActiveChallenge && isHttpUrl(url)) {
             val resources = adblockManager.getCosmeticResources(url)
             val payload = cosmeticInstaller.buildPayload(resources)
@@ -230,16 +319,12 @@ class SerenadeWebViewClient(
 
     private fun injectCoreScripts(view: WebView, url: String) {
         if (!isHttpUrl(url)) return
-        // When DOCUMENT_START_SCRIPT already registered the core scripts on this WebView,
-        // skip redundant per-navigation evaluateJavascript IPC.
         if (!coreScriptsInstalledAtStart && lastInjectedUrl != url) {
             lastInjectedUrl = url
             if (combinedCoreJs.isNotBlank()) {
                 view.evaluateJavascript(combinedCoreJs, null)
             }
         }
-
-        // Single cosmetic resources lookup (cached by AdblockManager, skipped if already applied for URL).
         if (lastCosmeticUrl != url && !HardenedWebSettings.isAuthOrChallengeUrl(url)) {
             lastCosmeticUrl = url
             val resources = adblockManager.getCosmeticResources(url)
@@ -306,7 +391,6 @@ class SerenadeWebViewClient(
         error: SslError,
     ) {
         val origin = error.url ?: view.url.orEmpty()
-        // Never spam interactive SSL modals for broken third-party subresources (trackers/favicons).
         val errorHost = SearchResolver.extractHost(origin).orEmpty()
         val pageHost = SearchResolver.extractHost(currentPageUrl.ifBlank { view.url.orEmpty() }).orEmpty()
         if (errorHost.isNotEmpty() && pageHost.isNotEmpty() && errorHost != pageHost) {
@@ -319,12 +403,11 @@ class SerenadeWebViewClient(
         }
         lastSslOrigin = origin
         val reason = when (error.primaryError) {
-            SslError.SSL_EXPIRED -> "сертификат истёк"
-            SslError.SSL_IDMISMATCH -> "несовпадение имени хоста"
-            SslError.SSL_UNTRUSTED -> "недоверенный центр сертификации"
-            else -> "ошибка ssl-соединения"
+            SslError.SSL_EXPIRED -> "certificate expired"
+            SslError.SSL_IDMISMATCH -> "hostname mismatch"
+            SslError.SSL_UNTRUSTED -> "untrusted certificate authority"
+            else -> "ssl connection error"
         }
-        // NEVER silently call handler.proceed()!
         onSslErrorPrompt(
             PendingSslError(
                 origin = origin,

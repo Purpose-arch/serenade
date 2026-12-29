@@ -8,15 +8,38 @@ import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.purpose.serenade.data.prefs.AddressBarPosition
+import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneShapes
+import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.sereneGlass
 import dev.purpose.serenade.engine.AuthTabLauncher
 import dev.purpose.serenade.engine.BrowserTab
 import dev.purpose.serenade.engine.EngineBootstrap
@@ -40,187 +63,284 @@ fun SerenadeWebViewHost(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val hostView = LocalView.current
+    val palette = LocalSerenePalette.current
+    val density = LocalDensity.current
     val effectiveDarkening = activeTab.darkModeOverride ?: darkeningActive
+    var pullFraction by remember(activeTab.id) { mutableFloatStateOf(0f) }
+    val smoothPull by animateFloatAsState(
+        targetValue = pullFraction,
+        animationSpec = if (pullFraction > 0.01f) {
+            spring(dampingRatio = 1f, stiffness = 900f)
+        } else {
+            spring(dampingRatio = 0.78f, stiffness = 360f)
+        },
+        label = "pullToReload",
+    )
 
-    key(activeTab.id, activeTab.crashCount) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { _ ->
-                val wv = viewModel.webViewPool.getOrCreate(
-                    tabId = activeTab.id,
-                    isPrivate = activeTab.isPrivate,
-                    initialContext = activity ?: context,
-                ) { webView ->
-                    HardenedWebSettings.apply(
-                        webView = webView,
-                        darkeningEnabled = effectiveDarkening,
-                        blockThirdPartyCookies = blockThirdPartyCookies || activeTab.isPrivate,
-                        desktopMode = activeTab.isDesktopMode,
-                        bfCacheEnabled = bfCacheEnabled,
-                    )
-                    if (activeTab.isPrivate) {
-                        HardenedWebSettings.applyPrivateHardening(webView)
-                    }
-                    // Register core helper scripts once at document-start when supported, avoiding
-                    // per-navigation evaluateJavascript IPC races.
-                    val coreScriptsInstalledAtStart = installCoreDocumentStartScripts(context, webView)
-                    UserscriptInjector.installDocumentStartPolyfill(
-                        context = context,
-                        webView = webView,
-                        hasEnabledScripts = viewModel.userscripts.value.any { it.enabled },
-                    )
-                    webView.addJavascriptInterface(
-                        object {
-                            @JavascriptInterface
-                            fun postMessage(payload: String) {
-                                runCatching {
-                                    val obj = JSONObject(payload)
-                                    val name = obj.optString("name", "download.bin")
-                                    val mime = obj.optString("mime", "application/octet-stream")
-                                    val dataUrl = obj.optString("dataUrl", "")
-                                    if (dataUrl.isNotBlank()) {
-                                        viewModel.saveBlobDownload(name, mime, dataUrl)
+    Box(modifier = Modifier.fillMaxSize()) {
+        key(activeTab.id, activeTab.crashCount) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { _ ->
+                    val wv = viewModel.webViewPool.getOrCreate(
+                        tabId = activeTab.id,
+                        isPrivate = activeTab.isPrivate,
+                        initialContext = activity ?: context,
+                    ) { webView ->
+                        HardenedWebSettings.apply(
+                            webView = webView,
+                            darkeningEnabled = effectiveDarkening,
+                            blockThirdPartyCookies = blockThirdPartyCookies || activeTab.isPrivate,
+                            desktopMode = activeTab.isDesktopMode,
+                            bfCacheEnabled = bfCacheEnabled,
+                        )
+                        if (activeTab.isPrivate) {
+                            HardenedWebSettings.applyPrivateHardening(webView)
+                        }
+                        val coreScriptsInstalledAtStart = installCoreDocumentStartScripts(context, webView)
+                        UserscriptInjector.installDocumentStartPolyfill(
+                            context = context,
+                            webView = webView,
+                            hasEnabledScripts = viewModel.userscripts.value.any { it.enabled },
+                        )
+                        webView.addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun postMessage(payload: String) {
+                                    runCatching {
+                                        val obj = JSONObject(payload)
+                                        val name = obj.optString("name", "download.bin")
+                                        val mime = obj.optString("mime", "application/octet-stream")
+                                        val dataUrl = obj.optString("dataUrl", "")
+                                        if (dataUrl.isNotBlank()) {
+                                            viewModel.saveBlobDownload(name, mime, dataUrl)
+                                        }
                                     }
                                 }
-                            }
-                        },
-                        "SerenadeBlobBridge",
-                    )
-                    webView.addJavascriptInterface(
-                        object {
-                            @JavascriptInterface
-                            fun postMessage(payload: String) {
-                                if (payload.length > 65_536) return
-                                runCatching {
-                                    val obj = JSONObject(payload)
-                                    when (obj.optString("type")) {
-                                        "spa_route" -> {
-                                            val url = obj.optString("url", "")
-                                            val color = obj.optString("color", "")
-                                            webView.post {
-                                                viewModel.onSpaRoute(activeTab.id, url, color)
-                                            }
-                                        }
-                                        "edge_color" -> {
-                                            val color = obj.optString("color", "").lowercase()
-                                            if (color.startsWith("#") && color.length == 7) {
+                            },
+                            "SerenadeBlobBridge",
+                        )
+                        webView.addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun postMessage(payload: String) {
+                                    if (payload.length > 65_536) return
+                                    runCatching {
+                                        val obj = JSONObject(payload)
+                                        when (obj.optString("type")) {
+                                            "spa_route" -> {
+                                                val url = obj.optString("url", "")
+                                                val color = obj.optString("color", "")
                                                 webView.post {
-                                                    viewModel.onDominantColor(activeTab.id, color)
+                                                    viewModel.onSpaRoute(activeTab.id, url, color)
+                                                }
+                                            }
+                                            "edge_color" -> {
+                                                val color = obj.optString("color", "").lowercase()
+                                                if (color.startsWith("#") && color.length == 7) {
+                                                    webView.post {
+                                                        viewModel.onDominantColor(activeTab.id, color)
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                            },
+                            "SerenadePageBridge",
+                        )
+                        webView.addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun shouldBlockWebSocket(wsUrl: String, pageUrl: String): Boolean {
+                                    if (HardenedWebSettings.isAuthOrChallengeUrl(pageUrl)) return false
+                                    return viewModel.adblockManager.shouldBlockWebSocket(wsUrl, pageUrl)
+                                }
+                            },
+                            "SerenadeShieldBridge",
+                        )
+                        webView.webViewClient = SerenadeWebViewClient(
+                            context = context,
+                            tabId = activeTab.id,
+                            adblockManager = viewModel.adblockManager,
+                            isHttpsOnlyEnabled = { viewModel.settings.value.httpsOnlyEnabled },
+                            isBarAtBottom = {
+                                viewModel.settings.value.addressBarPosition == AddressBarPosition.BOTTOM
+                            },
+                            isDarkeningEnabled = {
+                                viewModel.uiState.value.tabs
+                                    .firstOrNull { it.id == activeTab.id }
+                                    ?.darkModeOverride
+                                    ?: false
+                            },
+                            coreScriptsInstalledAtStart = coreScriptsInstalledAtStart,
+                            onPageStartedCallback = { u -> viewModel.onPageStarted(activeTab.id, u) },
+                            onPageFinishedCallback = { u, t ->
+                                viewModel.onPageFinished(activeTab.id, u, t)
+                                UserscriptInjector.injectMatching(
+                                    context,
+                                    webView,
+                                    u,
+                                    viewModel.userscripts.value,
+                                )
+                            },
+                            onDominantColorSampled = { c -> viewModel.onDominantColor(activeTab.id, c) },
+                            onHistoryStateChanged = { b, f -> viewModel.onHistoryState(activeTab.id, b, f) },
+                            onHttpsUpgradeFailed = { httpUrl ->
+                                viewModel.showToast(
+                                    message = "site has no https",
+                                    actionLabel = "open http?",
+                                    onAction = { viewModel.webViewPool.getExisting(activeTab.id)?.loadUrl(httpUrl) },
+                                )
+                            },
+                            onExternalAppIntent = { label, targetSummary, intent, onStay ->
+                                viewModel.offerExternalApp(label, targetSummary, intent, onStay)
+                            },
+                            onOAuthDetected = { oauthUrl ->
+                                AuthTabLauncher.launch(context, oauthUrl)
+                            },
+                            onSslErrorPrompt = { err -> viewModel.setSslError(err) },
+                            onRenderCrash = { id -> viewModel.onRenderProcessCrash(id) },
+                        )
+                        webView.webChromeClient = SerenadeWebChromeClient(
+                            onProgressChangedCallback = {},
+                            onTitleChangedCallback = { t ->
+                                viewModel.onTitleChanged(activeTab.id, t)
+                            },
+                            onShowCustomViewCallback = onShowCustomView,
+                            onHideCustomViewCallback = onHideCustomView,
+                            onShowFileChooserCallback = onRequestFileChooser,
+                            onPermissionPrompt = { p -> viewModel.setPermissionPrompt(p) },
+                            onJsDialog = { d -> viewModel.setJsDialog(d) },
+                            onOpenNewTabUrl = { u -> viewModel.openNewTab(u) },
+                        )
+                        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                            if (url.startsWith("blob:") || url.startsWith("data:")) {
+                                val qUrl = JSONObject.quote(url)
+                                val qName = JSONObject.quote(fileName)
+                                val qMime = JSONObject.quote(mimeType)
+                                webView.evaluateJavascript(
+                                    "if(window.__serenadeFetchBlob){window.__serenadeFetchBlob($qUrl,$qName,$qMime);}",
+                                    null,
+                                )
+                            } else {
+                                viewModel.enqueueDownload(url, fileName, mimeType, userAgent)
                             }
-                        },
-                        "SerenadePageBridge",
-                    )
-                    webView.addJavascriptInterface(
-                        object {
-                            @JavascriptInterface
-                            fun shouldBlockWebSocket(wsUrl: String, pageUrl: String): Boolean {
-                                if (HardenedWebSettings.isAuthOrChallengeUrl(pageUrl)) return false
-                                return viewModel.adblockManager.shouldBlockWebSocket(wsUrl, pageUrl)
-                            }
-                        },
-                        "SerenadeShieldBridge",
-                    )
-                    webView.webViewClient = SerenadeWebViewClient(
-                        context = context,
-                        tabId = activeTab.id,
-                        adblockManager = viewModel.adblockManager,
-                        isHttpsOnlyEnabled = { viewModel.settings.value.httpsOnlyEnabled },
-                        isBarAtBottom = {
-                            viewModel.settings.value.addressBarPosition == AddressBarPosition.BOTTOM
-                        },
-                        isDarkeningEnabled = {
-                            viewModel.uiState.value.tabs
-                                .firstOrNull { it.id == activeTab.id }
-                                ?.darkModeOverride
-                                ?: false
-                        },
-                        coreScriptsInstalledAtStart = coreScriptsInstalledAtStart,
-                        onPageStartedCallback = { u -> viewModel.onPageStarted(activeTab.id, u) },
-                        onPageFinishedCallback = { u, t ->
-                            viewModel.onPageFinished(activeTab.id, u, t)
-                            UserscriptInjector.injectMatching(
-                                context,
-                                webView,
-                                u,
-                                viewModel.userscripts.value,
-                            )
-                        },
-                        onDominantColorSampled = { c -> viewModel.onDominantColor(activeTab.id, c) },
-                        onHistoryStateChanged = { b, f -> viewModel.onHistoryState(activeTab.id, b, f) },
-                        onHttpsUpgradeFailed = { httpUrl ->
-                            viewModel.showToast(
-                                message = "сайт не поддерживает https",
-                                actionLabel = "открыть http?",
-                                onAction = { viewModel.webViewPool.getExisting(activeTab.id)?.loadUrl(httpUrl) },
-                            )
-                        },
-                        onExternalAppIntent = { label, intent ->
-                            viewModel.offerExternalApp(label, intent)
-                        },
-                        onOAuthDetected = { oauthUrl ->
-                            AuthTabLauncher.launch(context, oauthUrl)
-                        },
-                        onSslErrorPrompt = { err -> viewModel.setSslError(err) },
-                        onRenderCrash = { id -> viewModel.onRenderProcessCrash(id) },
-                    )
-                    webView.webChromeClient = SerenadeWebChromeClient(
-                        onProgressChangedCallback = {},
-                        onTitleChangedCallback = { t ->
-                            viewModel.onTitleChanged(activeTab.id, t)
-                        },
-                        onShowCustomViewCallback = onShowCustomView,
-                        onHideCustomViewCallback = onHideCustomView,
-                        onShowFileChooserCallback = onRequestFileChooser,
-                        onPermissionPrompt = { p -> viewModel.setPermissionPrompt(p) },
-                        onJsDialog = { d -> viewModel.setJsDialog(d) },
-                        onOpenNewTabUrl = { u -> viewModel.openNewTab(u) },
-                    )
-                    webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-                        val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                        if (url.startsWith("blob:") || url.startsWith("data:")) {
-                            val qUrl = JSONObject.quote(url)
-                            val qName = JSONObject.quote(fileName)
-                            val qMime = JSONObject.quote(mimeType)
-                            webView.evaluateJavascript(
-                                "if(window.__serenadeFetchBlob){window.__serenadeFetchBlob($qUrl,$qName,$qMime);}",
-                                null,
-                            )
+                        }
+                        val saved = activeTab.savedState
+                        if (saved != null) {
+                            webView.restoreState(saved)
+                            viewModel.clearTabSavedState(activeTab.id)
                         } else {
-                            viewModel.enqueueDownload(url, fileName, mimeType, userAgent)
+                            webView.loadUrl(activeTab.url)
                         }
                     }
-                    val saved = activeTab.savedState
-                    if (saved != null) {
-                        webView.restoreState(saved)
-                        viewModel.clearTabSavedState(activeTab.id)
-                    } else {
-                        webView.loadUrl(activeTab.url)
+
+                    // Long-press on any image -> Share, Copy, Download sheet
+                    wv.setOnLongClickListener { view ->
+                        val wvInstance = view as? WebView ?: return@setOnLongClickListener false
+                        val hit = wvInstance.hitTestResult
+                        val imageUrl = when (hit.type) {
+                            WebView.HitTestResult.IMAGE_TYPE,
+                            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
+                            -> hit.extra
+                            else -> null
+                        }
+                        if (!imageUrl.isNullOrBlank()) {
+                            hostView.performSereneSegmentTick()
+                            viewModel.openImageContextMenu(imageUrl)
+                            true
+                        } else {
+                            false
+                        }
                     }
+
+                    if (activity != null) {
+                        viewModel.webViewPool.attachToActivity(activeTab.id, activity)
+                    }
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    PullToReloadContainer(
+                        context = activity ?: context,
+                        webView = wv,
+                        onPullFractionChanged = { f -> pullFraction = f },
+                        onTriggerReload = {
+                            hostView.performSereneSegmentTick()
+                            wv.reload()
+                        },
+                        onThresholdCrossed = {
+                            hostView.performSereneSegmentTick()
+                        },
+                    ).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        addView(wv)
+                    }
+                },
+                onRelease = {
+                    pullFraction = 0f
+                    viewModel.webViewPool.detachFromActivity(
+                        tabId = activeTab.id,
+                        keepAliveForMedia = activeTab.isAudioPlaying,
+                    )
+                },
+            )
+        }
+
+        // Liquid Glass floating pull-to-reload indicator (zero recomposition outside graphicsLayer)
+        if (smoothPull > 0.01f) {
+            val dropPx = with(density) { 68.dp.toPx() }
+            val ready = smoothPull >= 0.68f
+            val indicatorColor = if (ready) palette.accent else palette.textPrimary
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
+                    .graphicsLayer {
+                        val p = smoothPull.coerceIn(0f, 1.05f)
+                        translationY = (p * dropPx) - (16f * density.density)
+                        val s = (0.72f + 0.28f * p).coerceIn(0.72f, 1.08f)
+                        scaleX = s
+                        scaleY = s
+                        alpha = (p * 1.6f).coerceIn(0f, 1f)
+                    }
+                    .size(40.dp)
+                    .shadow(
+                        elevation = 8.dp,
+                        shape = SereneShapes.Capsule,
+                        ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f),
+                        spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f),
+                    )
+                    .sereneGlass(
+                        shape = SereneShapes.Capsule,
+                        fillColor = palette.surfaceElevated.copy(alpha = 0.94f),
+                        rimTop = palette.rimTop,
+                        rimBottom = palette.rimBottom,
+                        rimWidth = 0.7.dp,
+                        specularTopAlpha = 0.12f,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(19.dp)) {
+                    val sweep = (smoothPull.coerceIn(0f, 1f) * 290f).coerceAtLeast(24f)
+                    val startAngle = -90f + (smoothPull * 180f)
+                    drawArc(
+                        color = indicatorColor,
+                        startAngle = startAngle,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                    )
                 }
-                if (activity != null) {
-                    viewModel.webViewPool.attachToActivity(activeTab.id, activity)
-                }
-                (wv.parent as? ViewGroup)?.removeView(wv)
-                wv.layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                wv
-            },
-            onRelease = {
-                // Swap MutableContextWrapper back to appContext and pause non-media tabs
-                // cleanly when leaving composition (tab switch, NewTab, navigation).
-                viewModel.webViewPool.detachFromActivity(
-                    tabId = activeTab.id,
-                    keepAliveForMedia = activeTab.isAudioPlaying,
-                )
-            },
-        )
+            }
+        }
     }
 }
 

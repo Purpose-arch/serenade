@@ -27,9 +27,10 @@ data class BrowserSettings(
     val prefetchEnabled: Boolean = false,
     val quicEnabled: Boolean = true,
     val bfCacheEnabled: Boolean = true,
-    val appLanguage: String = "ru",
+    val appLanguage: String = "en",
     val lastUpdateCheckAt: Long = 0L,
     val lastFilterUpdateAt: Long = 0L,
+    val includeBetaUpdates: Boolean = true,
 ) {
     val isDarkTheme: Boolean get() = themePreset != "GLASS"
 }
@@ -51,6 +52,7 @@ class BrowserPreferences(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check_at")
         val LAST_FILTER_UPDATE = longPreferencesKey("last_filter_update_at")
+        val INCLUDE_BETA_UPDATES = booleanPreferencesKey("include_beta_updates")
     }
 
     private fun normalizeThemePreset(rawPreset: String?, rawMode: String?): String = when {
@@ -78,6 +80,7 @@ class BrowserPreferences(private val context: Context) {
         appLanguage = prefs[Keys.APP_LANGUAGE] ?: "ru",
         lastUpdateCheckAt = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,
         lastFilterUpdateAt = prefs[Keys.LAST_FILTER_UPDATE] ?: 0L,
+        includeBetaUpdates = prefs[Keys.INCLUDE_BETA_UPDATES] ?: true,
     )
 
     val settings: Flow<BrowserSettings> = context.serenadeDataStore.data.map(::readSettings)
@@ -102,6 +105,7 @@ class BrowserPreferences(private val context: Context) {
             prefs[Keys.APP_LANGUAGE] = next.appLanguage
             prefs[Keys.LAST_UPDATE_CHECK] = next.lastUpdateCheckAt
             prefs[Keys.LAST_FILTER_UPDATE] = next.lastFilterUpdateAt
+            prefs[Keys.INCLUDE_BETA_UPDATES] = next.includeBetaUpdates
         }
     }
 }

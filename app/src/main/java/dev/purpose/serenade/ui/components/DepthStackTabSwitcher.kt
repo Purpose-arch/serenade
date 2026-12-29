@@ -462,13 +462,13 @@ fun DepthStackTabSwitcher(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = "инкогнито · ${tabs.size}",
+                    text = "private · ${tabs.size}",
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White,
                 )
                 if (tabs.isNotEmpty()) {
                     Text(
-                        text = "закрыть все",
+                        text = "close all",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color(0xFFB4A7FF),
                         modifier = Modifier

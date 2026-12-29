@@ -56,6 +56,9 @@ class DownloadWorker(
                 }
                 val body = response.body ?: return@use Result.failure()
                 val total = body.contentLength()
+                if (downloadId >= 0) {
+                    runCatching { repo.updateDownload(downloadId, 0L, total, "downloading") }
+                }
                 val (savedUri, downloadedBytes) = saveStream(fileName, mimeType, body.byteStream()) { bytes ->
                     if (downloadId >= 0) {
                         runCatching { repo.updateDownload(downloadId, bytes, total, "downloading") }
@@ -187,8 +190,8 @@ class DownloadWorker(
     companion object {
         private const val TAG = "serenade.download"
         private const val STREAM_BUFFER_BYTES = 64 * 1024
-        private const val PROGRESS_STEP_BYTES = 512L * 1024L
-        private const val PROGRESS_STEP_MS = 400L
+        private const val PROGRESS_STEP_BYTES = 32L * 1024L
+        private const val PROGRESS_STEP_MS = 180L
         private const val MAX_FILE_NAME_LENGTH = 120
         private val INVALID_FILE_CHARS_REGEX = Regex("[/\\\\:*?\"<>|\\u0000]")
 

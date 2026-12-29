@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -77,9 +78,11 @@ fun SettingsScreen(
     onToggleFilterList: (Long, Boolean) -> Unit,
     onAddCustomFilterList: (String) -> Unit,
     onRefreshFiltersNow: () -> Unit,
+    isRefreshingFilters: Boolean = false,
     onToggleUserscript: (Long, Boolean) -> Unit,
     onDeleteUserscript: (Long) -> Unit,
     onCheckUpdates: () -> Unit,
+    isCheckingUpdates: Boolean = false,
     onOpenFlags: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -149,7 +152,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.width(2.dp))
                     Text(
-                        text = "назад",
+                        text = "back",
                         style = MaterialTheme.typography.bodyLarge,
                         color = palette.accent,
                     )
@@ -179,7 +182,7 @@ fun SettingsScreen(
             // 1. Appearance (strictly 2 themes + address bar position)
             item {
                 Column {
-                    SereneSectionHeader("вид")
+                    SereneSectionHeader("appearance")
                     SereneInsetGroupCard {
                         Column(
                             modifier = Modifier
@@ -188,14 +191,14 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "тема",
+                                text = "theme",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.textPrimary,
                             )
                             SereneLiquidSegmentedControl(
                                 items = listOf(
-                                    "GRAPHITE" to "тёмная",
-                                    "GLASS" to "светлая",
+                                    "GRAPHITE" to "dark",
+                                    "GLASS" to "light",
                                 ),
                                 selected = if (settings.themePreset == "GLASS") "GLASS" else "GRAPHITE",
                                 onSelect = { preset -> onUpdateSettings { it.copy(themePreset = preset) } },
@@ -209,14 +212,14 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "адресная строка",
+                                text = "address bar",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.textPrimary,
                             )
                             SereneLiquidSegmentedControl(
                                 items = listOf(
-                                    AddressBarPosition.TOP to "сверху",
-                                    AddressBarPosition.BOTTOM to "снизу",
+                                    AddressBarPosition.TOP to "top",
+                                    AddressBarPosition.BOTTOM to "bottom",
                                 ),
                                 selected = settings.addressBarPosition,
                                 onSelect = { pos -> onUpdateSettings { it.copy(addressBarPosition = pos) } },
@@ -229,10 +232,10 @@ fun SettingsScreen(
             // 2. Privacy (minimal, essential only)
             item {
                 Column {
-                    SereneSectionHeader("приватность")
+                    SereneSectionHeader("privacy")
                     SereneInsetGroupCard {
                         SereneInsetRow(
-                            title = "подсказки в поиске",
+                            title = "search suggestions",
                             trailing = {
                                 SereneGlassSwitch(
                                     checked = settings.suggestionsEnabled,
@@ -242,7 +245,7 @@ fun SettingsScreen(
                         )
                         SereneInsetDivider()
                         SereneInsetRow(
-                            title = "только https",
+                            title = "https only",
                             trailing = {
                                 SereneGlassSwitch(
                                     checked = settings.httpsOnlyEnabled,
@@ -252,7 +255,7 @@ fun SettingsScreen(
                         )
                         SereneInsetDivider()
                         SereneInsetRow(
-                            title = "сторонние cookies",
+                            title = "third-party cookies",
                             trailing = {
                                 SereneGlassSwitch(
                                     checked = !settings.blockThirdPartyCookies,
@@ -269,10 +272,10 @@ fun SettingsScreen(
             // 3. Adblock & Filter Lists
             item {
                 Column {
-                    SereneSectionHeader("фильтры")
+                    SereneSectionHeader("filters")
                     SereneInsetGroupCard {
                         SereneInsetRow(
-                            title = "блокировка рекламы",
+                            title = "ad blocking",
                             trailing = {
                                 SereneGlassSwitch(
                                     checked = settings.adblockEnabled,
@@ -284,7 +287,7 @@ fun SettingsScreen(
                             SereneInsetDivider()
                             SereneInsetRow(
                                 title = list.name,
-                                subtitle = if (list.ruleCount > 0) "${list.ruleCount} правил" else list.url,
+                                subtitle = if (list.ruleCount > 0) "${list.ruleCount} rules" else list.url,
                                 trailing = {
                                     SereneGlassSwitch(
                                         checked = list.enabled,
@@ -327,7 +330,7 @@ fun SettingsScreen(
                                 )
                             }
                             SereneGlassPrimaryButton(
-                                text = "добавить",
+                                text = "add",
                                 enabled = customFilterUrl.trim().let {
                                     it.startsWith("https://") || it.startsWith("http://")
                                 },
@@ -342,16 +345,24 @@ fun SettingsScreen(
                         }
                         SereneInsetDivider()
                         SereneInsetRow(
-                            title = "обновить фильтры",
+                            title = if (isRefreshingFilters) "refreshing filters..." else "refresh filters",
                             titleColor = palette.accent,
-                            onClick = onRefreshFiltersNow,
+                            onClick = if (isRefreshingFilters) null else onRefreshFiltersNow,
                             trailing = {
-                                Icon(
-                                    imageVector = SerenadeIcons.Reload,
-                                    contentDescription = null,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(17.dp),
-                                )
+                                if (isRefreshingFilters) {
+                                    CircularProgressIndicator(
+                                        color = palette.accent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = SerenadeIcons.Reload,
+                                        contentDescription = null,
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
                             },
                         )
                     }
@@ -362,7 +373,7 @@ fun SettingsScreen(
             if (userscripts.isNotEmpty()) {
                 item {
                     Column {
-                        SereneSectionHeader("скрипты")
+                        SereneSectionHeader("userscripts")
                         SereneInsetGroupCard {
                             userscripts.forEachIndexed { idx, script ->
                                 if (idx > 0) SereneInsetDivider()
@@ -411,18 +422,37 @@ fun SettingsScreen(
             // 5. About
             item {
                 Column {
-                    SereneSectionHeader("о приложении")
+                    SereneSectionHeader("about")
                     SereneInsetGroupCard {
                         SereneInsetRow(
-                            title = "проверить обновления",
-                            onClick = onCheckUpdates,
+                            title = stringResource(R.string.beta_updates),
                             trailing = {
-                                Icon(
-                                    imageVector = SerenadeIcons.Forward,
-                                    contentDescription = null,
-                                    tint = palette.textSecondary.copy(alpha = 0.5f),
-                                    modifier = Modifier.size(16.dp),
+                                SereneGlassSwitch(
+                                    checked = settings.includeBetaUpdates,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(includeBetaUpdates = v) } },
                                 )
+                            },
+                        )
+                        SereneInsetDivider()
+                        SereneInsetRow(
+                            title = if (isCheckingUpdates) "checking updates..." else "check for updates",
+                            titleColor = if (isCheckingUpdates) palette.textSecondary else palette.textPrimary,
+                            onClick = if (isCheckingUpdates) null else onCheckUpdates,
+                            trailing = {
+                                if (isCheckingUpdates) {
+                                    CircularProgressIndicator(
+                                        color = palette.accent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = SerenadeIcons.Forward,
+                                        contentDescription = null,
+                                        tint = palette.textSecondary.copy(alpha = 0.5f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             },
                         )
                         SereneInsetDivider()

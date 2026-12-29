@@ -68,7 +68,7 @@ fun ArchiveSheet(
     ) {
         SereneIosNavBar(
             title = stringResource(R.string.archive),
-            backLabel = "вкладки",
+            backLabel = "tabs",
             onBack = onClose,
             showDivider = scrolled,
             backgroundColor = groupedBg,

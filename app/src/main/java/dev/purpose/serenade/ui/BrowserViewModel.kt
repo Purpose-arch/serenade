@@ -28,10 +28,19 @@ import dev.purpose.serenade.engine.PendingSslError
 import dev.purpose.serenade.engine.ThumbnailCache
 import dev.purpose.serenade.engine.WebViewPool
 import dev.purpose.serenade.R
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import dev.purpose.serenade.media.download.DownloadOpener
 import dev.purpose.serenade.media.download.DownloadWorker
+import dev.purpose.serenade.media.download.ImageActionHelper
 import dev.purpose.serenade.media.update.GitHubUpdateChecker
 import dev.purpose.serenade.media.update.UpdateCheckResult
+import dev.purpose.serenade.ui.components.ExtractedTextBlock
+import dev.purpose.serenade.ui.components.InAppUpdateState
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,43 +48,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-enum class ActiveOverlay {
-    NONE,
-    PRISM_MENU,
-    OMNIBOX,
-    TABS,
-    ARCHIVE,
-    BOOKMARKS,
-    HISTORY,
-    DOWNLOADS,
-    SETTINGS,
-    FLAGS,
-}
-
-data class BrowserUiState(
-    val tabs: List<BrowserTab> = listOf(BrowserTab()),
-    val activeTabId: String = "",
-    val isPrivateMode: Boolean = false,
-    val overlay: ActiveOverlay = ActiveOverlay.NONE,
-    val isCurrentBookmarked: Boolean = false,
-    val suggestions: List<OmniboxSuggestion> = emptyList(),
-    val toast: SereneToastData? = null,
-    val pendingPermission: PendingPermissionPrompt? = null,
-    val pendingJsDialog: PendingJsDialog? = null,
-    val pendingSslError: PendingSslError? = null,
-) {
-    val visibleTabs: List<BrowserTab>
-        get() = tabs.filter { it.isPrivate == isPrivateMode }
-
-    val privateTabCount: Int
-        get() = tabs.count { it.isPrivate }
-
-    val activeTab: BrowserTab
-        get() = tabs.firstOrNull { it.id == activeTabId }
-            ?: visibleTabs.firstOrNull()
-            ?: tabs.first()
-}
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
     val repository = BrowserRepository(application)
@@ -131,6 +103,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val knownCompletedDownloadIds = mutableSetOf<Long>()
     private var downloadsInitialized = false
     private var suggestionsJob: kotlinx.coroutines.Job? = null
+    private var updateDownloadJob: kotlinx.coroutines.Job? = null
+    private var pendingUpdateApk: File? = null
     private var lastNormalTabId: String = initialTab.id
     private var lastPrivateTabId: String? = null
 
@@ -197,6 +171,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             ActiveOverlay.BOOKMARKS,
             ActiveOverlay.HISTORY,
             ActiveOverlay.DOWNLOADS,
+            ActiveOverlay.TEXT_BLOCKS,
             ActiveOverlay.SETTINGS,
             -> {
                 setOverlay(ActiveOverlay.NONE)
@@ -238,6 +213,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             webViewPool.getExisting(tabId)?.loadUrl(resolved)
         }
         refreshBookmarkState()
+    }
+    fun openExternalLink(rawInput: String) {
+        val resolved = SearchResolver.resolve(rawInput, settings.value.appLanguage, settings.value.httpsOnlyEnabled)
+        if (resolved == SearchResolver.FLAGS_URL) { setOverlay(ActiveOverlay.FLAGS); return }
+        if (_uiState.value.activeTab.isNewTab) navigateActive(rawInput) else openNewTab(resolved, isPrivate = false)
     }
 
     fun openNewTab(url: String = SearchResolver.NEW_TAB_URL, isPrivate: Boolean = _uiState.value.isPrivateMode) {
@@ -307,8 +287,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 archivedIdDeferred.complete(id)
             }
             showToast(
-                message = "закрыто",
-                actionLabel = "вернуть",
+                message = "closed",
+                actionLabel = "undo",
                 onAction = {
                     viewModelScope.launch {
                         val archivedId = archivedIdDeferred.await()
@@ -400,7 +380,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(tabs = normalTabs, activeTabId = targetId, isPrivateMode = false, overlay = ActiveOverlay.NONE)
             }
         }
-        showToast("инкогнито очищено")
+        showToast("private tabs cleared")
         refreshBookmarkState()
     }
 
@@ -434,7 +414,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val saved = repository.toggleBookmark(tab.url, tab.title)
             _uiState.update { it.copy(isCurrentBookmarked = saved) }
-            showToast(if (saved) "в избранном" else "убрано из избранного")
+            showToast(if (saved) "saved to bookmarks" else "removed from bookmarks")
         }
     }
 
@@ -443,7 +423,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             repository.removeBookmark(url)
             refreshBookmarkState()
             if (showFeedback) {
-                showToast("убрано из избранного")
+                showToast("removed from bookmarks")
             }
         }
     }
@@ -535,7 +515,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val id = repository.recordDownload(dataUrl.take(128), fileName, mimeType)
                 repository.updateDownload(id, byteCount, byteCount, "completed", savedUri)
             } else {
-                showToast("ошибка сохранения: $fileName")
+                showToast("could not save: $fileName")
             }
         }
     }
@@ -589,14 +569,79 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val id = repository.recordDownload(url, fileName, mimeType)
             DownloadWorker.enqueue(getApplication(), id, url, fileName, mimeType, userAgent)
-            showToast("загрузка: $fileName")
+        }
+    }
+
+    fun openTextBlocks() {
+        val tab = _uiState.value.activeTab
+        val wv = webViewPool.getExisting(tab.id)
+        if (tab.isNewTab || wv == null) { setOverlay(ActiveOverlay.TABS); return }
+        _uiState.update { it.copy(overlay = ActiveOverlay.TEXT_BLOCKS, isExtractingTextBlocks = true, extractedTextBlocks = emptyList()) }
+        BrowserFeatureActions.evaluatePageTextExtractor(getApplication(), wv) { blocks ->
+            _uiState.update { it.copy(extractedTextBlocks = blocks, isExtractingTextBlocks = false) }
+        }
+    }
+
+    fun copyTextToClipboard(text: String, toastMessage: String) {
+        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("text", text))
+        showToast(toastMessage)
+    }
+
+    fun saveExtractedTextBlocks(text: String, blockCount: Int) {
+        val tab = _uiState.value.activeTab
+        viewModelScope.launch {
+            val saved = BrowserFeatureActions.saveTextBlocksAndRecord(getApplication(), repository, tab.title.ifBlank { tab.displayDomain }, text)
+            if (saved != null) {
+                showToast("saved ($blockCount): ${saved.fileName}", getApplication<Application>().getString(R.string.open), { openDownload(saved.uri, "text/plain", saved.fileName) })
+            } else showToast("could not save file")
+        }
+    }
+
+    fun openImageContextMenu(imageUrl: String) = _uiState.update { it.copy(pendingImageContextUrl = imageUrl) }
+    fun dismissImageContextMenu() = _uiState.update { it.copy(pendingImageContextUrl = null) }
+
+    fun shareImage(imageUrl: String) {
+        val ua = webViewPool.getExisting(_uiState.value.activeTab.id)?.settings?.userAgentString
+        viewModelScope.launch { if (!ImageActionHelper.shareImage(getApplication(), imageUrl, ua)) showToast("could not share") }
+    }
+
+    fun copyImage(imageUrl: String) {
+        val ua = webViewPool.getExisting(_uiState.value.activeTab.id)?.settings?.userAgentString
+        viewModelScope.launch {
+            val copied = ImageActionHelper.copyImage(getApplication(), imageUrl, ua)
+            showToast(if (copied) "image copied" else "link copied")
+        }
+    }
+
+    fun downloadImage(imageUrl: String) = BrowserFeatureActions.handleImageDownload(
+        imageUrl, webViewPool.getExisting(_uiState.value.activeTab.id),
+        onEnqueue = { u, n, m, ua -> enqueueDownload(u, n, m, ua) },
+        onSaveDataUrl = { n, m, d -> saveBlobDownload(n, m, d) },
+    )
+
+    fun refreshFiltersNow() {
+        if (_uiState.value.isRefreshingFilters) return
+        val app = getApplication<Application>()
+        val workId = FilterUpdateWorker.triggerNow(app)
+        _uiState.update { it.copy(isRefreshingFilters = true) }
+        showToast("refreshing filters...")
+        viewModelScope.launch {
+            WorkManager.getInstance(app).getWorkInfoByIdFlow(workId).collect { info ->
+                if (info == null || !info.state.isFinished) return@collect
+                _uiState.update { it.copy(isRefreshingFilters = false) }
+                if (info.state == WorkInfo.State.SUCCEEDED) {
+                    val (lists, rules, kept) = BrowserFeatureActions.extractFilterResult(info.outputData)
+                    showToast(BrowserFeatureActions.formatFilterSuccessMessage(lists, rules, kept))
+                } else showToast(info.outputData.getString(FilterUpdateWorker.KEY_RESULT_ERROR) ?: "failed to refresh filters")
+            }
         }
     }
 
     fun openDownload(localUri: String?, mimeType: String?, fileName: String?) {
         val opened = DownloadOpener.open(getApplication(), localUri, mimeType, fileName)
         if (!opened) {
-            showToast("не удалось открыть файл")
+            showToast("could not open file")
         }
     }
 
@@ -646,58 +691,49 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setSslError(err: PendingSslError?) =
         _uiState.update { it.copy(pendingSslError = err) }
+    fun setExternalAppPrompt(p: PendingExternalAppPrompt?) = _uiState.update { it.copy(pendingExternalApp = p) }
 
     fun checkForUpdates(repoSlugOrUrl: String, currentVersion: String) {
-        val trimmed = repoSlugOrUrl.trim().ifBlank { "Purpose-arch/serenade" }
-        val endpointUrl = if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
-            trimmed
-        } else {
-            "https://api.github.com/repos/${trimmed.trim('/')}/releases/latest"
-        }
+        if (_uiState.value.isCheckingUpdates) return
+        _uiState.update { it.copy(isCheckingUpdates = true) }
+        showToast("checking for updates...")
         viewModelScope.launch {
-            showToast("проверка обновлений...")
-            when (val result = GitHubUpdateChecker.checkLatest(currentVersion, endpointUrl)) {
-                is UpdateCheckResult.Available -> {
-                    val info = result.release
-                    val apkUrl = info.apkDownloadUrl
-                    showToast(
-                        message = "доступна ${info.tagName}",
-                        actionLabel = if (apkUrl != null) "обновить" else "открыть",
-                        onAction = {
-                            if (apkUrl != null) {
-                                viewModelScope.launch {
-                                    showToast("загрузка ${info.tagName}...")
-                                    val apkFile = GitHubUpdateChecker.downloadApk(
-                                        context = getApplication(),
-                                        downloadUrl = apkUrl,
-                                        tagName = info.tagName,
-                                        currentVersion = currentVersion,
-                                    )
-                                    if (apkFile != null) {
-                                        val started = GitHubUpdateChecker.installApk(getApplication(), apkFile)
-                                        if (!started) {
-                                            showToast("разрешите установку из этого источника")
-                                        }
-                                    } else {
-                                        showToast("не удалось скачать обновление")
-                                    }
-                                }
-                            } else {
-                                openNewTab(info.htmlUrl)
-                            }
-                        },
-                    )
-                }
-                is UpdateCheckResult.UpToDate -> {
-                    showToast("установлена последняя версия")
-                }
-                is UpdateCheckResult.Error -> {
-                    showToast("ошибка проверки: ${result.message}")
-                }
+            val result = GitHubUpdateChecker.checkLatest(currentVersion, repoSlugOrUrl.ifBlank { "Purpose-arch/serenade" }, settings.value.includeBetaUpdates)
+            _uiState.update { it.copy(isCheckingUpdates = false) }
+            when (result) {
+                is UpdateCheckResult.Available -> _uiState.update { it.copy(updateState = InAppUpdateState(result.release, currentVersion)) }
+                is UpdateCheckResult.UpToDate -> showToast("you are up to date")
+                is UpdateCheckResult.Error -> showToast("update check failed: ${result.message}")
             }
             repository.prefs.update { it.copy(lastUpdateCheckAt = System.currentTimeMillis()) }
         }
     }
+
+    fun startInAppUpdateDownload() {
+        val cur = _uiState.value.updateState ?: return
+        if (cur.isDownloading) return
+        updateDownloadJob?.cancel()
+        _uiState.update { it.copy(updateState = cur.copy(isDownloading = true, downloadedBytes = 0L, totalBytes = cur.release.preferredApkAsset?.size ?: -1L, error = null)) }
+        updateDownloadJob = viewModelScope.launch {
+            val apk = BrowserFeatureActions.downloadUpdateApk(getApplication(), cur) { done, total ->
+                _uiState.update { s -> s.copy(updateState = s.updateState?.copy(downloadedBytes = done, totalBytes = total)) }
+            }
+            if (apk != null) {
+                pendingUpdateApk = apk
+                _uiState.update { s -> s.copy(updateState = s.updateState?.copy(isDownloading = false, readyToInstall = true)) }
+                if (!GitHubUpdateChecker.installApk(getApplication(), apk)) showToast("allow installs from this source")
+            } else {
+                _uiState.update { s -> s.copy(updateState = s.updateState?.copy(isDownloading = false, error = "could not download update")) }
+            }
+        }
+    }
+
+    fun installReadyUpdate() {
+        val apk = pendingUpdateApk ?: return
+        if (!GitHubUpdateChecker.installApk(getApplication(), apk)) showToast("allow installs from this source")
+    }
+
+    fun dismissUpdateDialog() { updateDownloadJob?.cancel(); _uiState.update { it.copy(updateState = null) } }
 
     private fun refreshBookmarkState() {
         val url = _uiState.value.activeTab.url
@@ -743,17 +779,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun offerExternalApp(label: String, intent: Intent) {
-        showToast(
-            message = "открыть в $label?",
-            actionLabel = "открыть",
-            onAction = {
-                runCatching {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    getApplication<Application>().startActivity(intent)
-                }
-            },
-        )
+    fun offerExternalApp(label: String, targetSummary: String, intent: Intent, onStay: () -> Unit = {}) {
+        setExternalAppPrompt(PendingExternalAppPrompt(label, targetSummary, {
+            runCatching { getApplication<Application>().startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }, onStay))
     }
 
     override fun onCleared() {

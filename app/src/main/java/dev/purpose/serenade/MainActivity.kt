@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 
@@ -210,18 +211,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent == null) return
-        when (intent.action) {
-            Intent.ACTION_VIEW -> {
-                intent.dataString?.let { url -> viewModel.navigateActive(url) }
-            }
-            Intent.ACTION_SEND -> {
-                intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text -> viewModel.navigateActive(text) }
-            }
-            Intent.ACTION_WEB_SEARCH -> {
-                intent.getStringExtra(SearchManager.QUERY)?.let { query -> viewModel.navigateActive(query) }
-            }
-        }
+        val target = IncomingLinkExtractor.extract(intent) ?: return
+        viewModel.openExternalLink(target)
     }
 }
 

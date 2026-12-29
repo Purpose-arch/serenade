@@ -88,6 +88,7 @@ fun PrismMorphMenu(
     onShare: () -> Unit,
     onToggleDesktop: () -> Unit,
     onOpenTabs: () -> Unit,
+    onOpenTextBlocks: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
@@ -247,14 +248,15 @@ fun PrismMorphMenu(
                     horizontalArrangement = Arrangement.spacedBy(MenuItemGap),
                 ) {
                     SheetIconTile(
-                        icon = SerenadeIcons.Copy,
-                        contentDescription = stringResource(R.string.tabs),
+                        icon = SerenadeIcons.TextBlocks,
+                        contentDescription = stringResource(if (isNewTab) R.string.tabs else R.string.text_blocks),
                         fillColor = tileFill,
                         rimTop = tileRimTop,
                         rimBottom = tileRimBottom,
                         glowColor = adaptiveGlow,
                         modifier = Modifier.weight(1f),
-                        onClick = onOpenTabs,
+                        onClick = if (isNewTab) onOpenTabs else onOpenTextBlocks,
+                        onLongClick = onOpenTabs,
                     )
                     SheetIconTile(
                         icon = SerenadeIcons.History,

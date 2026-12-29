@@ -78,9 +78,9 @@ class SerenadeWebChromeClient(
             ?: request.origin?.toString().orEmpty()
         val labels = resources.map {
             when (it) {
-                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "камеру"
-                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "микрофон"
-                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> "защищённое медиа"
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "camera"
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "microphone"
+                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> "protected media"
                 else -> it.substringAfterLast('.')
             }
         }.distinct().joinToString(", ")
@@ -88,7 +88,7 @@ class SerenadeWebChromeClient(
         onPermissionPrompt(
             PendingPermissionPrompt(
                 origin = origin,
-                message = "$origin запрашивает доступ: $labels",
+                message = "$origin requests access: $labels",
                 onAllow = { runCatching { request.grant(resources) } },
                 onDeny = { runCatching { request.deny() } },
             ),
@@ -102,7 +102,7 @@ class SerenadeWebChromeClient(
         onPermissionPrompt(
             PendingPermissionPrompt(
                 origin = origin,
-                message = "$origin запрашивает геолокацию",
+                message = "$origin requests location",
                 onAllow = { runCatching { callback.invoke(origin, true, false) } },
                 onDeny = { runCatching { callback.invoke(origin, false, false) } },
             ),

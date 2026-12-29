@@ -5,13 +5,16 @@ import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import dev.purpose.serenade.data.repository.BrowserRepository
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,7 +24,7 @@ import okhttp3.Request
 /**
  * Downloads enabled default & custom filter lists, compiles them atomically into
  * `engine.dat.tmp` -> `engine.dat` (preserving `resources.json` scriptlets & redirects),
- * and hot-swaps the active Rust engine.
+ * updates list metadata in Room, and hot-swaps the active Rust engine.
  */
 class FilterUpdateWorker(
     appContext: Context,
@@ -32,7 +35,15 @@ class FilterUpdateWorker(
         val repo = BrowserRepository(applicationContext)
         repo.ensureDefaultFilterLists()
         val lists = repo.getEnabledFilterLists()
-        if (lists.isEmpty()) return@withContext Result.success()
+        if (lists.isEmpty()) {
+            return@withContext Result.success(
+                workDataOf(
+                    KEY_RESULT_LISTS to 0,
+                    KEY_RESULT_RULES to 0,
+                    KEY_KEPT_BUNDLED to false,
+                ),
+            )
+        }
 
         val downloaded = mutableListOf<String>()
         val pendingMeta = mutableListOf<Pair<Long, Int>>()
@@ -50,17 +61,23 @@ class FilterUpdateWorker(
             runCatching {
                 val req = Request.Builder()
                     .url(list.url)
-                    .header("User-Agent", "serenade-android/filter-updater")
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Serenade/filter-updater")
+                    .header("Accept", "text/plain, */*")
                     .build()
                 sharedClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
+                    if (!resp.isSuccessful) {
+                        Log.w(TAG, "HTTP ${resp.code} for filter list ${list.name} (${list.url})")
+                        return@use
+                    }
                     val responseBody = resp.body ?: return@use
                     val declaredLen = responseBody.contentLength()
                     if (declaredLen > MAX_LIST_BYTES) {
                         Log.w(TAG, "Skipping oversized filter list ${list.name}: $declaredLen bytes")
                         return@use
                     }
-                    val remainingBudget = (MAX_COMBINED_CHARS - combinedChars).coerceAtMost(MAX_LIST_BYTES.toLong()).toInt()
+                    val remainingBudget = (MAX_COMBINED_CHARS - combinedChars)
+                        .coerceAtMost(MAX_LIST_BYTES.toLong())
+                        .toInt()
                     val body: String? = responseBody.byteStream().bufferedReader(Charsets.UTF_8).use { reader ->
                         val sb = StringBuilder()
                         val buf = CharArray(8192)
@@ -92,7 +109,17 @@ class FilterUpdateWorker(
         }
 
         if (isStopped) return@withContext Result.retry()
-        if (downloaded.isEmpty()) return@withContext Result.retry()
+        if (downloaded.isEmpty()) {
+            return@withContext Result.failure(
+                workDataOf(KEY_RESULT_ERROR to "failed to download filter lists"),
+            )
+        }
+
+        // Always persist per-list metadata & last update timestamp so the UI reflects real sync state.
+        for ((listId, ruleCount) in pendingMeta) {
+            runCatching { repo.updateFilterListMeta(listId, ruleCount) }
+        }
+        repo.prefs.update { it.copy(lastFilterUpdateAt = System.currentTimeMillis()) }
 
         val snapshotDir = File(applicationContext.filesDir, "adblock").apply { mkdirs() }
         val snapshotFile = File(snapshotDir, "engine.dat")
@@ -100,15 +127,21 @@ class FilterUpdateWorker(
         if (staleTmp.exists()) runCatching { staleTmp.delete() }
 
         val resourcesJson = loadResourcesJson(snapshotDir)
-
         val hasCustomLists = lists.any { it.isCustom }
         val totalDownloadedRules = pendingMeta.sumOf { it.second }
-        if (!hasCustomLists && totalDownloadedRules < MIN_REPLACE_RULES) {
+
+        if (!hasCustomLists && totalDownloadedRules < MIN_REPLACE_RULES && snapshotFile.exists() && snapshotFile.length() > 0L) {
             Log.i(
                 TAG,
-                "Keeping richer bundled engine.dat (downloaded only $totalDownloadedRules rules across ${downloaded.size} default lists)",
+                "Synced ${pendingMeta.size} lists ($totalDownloadedRules rules); keeping richer bundled engine.dat",
             )
-            return@withContext Result.success()
+            return@withContext Result.success(
+                workDataOf(
+                    KEY_RESULT_LISTS to pendingMeta.size,
+                    KEY_RESULT_RULES to totalDownloadedRules,
+                    KEY_KEPT_BUNDLED to true,
+                ),
+            )
         }
 
         if (AdblockNativeBridge.isLibraryLoaded) {
@@ -119,17 +152,20 @@ class FilterUpdateWorker(
             )
             if (!ok) {
                 Log.e(TAG, "Failed compiling adblock engine snapshot")
-                return@withContext Result.retry()
+                return@withContext Result.failure(
+                    workDataOf(KEY_RESULT_ERROR to "failed to compile filters"),
+                )
             }
         }
 
-        // Persist rule counts and notify live AdblockManager instances after snapshot compilation succeeds.
         AdblockManager.notifySnapshotUpdated()
-        for ((listId, ruleCount) in pendingMeta) {
-            runCatching { repo.updateFilterListMeta(listId, ruleCount) }
-        }
-        repo.prefs.update { it.copy(lastFilterUpdateAt = System.currentTimeMillis()) }
-        Result.success()
+        Result.success(
+            workDataOf(
+                KEY_RESULT_LISTS to pendingMeta.size,
+                KEY_RESULT_RULES to totalDownloadedRules,
+                KEY_KEPT_BUNDLED to false,
+            ),
+        )
     }
 
     private fun loadResourcesJson(snapshotDir: File): String? {
@@ -145,13 +181,20 @@ class FilterUpdateWorker(
     companion object {
         private const val TAG = "serenade.filters"
         private const val WORK_NAME = "serenade_filter_update"
+        private const val MANUAL_WORK_NAME = "serenade_filter_update_manual"
         private const val MAX_LIST_BYTES = 20 * 1024 * 1024
         private const val MAX_COMBINED_CHARS = 50L * 1024L * 1024L
-        // Bundled engine.dat ships 15 lists (~466k rules); don't downgrade it with the smaller 5-list sync.
         private const val MIN_REPLACE_RULES = 300_000
+
+        const val KEY_RESULT_LISTS = "result_lists"
+        const val KEY_RESULT_RULES = "result_rules"
+        const val KEY_KEPT_BUNDLED = "kept_bundled"
+        const val KEY_RESULT_ERROR = "result_error"
 
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .followRedirects(true)
+                .followSslRedirects(true)
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .build()
@@ -171,14 +214,19 @@ class FilterUpdateWorker(
             )
         }
 
-        fun triggerNow(context: Context) {
+        fun triggerNow(context: Context): UUID {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
             val req = OneTimeWorkRequestBuilder<FilterUpdateWorker>()
                 .setConstraints(constraints)
                 .build()
-            WorkManager.getInstance(context).enqueue(req)
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                MANUAL_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                req,
+            )
+            return req.id
         }
     }
 }

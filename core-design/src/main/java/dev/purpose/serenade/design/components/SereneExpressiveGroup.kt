@@ -52,7 +52,7 @@ fun SereneIosNavBar(
     title: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    backLabel: String = "назад",
+    backLabel: String = "back",
     showDivider: Boolean = false,
     backgroundColor: Color = LocalSerenePalette.current.background,
     trailing: (@Composable () -> Unit)? = null,

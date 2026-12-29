@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -21,6 +22,7 @@ import okhttp3.Request
 data class GitHubReleaseAsset(
     val name: String = "",
     @SerialName("browser_download_url") val browserDownloadUrl: String = "",
+    val size: Long = -1L,
 )
 
 @Serializable
@@ -28,14 +30,19 @@ data class GitHubReleaseInfo(
     @SerialName("tag_name") val tagName: String,
     @SerialName("html_url") val htmlUrl: String,
     val name: String = "",
+    val body: String = "",
+    val prerelease: Boolean = false,
+    val draft: Boolean = false,
     val assets: List<GitHubReleaseAsset> = emptyList(),
 ) {
-    val apkDownloadUrl: String?
+    val preferredApkAsset: GitHubReleaseAsset?
         get() = assets.firstOrNull { asset ->
             asset.name.endsWith(".apk", ignoreCase = true) &&
                 asset.name.contains("arm64", ignoreCase = true)
-        }?.browserDownloadUrl
-            ?: assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }?.browserDownloadUrl
+        } ?: assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+
+    val apkDownloadUrl: String?
+        get() = preferredApkAsset?.browserDownloadUrl
 }
 
 sealed interface UpdateCheckResult {
@@ -45,12 +52,15 @@ sealed interface UpdateCheckResult {
 }
 
 /**
- * GitHub Releases auto-updater: checks latest release, downloads arm64 APK atomically, and opens installer.
+ * GitHub Releases in-app updater supporting both stable and beta (prerelease) builds.
+ * Queries `/releases?per_page=20` instead of `/releases/latest` because GitHub's `/latest`
+ * endpoint hides prereleases and returns 404 for beta-only repositories.
  */
 object GitHubUpdateChecker {
     private const val TAG = "serenade.update"
     private val json = Json { ignoreUnknownKeys = true }
     private val SAFE_TAG_REGEX = Regex("[^a-zA-Z0-9._-]")
+    private val PRE_STAGE_REGEX = Regex("^([a-zA-Z]+)[.-]?(\\d+)?$")
 
     private val metaClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -64,16 +74,23 @@ object GitHubUpdateChecker {
         OkHttpClient.Builder()
             .followRedirects(true)
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
             .build()
     }
 
     suspend fun checkLatest(
         currentVersion: String,
-        endpointUrl: String,
+        repoSlugOrUrl: String,
+        includeBetas: Boolean = true,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
-        if (endpointUrl.isBlank()) {
-            return@withContext UpdateCheckResult.Error("не указан репозиторий")
+        val trimmed = repoSlugOrUrl.trim()
+        if (trimmed.isBlank()) {
+            return@withContext UpdateCheckResult.Error("repository is not set")
+        }
+        val endpointUrl = if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+            trimmed
+        } else {
+            "https://api.github.com/repos/${trimmed.trim('/')}/releases?per_page=20"
         }
         try {
             val req = Request.Builder()
@@ -85,27 +102,41 @@ object GitHubUpdateChecker {
             metaClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     val reason = when (resp.code) {
-                        403 -> "превышен лимит запросов"
-                        404 -> "релизы не найдены"
-                        else -> "ошибка сервера (${resp.code})"
+                        403 -> "github rate limit exceeded"
+                        404 -> "releases not found"
+                        else -> "server error (${resp.code})"
                     }
                     Log.w(TAG, "Update check HTTP ${resp.code}: $endpointUrl")
                     return@use UpdateCheckResult.Error(reason)
                 }
-                val body = resp.body?.string().orEmpty()
+                val body = resp.body?.string().orEmpty().trim()
                 if (body.isBlank()) {
-                    return@use UpdateCheckResult.Error("пустой ответ сервера")
+                    return@use UpdateCheckResult.Error("empty server response")
                 }
-                val release = json.decodeFromString<GitHubReleaseInfo>(body)
-                if (isNewerVersion(release.tagName, currentVersion)) {
-                    UpdateCheckResult.Available(release)
+
+                val candidates = if (body.startsWith("[")) {
+                    json.decodeFromString<List<GitHubReleaseInfo>>(body)
                 } else {
-                    UpdateCheckResult.UpToDate(release.tagName)
+                    listOf(json.decodeFromString<GitHubReleaseInfo>(body))
+                }
+
+                val eligible = candidates
+                    .filter { !it.draft }
+                    .filter { includeBetas || !it.prerelease }
+                    .filter { it.apkDownloadUrl != null || it.htmlUrl.isNotBlank() }
+
+                val latest = eligible.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
+                    ?: return@use UpdateCheckResult.UpToDate(null)
+
+                if (isNewerVersion(latest.tagName, currentVersion)) {
+                    UpdateCheckResult.Available(latest)
+                } else {
+                    UpdateCheckResult.UpToDate(latest.tagName)
                 }
             }
         } catch (err: Exception) {
             Log.w(TAG, "Update check failed: ${err.message}")
-            UpdateCheckResult.Error("нет соединения")
+            UpdateCheckResult.Error("no connection")
         }
     }
 
@@ -114,6 +145,7 @@ object GitHubUpdateChecker {
         downloadUrl: String,
         tagName: String,
         currentVersion: String = "0.1.0",
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): File? = withContext(Dispatchers.IO) {
         if (downloadUrl.isBlank()) return@withContext null
         runCatching {
@@ -130,11 +162,27 @@ object GitHubUpdateChecker {
             downloadClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body ?: return@use null
+                val totalBytes = body.contentLength()
+                var downloaded = 0L
+                var lastEmitMs = SystemClock.elapsedRealtime()
+                onProgress(0L, totalBytes)
                 body.byteStream().use { input ->
                     tmpTarget.outputStream().use { output ->
-                        input.copyTo(output, bufferSize = 64 * 1024)
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastEmitMs >= 100L) {
+                                lastEmitMs = now
+                                onProgress(downloaded, totalBytes)
+                            }
+                        }
                     }
                 }
+                onProgress(downloaded, if (totalBytes > 0) totalBytes else downloaded)
             }
             if (!tmpTarget.exists() || tmpTarget.length() <= 0L) {
                 tmpTarget.delete()
@@ -182,27 +230,44 @@ object GitHubUpdateChecker {
         }.getOrDefault(false)
     }
 
-    fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
-        val remoteClean = remoteTag.trim().removePrefix("v").removePrefix("V")
-        val localClean = currentVersion.trim().removePrefix("v").removePrefix("V")
-        val remoteCore = remoteClean.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
-        val localCore = localClean.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
-        val len = maxOf(remoteCore.size, localCore.size)
+    fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean =
+        compareVersions(remoteTag, currentVersion) > 0
+
+    fun compareVersions(a: String, b: String): Int {
+        val cleanA = a.trim().removePrefix("v").removePrefix("V")
+        val cleanB = b.trim().removePrefix("v").removePrefix("V")
+        val coreA = cleanA.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
+        val coreB = cleanB.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
+        val len = maxOf(coreA.size, coreB.size)
         for (i in 0 until len) {
-            val r = remoteCore.getOrElse(i) { 0 }
-            val l = localCore.getOrElse(i) { 0 }
-            if (r > l) return true
-            if (r < l) return false
+            val va = coreA.getOrElse(i) { 0 }
+            val vb = coreB.getOrElse(i) { 0 }
+            if (va != vb) return va.compareTo(vb)
         }
-        val remotePre = remoteClean.substringAfter('-', "")
-        val localPre = localClean.substringAfter('-', "")
-        if (remotePre.isEmpty() && localPre.isNotEmpty()) return true
-        if (remotePre.isNotEmpty() && localPre.isEmpty()) return false
-        val remoteBeta = remotePre.substringAfterLast('.').toIntOrNull()
-        val localBeta = localPre.substringAfterLast('.').toIntOrNull()
-        if (remoteBeta != null && localBeta != null && remotePre.substringBeforeLast('.') == localPre.substringBeforeLast('.')) {
-            return remoteBeta > localBeta
+        val preA = cleanA.substringAfter('-', "")
+        val preB = cleanB.substringAfter('-', "")
+        if (preA.isEmpty() && preB.isEmpty()) return 0
+        if (preA.isEmpty()) return 1 // stable > prerelease
+        if (preB.isEmpty()) return -1
+
+        val matchA = PRE_STAGE_REGEX.matchEntire(preA)
+        val matchB = PRE_STAGE_REGEX.matchEntire(preB)
+        if (matchA != null && matchB != null) {
+            val stageRank = { s: String ->
+                when (s.lowercase()) {
+                    "alpha", "a" -> 1
+                    "beta", "b" -> 2
+                    "rc" -> 3
+                    else -> 0
+                }
+            }
+            val rA = stageRank(matchA.groupValues[1])
+            val rB = stageRank(matchB.groupValues[1])
+            if (rA != rB) return rA.compareTo(rB)
+            val nA = matchA.groupValues[2].toIntOrNull() ?: 0
+            val nB = matchB.groupValues[2].toIntOrNull() ?: 0
+            if (nA != nB) return nA.compareTo(nB)
         }
-        return remotePre > localPre
+        return preA.compareTo(preB)
     }
 }

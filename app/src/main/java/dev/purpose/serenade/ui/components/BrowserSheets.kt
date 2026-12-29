@@ -24,6 +24,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -258,45 +263,71 @@ fun DownloadsSheet(
                     items.forEachIndexed { index, item ->
                         if (index > 0) SereneInsetDivider()
                         val canOpen = item.status == "completed" && !item.localUri.isNullOrBlank()
+                        val isDownloading = item.status == "downloading" || item.status == "queued"
                         val sizeInfo = formatDownloadSubtitle(item)
-                        SereneInsetRow(
-                            title = item.fileName,
-                            subtitle = sizeInfo,
-                            onClick = if (canOpen) {
-                                { onOpen(item) }
-                            } else {
-                                null
-                            },
-                            trailing = {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SereneInsetRow(
+                                title = item.fileName,
+                                subtitle = sizeInfo,
+                                onClick = if (canOpen) {
+                                    { onOpen(item) }
+                                } else {
+                                    null
+                                },
+                                trailing = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .sereneTactileCapsule(
+                                                shape = SereneShapes.Capsule,
+                                                pressScale = 1.20f,
+                                                maxDragDp = 8f,
+                                                glowColor = palette.danger,
+                                                glowAlpha = 0.22f,
+                                            )
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = {
+                                                    view.performSereneSegmentTick()
+                                                    onDelete(item.id)
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = SerenadeIcons.Trash,
+                                            contentDescription = "delete",
+                                            tint = palette.danger.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                },
+                            )
+                            if (isDownloading && item.totalBytes > 0L) {
+                                val pct by animateFloatAsState(
+                                    targetValue = (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f),
+                                    animationSpec = tween(220),
+                                    label = "dlRowPct",
+                                )
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
-                                        .sereneTactileCapsule(
-                                            shape = SereneShapes.Capsule,
-                                            pressScale = 1.20f,
-                                            maxDragDp = 8f,
-                                            glowColor = palette.danger,
-                                            glowAlpha = 0.22f,
-                                        )
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = {
-                                                view.performSereneSegmentTick()
-                                                onDelete(item.id)
-                                            },
-                                        ),
-                                    contentAlignment = Alignment.Center,
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(palette.textSecondary.copy(alpha = 0.16f)),
                                 ) {
-                                    Icon(
-                                        imageVector = SerenadeIcons.Trash,
-                                        contentDescription = "delete",
-                                        tint = palette.danger.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(17.dp),
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(pct.coerceAtLeast(0.03f))
+                                            .height(3.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(palette.accent),
                                     )
                                 }
-                            },
-                        )
+                            }
+                        }
                     }
                 }
             }

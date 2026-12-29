@@ -468,4 +468,46 @@ object SerenadeIcons {
             }
         }
     }
+
+    /** text.alignleft — crisp monoline stacked text blocks icon. */
+    val TextBlocks: ImageVector by lazy {
+        symbol("text_blocks") {
+            stroke(width = 1.85f) {
+                moveTo(4.5f, 6.2f)
+                lineTo(19.5f, 6.2f)
+                moveTo(4.5f, 10.2f)
+                lineTo(15.0f, 10.2f)
+                moveTo(4.5f, 14.2f)
+                lineTo(19.5f, 14.2f)
+                moveTo(4.5f, 18.2f)
+                lineTo(12.2f, 18.2f)
+            }
+        }
+    }
+
+    /** doc.arrow.down — minimal save-to-file icon. */
+    val SaveFile: ImageVector by lazy {
+        symbol("save_file") {
+            stroke(width = 1.8f) {
+                moveTo(7.2f, 4.0f)
+                lineTo(13.6f, 4.0f)
+                lineTo(18.0f, 8.4f)
+                lineTo(18.0f, 18.2f)
+                arcTo(1.8f, 1.8f, 0f, false, true, 16.2f, 20.0f)
+                lineTo(7.2f, 20.0f)
+                arcTo(1.8f, 1.8f, 0f, false, true, 5.4f, 18.2f)
+                lineTo(5.4f, 5.8f)
+                arcTo(1.8f, 1.8f, 0f, false, true, 7.2f, 4.0f)
+                close()
+                moveTo(13.4f, 4.0f)
+                lineTo(13.4f, 8.6f)
+                lineTo(18.0f, 8.6f)
+                moveTo(11.7f, 11.2f)
+                lineTo(11.7f, 16.4f)
+                moveTo(9.4f, 14.1f)
+                lineTo(11.7f, 16.4f)
+                lineTo(14.0f, 14.1f)
+            }
+        }
+    }
 }

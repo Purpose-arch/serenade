@@ -55,7 +55,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import dev.purpose.serenade.BuildConfig
-import dev.purpose.serenade.adblock.FilterUpdateWorker
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.SereneGlassToastHost
 import dev.purpose.serenade.design.theme.LocalSerenePalette
@@ -70,10 +69,14 @@ import dev.purpose.serenade.ui.components.BottomOmniboxSheet
 import dev.purpose.serenade.ui.components.BrowserDialogsHost
 import dev.purpose.serenade.ui.components.CrashRecoveryOverlay
 import dev.purpose.serenade.ui.components.DepthStackTabSwitcher
+import dev.purpose.serenade.ui.components.DownloadProgressPillHost
 import dev.purpose.serenade.ui.components.DownloadsSheet
 import dev.purpose.serenade.ui.components.FlagsDebugScreen
 import dev.purpose.serenade.ui.components.HistorySheet
+import dev.purpose.serenade.ui.components.ImageContextMenu
+import dev.purpose.serenade.ui.components.InAppUpdateDialogHost
 import dev.purpose.serenade.ui.components.NewTabScreen
+import dev.purpose.serenade.ui.components.PageTextExtractorSheet
 import dev.purpose.serenade.ui.components.PrismMorphMenu
 import dev.purpose.serenade.ui.components.SerenadeWebViewHost
 import dev.purpose.serenade.ui.components.SettingsScreen
@@ -169,6 +172,7 @@ fun BrowserScreen(
         ActiveOverlay.BOOKMARKS,
         ActiveOverlay.HISTORY,
         ActiveOverlay.DOWNLOADS,
+        ActiveOverlay.TEXT_BLOCKS,
         ActiveOverlay.SETTINGS,
         ActiveOverlay.FLAGS,
         -> true
@@ -347,7 +351,7 @@ fun BrowserScreen(
                         if (!activeTab.isNewTab) {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("url", activeTab.url))
-                            viewModel.showToast("скопировано")
+                            viewModel.showToast("copied")
                         }
                     },
                     onSwipeTab = triggerCycleTab,
@@ -515,6 +519,7 @@ fun BrowserScreen(
                 viewModel.captureThumbnail(activeTab.id, wv)
                 viewModel.setOverlay(ActiveOverlay.TABS)
             },
+            onOpenTextBlocks = { viewModel.openTextBlocks() },
             onOpenBookmarks = { viewModel.setOverlay(ActiveOverlay.BOOKMARKS) },
             onOpenHistory = { viewModel.setOverlay(ActiveOverlay.HISTORY) },
             onOpenDownloads = { viewModel.setOverlay(ActiveOverlay.DOWNLOADS) },
@@ -591,6 +596,7 @@ fun BrowserScreen(
             ActiveOverlay.BOOKMARKS,
             ActiveOverlay.HISTORY,
             ActiveOverlay.DOWNLOADS,
+            ActiveOverlay.TEXT_BLOCKS,
             ActiveOverlay.SETTINGS,
             ActiveOverlay.FLAGS,
             -> state.overlay
@@ -631,6 +637,14 @@ fun BrowserScreen(
                     onDelete = { id -> scope.launch { viewModel.repository.deleteDownload(id) } },
                     onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
                 )
+                ActiveOverlay.TEXT_BLOCKS -> PageTextExtractorSheet(
+                    blocks = state.extractedTextBlocks,
+                    isLoading = state.isExtractingTextBlocks,
+                    onCopySelected = { text, count -> viewModel.copyTextToClipboard(text, "copied $count blocks") },
+                    onSaveSelected = { text, count -> viewModel.saveExtractedTextBlocks(text, count) },
+                    onCopySingle = { text -> viewModel.copyTextToClipboard(text, "copied") },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
                 ActiveOverlay.SETTINGS -> SettingsScreen(
                     settings = settings,
                     filterLists = filterLists,
@@ -638,10 +652,12 @@ fun BrowserScreen(
                     onUpdateSettings = { t -> viewModel.updateSettings(t) },
                     onToggleFilterList = { id, en -> scope.launch { viewModel.repository.setFilterListEnabled(id, en) } },
                     onAddCustomFilterList = { url -> scope.launch { viewModel.repository.addCustomFilterList("", url) } },
-                    onRefreshFiltersNow = { FilterUpdateWorker.triggerNow(context) },
+                    onRefreshFiltersNow = { viewModel.refreshFiltersNow() },
+                    isRefreshingFilters = state.isRefreshingFilters,
                     onToggleUserscript = { id, en -> scope.launch { viewModel.repository.setUserscriptEnabled(id, en) } },
                     onDeleteUserscript = { id -> scope.launch { viewModel.repository.deleteUserscript(id) } },
                     onCheckUpdates = { viewModel.checkForUpdates(BuildConfig.GITHUB_REPO_SLUG, BuildConfig.VERSION_NAME) },
+                    isCheckingUpdates = state.isCheckingUpdates,
                     onOpenFlags = { viewModel.setOverlay(ActiveOverlay.FLAGS) },
                     onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
                 )
@@ -660,12 +676,45 @@ fun BrowserScreen(
             permission = state.pendingPermission,
             jsDialog = state.pendingJsDialog,
             sslError = state.pendingSslError,
+            externalApp = state.pendingExternalApp,
             onClearPermission = { viewModel.setPermissionPrompt(null) },
             onClearJsDialog = { viewModel.setJsDialog(null) },
             onClearSslError = { viewModel.setSslError(null) },
+            onClearExternalApp = { viewModel.setExternalAppPrompt(null) },
         )
 
-        val toastLiftBottom = if (activeTab.isNewTab || settings.addressBarPosition == AddressBarPosition.BOTTOM || state.overlay == ActiveOverlay.TABS) 72.dp else 0.dp
+        ImageContextMenu(
+            imageUrl = state.pendingImageContextUrl,
+            onDismiss = { viewModel.dismissImageContextMenu() },
+            onShare = { url -> viewModel.shareImage(url) },
+            onCopy = { url -> viewModel.copyImage(url) },
+            onDownload = { url -> viewModel.downloadImage(url) },
+        )
+
+        InAppUpdateDialogHost(
+            updateState = state.updateState,
+            onStartDownload = { viewModel.startInAppUpdateDownload() },
+            onInstallReady = { viewModel.installReadyUpdate() },
+            onOpenReleasePage = { url ->
+                viewModel.dismissUpdateDialog()
+                viewModel.openNewTab(url)
+            },
+            onDismiss = { viewModel.dismissUpdateDialog() },
+        )
+
+        val activeDownloads = remember(downloads) {
+            downloads.filter { it.status == "downloading" || it.status == "queued" }
+        }
+        val baseLiftBottom = if (activeTab.isNewTab || settings.addressBarPosition == AddressBarPosition.BOTTOM || state.overlay == ActiveOverlay.TABS) 72.dp else 0.dp
+        DownloadProgressPillHost(
+            activeDownloads = activeDownloads,
+            onClick = { viewModel.setOverlay(ActiveOverlay.DOWNLOADS) },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = baseLiftBottom),
+        )
+
+        val toastLiftBottom = if (activeDownloads.isNotEmpty()) baseLiftBottom + 66.dp else baseLiftBottom
         SereneGlassToastHost(
             toast = state.toast,
             onDismiss = { viewModel.dismissToast() },

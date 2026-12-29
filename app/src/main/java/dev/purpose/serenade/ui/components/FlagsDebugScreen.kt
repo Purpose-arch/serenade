@@ -61,7 +61,7 @@ fun FlagsDebugScreen(
     ) {
         SereneIosNavBar(
             title = "serenade://flags",
-            backLabel = "настройки",
+            backLabel = "settings",
             onBack = onClose,
             showDivider = scrolled,
             backgroundColor = groupedBg,
@@ -80,9 +80,9 @@ fun FlagsDebugScreen(
                         SereneInsetDivider()
                         FlagValueRow("android api", caps.sdkInt.toString())
                         SereneInsetDivider()
-                        FlagValueRow("активных webview", "$liveWebViews / 4")
+                        FlagValueRow("active webviews", "$liveWebViews / 4")
                         SereneInsetDivider()
-                        SereneInsetRow(title = "фильтры", subtitle = statsJson)
+                        SereneInsetRow(title = "filters", subtitle = statsJson)
                     }
                 }
             }
@@ -108,7 +108,7 @@ fun FlagsDebugScreen(
 
             item {
                 Column {
-                    SereneSectionHeader("эксперименты")
+                    SereneSectionHeader("experiments")
                     SereneInsetGroupCard {
                         SereneInsetRow(
                             title = "back_forward_cache",
@@ -121,7 +121,7 @@ fun FlagsDebugScreen(
                         )
                         SereneInsetDivider()
                         SereneInsetRow(
-                            title = "предзагрузка",
+                            title = "prefetching",
                             trailing = {
                                 SereneGlassSwitch(
                                     checked = settings.prefetchEnabled,
