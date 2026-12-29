@@ -6,7 +6,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.purpose.serenade.adblock.CosmeticResources
-import org.json.JSONObject
+import org.json.JSONArray
 
 /**
  * Registers per-origin cosmetic CSS + uBO scriptlets via `DOCUMENT_START_SCRIPT`
@@ -26,19 +26,29 @@ class CosmeticScriptInstaller(
     private val entries = LinkedHashMap<String, InstalledEntry>(maxOrigins + 1, 0.75f, true)
 
     fun buildPayload(resources: CosmeticResources): String {
-        if (resources.hideSelectors.isEmpty() && resources.injectedScript.isBlank()) return ""
+        val validSelectors = resources.hideSelectors
+            .asSequence()
+            .filter { it.isNotBlank() && !it.contains('{') && !it.contains('}') }
+            .distinct()
+            .toList()
+        if (validSelectors.isEmpty() && resources.injectedScript.isBlank()) return ""
+
         return buildString {
-            if (resources.hideSelectors.isNotEmpty()) {
-                val css = resources.hideSelectors
-                    .asSequence()
-                    .filter { it.isNotBlank() && !it.contains('{') && !it.contains('}') }
-                    .joinToString(",")
-                if (css.isNotEmpty()) {
-                    val quotedCss = JSONObject.quote("$css{display:none!important;}")
-                    append("(function(){var s=document.getElementById('__serenade_cosmetic');if(!s){s=document.createElement('style');s.id='__serenade_cosmetic';(document.head||document.documentElement).appendChild(s);}s.textContent=")
-                    append(quotedCss)
-                    append(";})();\n")
-                }
+            if (validSelectors.isNotEmpty()) {
+                val jsonArray = JSONArray()
+                for (sel in validSelectors) jsonArray.put(sel)
+                // Insert rules in small chunks via CSSStyleSheet.insertRule() with per-selector
+                // fallback on error so one invalid/unsupported selector never drops the whole sheet.
+                append("(function(){try{var s=document.getElementById('__serenade_cosmetic');")
+                append("if(!s){s=document.createElement('style');s.id='__serenade_cosmetic';")
+                append("(document.head||document.documentElement).appendChild(s);}")
+                append("var sh=s.sheet;if(!sh)return;")
+                append("var list=")
+                append(jsonArray.toString())
+                append(";for(var i=0;i<list.length;i+=24){var ch=list.slice(i,i+24);")
+                append("try{sh.insertRule(ch.join(',')+'{display:none!important;}',sh.cssRules.length);}catch(_){")
+                append("for(var j=0;j<ch.length;j++){try{sh.insertRule(ch[j]+'{display:none!important;}',sh.cssRules.length);}catch(__){}}")
+                append("}}}catch(_){}})();\n")
             }
             if (resources.injectedScript.isNotBlank()) {
                 append(resources.injectedScript)

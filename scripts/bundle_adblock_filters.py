@@ -51,6 +51,7 @@ FILTER_LISTS = [
     ("13_adguard_mobile.txt", "https://filters.adtidy.org/extension/ublock/filters/11_optimized.txt", 10_000, 200),
     ("14_adguard_annoyances.txt", "https://filters.adtidy.org/extension/ublock/filters/14_optimized.txt", 50_000, 1_000),
     ("15_peter_lowe.txt", "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&mimetype=plaintext", 20_000, 1_000),
+    ("16_adguard_base.txt", "https://filters.adtidy.org/extension/ublock/filters/2_optimized.txt", 100_000, 5_000),
 ]
 
 
