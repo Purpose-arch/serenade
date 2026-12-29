@@ -26,6 +26,7 @@ class SerenadeWebViewClient(
     private val isHttpsOnlyEnabled: () -> Boolean,
     private val isBarAtBottom: () -> Boolean = { false },
     private val isDarkeningEnabled: () -> Boolean = { false },
+    private val coreScriptsInstalledAtStart: Boolean = false,
     private val onPageStartedCallback: (url: String) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String) -> Unit,
     private val onDominantColorSampled: (hexColor: String) -> Unit,
@@ -87,19 +88,8 @@ class SerenadeWebViewClient(
             return null
         }
 
-        // Disable algorithmic darkening when any interactive challenge/captcha iframe or script loads
-        // on the current page (Chromium AutoDark corrupts cross-origin Turnstile/captcha widgets).
-        if (HardenedWebSettings.isChallengeUri(uri)) {
-            if (!hasActiveChallenge) {
-                hasActiveChallenge = true
-                if (isDarkeningEnabled()) {
-                    view.post { HardenedWebSettings.applyDarkening(view, false) }
-                }
-            }
-            return null
-        }
         // Fast-path reuse of parsed Uri (avoids Uri.parse overhead on every page resource).
-        if (HardenedWebSettings.isAuthOrChallengeUri(uri)) {
+        if (HardenedWebSettings.isChallengeUri(uri) || HardenedWebSettings.isAuthOrChallengeUri(uri)) {
             return null
         }
         return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { uri.toString() })
@@ -172,7 +162,7 @@ class SerenadeWebViewClient(
         hasActiveChallenge = HardenedWebSettings.isAuthOrChallengeUrl(url)
         HardenedWebSettings.applyDarkening(
             webView = view,
-            enabled = if (hasActiveChallenge) false else isDarkeningEnabled(),
+            enabled = isDarkeningEnabled(),
         )
         onPageStartedCallback(url)
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
@@ -214,15 +204,13 @@ class SerenadeWebViewClient(
 
     private fun injectCoreScripts(view: WebView, url: String, isCommitVisible: Boolean) {
         if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return
-        // Single combined IPC call avoids 3x round-trip overhead per page load.
-        if (lastInjectedUrl != url) {
+        // When DOCUMENT_START_SCRIPT already registered the core scripts on this WebView,
+        // skip redundant per-navigation evaluateJavascript IPC.
+        if (!coreScriptsInstalledAtStart && lastInjectedUrl != url) {
             lastInjectedUrl = url
             if (combinedCoreJs.isNotBlank()) {
                 view.evaluateJavascript(combinedCoreJs, null)
             }
-        } else if (!isCommitVisible) {
-            // On onPageFinished, only re-kick the lightweight viewport sync guard if SPA mounted late.
-            view.evaluateJavascript("if(window.__serenadeScheduleViewportSync)window.__serenadeScheduleViewportSync();", null)
         }
 
         // Single cosmetic resources lookup (cached by AdblockManager, skipped if already applied for URL).

@@ -179,11 +179,12 @@ class SerenadeWebChromeClient(
         }
 
         val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-        val temp = WebView(view.context.applicationContext)
+        val temp = WebView(view.context)
         var handled = false
         val cleanupTemp: () -> Unit = {
             runCatching {
                 temp.stopLoading()
+                (temp.parent as? android.view.ViewGroup)?.removeView(temp)
                 temp.webViewClient = WebViewClient()
                 temp.destroy()
             }

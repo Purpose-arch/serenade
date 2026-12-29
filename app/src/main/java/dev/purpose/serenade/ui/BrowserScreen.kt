@@ -161,8 +161,9 @@ fun BrowserScreen(
     val activeIdx = spaceTabs.indexOfFirst { it.id == activeTab.id }.coerceAtLeast(0)
     val prevTab = if (tabCount > 1) spaceTabs[(activeIdx - 1 + tabCount) % tabCount] else null
     val nextTab = if (tabCount > 1) spaceTabs[(activeIdx + 1) % tabCount] else null
-    // Site dark mode automatically follows the app theme (Graphite = dark, Glass = light).
-    val darkeningActive = palette.isDark
+    // Keep forced algorithmic darkening off by default (matching Fulguris) so dark sites and
+    // embedded widgets (e.g. Cloudflare Turnstile) are never inverted by Chromium AutoDark.
+    val darkeningActive = false
 
     val isMainSheetOpen = when (state.overlay) {
         ActiveOverlay.BOOKMARKS,
@@ -389,7 +390,9 @@ fun BrowserScreen(
                         else -> null
                     }
                     if (previewTab != null && !reducedMotion) {
-                        val previewThumb = remember(previewTab.id, previewTab.url) { viewModel.getThumbnail(previewTab.id) }
+                        val previewThumb = remember(previewTab.id, previewTab.url, outgoingTab?.id) {
+                            viewModel.getThumbnail(previewTab.id)
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -438,28 +441,43 @@ fun BrowserScreen(
                             },
                     ) {
                         if (activeTab.isNewTab) {
-                        NewTabScreen(
-                            isPrivate = activeTab.isPrivate,
-                            favorites = bookmarks,
-                            onOpenFavorite = { url -> viewModel.navigateActive(url) },
-                            onRemoveFavorite = { url -> viewModel.removeBookmark(url, showFeedback = true) },
-                        )
-                    } else if (activeTab.isCrashed) {
-                        CrashRecoveryOverlay(
-                            onReload = { viewModel.navigateActive(activeTab.url) },
-                        )
-                    } else {
-                        SerenadeWebViewHost(
-                            viewModel = viewModel,
-                            activeTab = activeTab,
-                            darkeningActive = darkeningActive,
-                            blockThirdPartyCookies = settings.blockThirdPartyCookies,
-                            bfCacheEnabled = settings.bfCacheEnabled,
-                            onShowCustomView = onShowCustomView,
-                            onHideCustomView = onHideCustomView,
-                            onRequestFileChooser = onRequestFileChooser,
-                        )
-                    }
+                            NewTabScreen(
+                                isPrivate = activeTab.isPrivate,
+                                favorites = bookmarks,
+                                onOpenFavorite = { url -> viewModel.navigateActive(url) },
+                                onRemoveFavorite = { url -> viewModel.removeBookmark(url, showFeedback = true) },
+                            )
+                        } else if (activeTab.isCrashed) {
+                            CrashRecoveryOverlay(
+                                onReload = { viewModel.navigateActive(activeTab.url) },
+                            )
+                        } else {
+                            // Backing thumbnail prevents a 1-3 frame blank flash while a pooled WebView
+                            // resumes and paints its first surface frame during the slide animation.
+                            if (outgoingTab != null && !reducedMotion) {
+                                val incomingThumb = remember(activeTab.id, activeTab.url, outgoingTab?.id) {
+                                    viewModel.getThumbnail(activeTab.id)
+                                }
+                                if (incomingThumb != null) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = incomingThumb.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                            SerenadeWebViewHost(
+                                viewModel = viewModel,
+                                activeTab = activeTab,
+                                darkeningActive = darkeningActive,
+                                blockThirdPartyCookies = settings.blockThirdPartyCookies,
+                                bfCacheEnabled = settings.bfCacheEnabled,
+                                onShowCustomView = onShowCustomView,
+                                onHideCustomView = onHideCustomView,
+                                onRequestFileChooser = onRequestFileChooser,
+                            )
+                        }
                     }
                 }
 

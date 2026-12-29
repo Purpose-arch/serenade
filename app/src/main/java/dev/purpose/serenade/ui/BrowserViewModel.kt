@@ -608,15 +608,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 transform(current).also { after = it }
             }
             adblockManager.enabled = after.adblockEnabled
-            val darkNow = after.isDarkTheme
             _uiState.value.tabs.forEach { tab ->
                 webViewPool.getExisting(tab.id)?.let { wv ->
                     HardenedWebSettings.applyCookiePolicy(wv, after.blockThirdPartyCookies)
                     HardenedWebSettings.applyBfCache(wv, after.bfCacheEnabled)
-                    val hasChallenge = (wv.webViewClient as? dev.purpose.serenade.engine.SerenadeWebViewClient)?.hasActiveChallenge == true
-                    if (before.isDarkTheme != darkNow && !hasChallenge && !HardenedWebSettings.isAuthOrChallengeUrl(wv.url)) {
-                        HardenedWebSettings.applyDarkening(wv, darkNow)
-                    }
                 }
             }
         }

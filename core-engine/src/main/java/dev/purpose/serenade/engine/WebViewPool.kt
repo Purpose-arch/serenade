@@ -37,11 +37,14 @@ class WebViewPool(
     fun getOrCreate(
         tabId: String,
         isPrivate: Boolean,
+        initialContext: Context = appContext,
         configure: (WebView) -> Unit,
     ): WebView {
         pool[tabId]?.let { return it.webView }
 
-        val wrapper = MutableContextWrapper(appContext)
+        // Start with Activity context (like Fulguris/Lightning) so WebView initializes with real
+        // window/display metrics; detachFromActivity swaps baseContext back to appContext to avoid leaks.
+        val wrapper = MutableContextWrapper(initialContext)
         val webView = WebView(wrapper)
         if (isPrivate && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             runCatching {

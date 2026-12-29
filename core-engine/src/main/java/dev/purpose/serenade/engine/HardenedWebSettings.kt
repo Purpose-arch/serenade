@@ -4,18 +4,25 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.webkit.CustomHeader
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /**
- * Security-hardened WebSettings baseline per SERENADE_MASTER_SPEC Section 11.1.
- * Disables file/content access, mixed content, OEM Force Dark corruption, and
- * Google Safe Browsing (replaced by local phishing list in `core-adblock`).
+ * Hardened, production-grade WebView configuration combining:
+ * - Fulguris: profile-level X-Requested-With suppression, autofill/focus defaults,
+ *   setNeedInitialFocus(false), explicit opt-in darkening strategy.
+ * - Lightning-Browser: clean LAYER_TYPE_NONE rendering and mobile viewport defaults.
+ * - Serenade: strict file/content/mixed-content hardening and local phishing replacement.
  */
 object HardenedWebSettings {
+    private const val HEADER_REQUESTED_WITH = "X-Requested-With"
+
     @Volatile
     private var cachedMobileUserAgent: String? = null
 
@@ -27,6 +34,18 @@ object HardenedWebSettings {
         desktopMode: Boolean,
         bfCacheEnabled: Boolean,
     ) {
+        // View-level defaults aligned with Fulguris & Lightning-Browser
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        webView.isSaveEnabled = true
+        webView.isScrollbarFadingEnabled = true
+        webView.setNetworkAvailable(true)
+        webView.setLayerType(View.LAYER_TYPE_NONE, null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            webView.defaultFocusHighlightEnabled = false
+        }
+
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -42,11 +61,12 @@ object HardenedWebSettings {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setNeedInitialFocus(false)
         settings.setSupportZoom(true)
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
-        settings.useWideViewPort = true
-        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = desktopMode
+        settings.loadWithOverviewMode = desktopMode
         settings.textZoom = 100
         settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
         settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -62,10 +82,28 @@ object HardenedWebSettings {
             WebSettingsCompat.setSafeBrowsingEnabled(settings, false)
         }
 
+        applyProfileHeaders(webView)
         applyDarkening(webView, darkeningEnabled)
         applyBfCache(webView, bfCacheEnabled)
         applyDesktopMode(webView, desktopMode)
         applyCookiePolicy(webView, blockThirdPartyCookies)
+    }
+
+    /**
+     * Suppresses the `X-Requested-With: <packageName>` header that Android WebView injects
+     * into every HTTP request (navigations, XHR/fetch, iframes, Turnstile, OAuth).
+     * Mirrors Fulguris's profile-level CustomHeader approach so loadUrl(url, headers) is never
+     * needed and browser history stays clean.
+     */
+    fun applyProfileHeaders(webView: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.CUSTOM_REQUEST_HEADERS) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        ) {
+            runCatching {
+                val profile = WebViewCompat.getProfile(webView)
+                profile.addCustomHeader(CustomHeader(HEADER_REQUESTED_WITH, "", setOf("*")))
+            }
+        }
     }
 
     /**
@@ -94,6 +132,12 @@ object HardenedWebSettings {
         ) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, enabled)
             return
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
+            WebSettingsCompat.setForceDarkStrategy(
+                settings,
+                WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY,
+            )
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
             WebSettingsCompat.setForceDark(
@@ -138,13 +182,14 @@ object HardenedWebSettings {
             settings.loadWithOverviewMode = true
         } else {
             settings.userAgentString = resolveMobileUserAgent(webView.context)
+            settings.useWideViewPort = false
+            settings.loadWithOverviewMode = false
         }
     }
 
     /**
-     * Strictly matches interactive captcha / bot-challenge hosts and endpoints
-     * where Chromium algorithmic darkening corrupts rendering (Turnstile, reCAPTCHA,
-     * hCaptcha, Arkose/FunCaptcha). Excludes passive analytics scripts.
+     * Matches interactive captcha / bot-challenge hosts and endpoints so adblock never
+     * interferes with Turnstile, reCAPTCHA, hCaptcha, or Arkose/FunCaptcha.
      */
     fun isChallengeUri(uri: Uri?): Boolean {
         if (uri == null) return false
@@ -180,7 +225,6 @@ object HardenedWebSettings {
 
     fun isAuthOrChallengeUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        // Fast bail-out for the majority of regular asset URLs that cannot match auth/challenge rules.
         if (!url.contains("google", ignoreCase = true) &&
             !url.contains("cloudflare", ignoreCase = true) &&
             !url.contains("captcha", ignoreCase = true) &&
@@ -213,7 +257,6 @@ object HardenedWebSettings {
     private fun isAuthOrChallengeHostLower(lower: String): Boolean {
         if (lower.isEmpty()) return false
         if (CHALLENGE_SUFFIXES.any { lower == it || lower.endsWith(".$it") }) return true
-        // Fast check before running regex for regional Google Accounts redirects.
         if (lower.startsWith("accounts.google.") && GOOGLE_ACCOUNTS_REGEX.matches(lower)) return true
         return AUTH_SUFFIXES.any { suffix ->
             lower == suffix || lower.endsWith(".$suffix")

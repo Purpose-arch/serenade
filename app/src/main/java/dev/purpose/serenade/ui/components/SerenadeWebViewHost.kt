@@ -14,9 +14,12 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.engine.AuthTabLauncher
 import dev.purpose.serenade.engine.BrowserTab
+import dev.purpose.serenade.engine.EngineBootstrap
 import dev.purpose.serenade.engine.HardenedWebSettings
 import dev.purpose.serenade.engine.SerenadeWebChromeClient
 import dev.purpose.serenade.engine.SerenadeWebViewClient
@@ -37,6 +40,7 @@ fun SerenadeWebViewHost(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val effectiveDarkening = activeTab.darkModeOverride ?: darkeningActive
 
     key(activeTab.id, activeTab.crashCount) {
         AndroidView(
@@ -45,10 +49,11 @@ fun SerenadeWebViewHost(
                 val wv = viewModel.webViewPool.getOrCreate(
                     tabId = activeTab.id,
                     isPrivate = activeTab.isPrivate,
+                    initialContext = activity ?: context,
                 ) { webView ->
                     HardenedWebSettings.apply(
                         webView = webView,
-                        darkeningEnabled = darkeningActive,
+                        darkeningEnabled = effectiveDarkening,
                         blockThirdPartyCookies = blockThirdPartyCookies || activeTab.isPrivate,
                         desktopMode = activeTab.isDesktopMode,
                         bfCacheEnabled = bfCacheEnabled,
@@ -56,6 +61,9 @@ fun SerenadeWebViewHost(
                     if (activeTab.isPrivate) {
                         HardenedWebSettings.applyPrivateHardening(webView)
                     }
+                    // Register core helper scripts once at document-start when supported, avoiding
+                    // per-navigation evaluateJavascript IPC races.
+                    val coreScriptsInstalledAtStart = installCoreDocumentStartScripts(context, webView)
                     UserscriptInjector.installDocumentStartPolyfill(
                         context = context,
                         webView = webView,
@@ -116,8 +124,12 @@ fun SerenadeWebViewHost(
                             viewModel.settings.value.addressBarPosition == AddressBarPosition.BOTTOM
                         },
                         isDarkeningEnabled = {
-                            viewModel.settings.value.isDarkTheme
+                            viewModel.uiState.value.tabs
+                                .firstOrNull { it.id == activeTab.id }
+                                ?.darkModeOverride
+                                ?: false
                         },
+                        coreScriptsInstalledAtStart = coreScriptsInstalledAtStart,
                         onPageStartedCallback = { u -> viewModel.onPageStarted(activeTab.id, u) },
                         onPageFinishedCallback = { u, t ->
                             viewModel.onPageFinished(activeTab.id, u, t)
@@ -184,18 +196,39 @@ fun SerenadeWebViewHost(
                     viewModel.webViewPool.attachToActivity(activeTab.id, activity)
                 }
                 (wv.parent as? ViewGroup)?.removeView(wv)
-                if (activeTab.url.startsWith("http://", ignoreCase = true) ||
-                    activeTab.url.startsWith("https://", ignoreCase = true)
-                ) {
-                    wv.post {
-                        wv.evaluateJavascript(
-                            "if(window.__serenadeScheduleViewportSync)window.__serenadeScheduleViewportSync();",
-                            null,
-                        )
-                    }
-                }
+                wv.layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
                 wv
+            },
+            onRelease = {
+                // Swap MutableContextWrapper back to appContext and pause non-media tabs
+                // cleanly when leaving composition (tab switch, NewTab, navigation).
+                viewModel.webViewPool.detachFromActivity(
+                    tabId = activeTab.id,
+                    keepAliveForMedia = activeTab.isAudioPlaying,
+                )
             },
         )
     }
+}
+
+private fun installCoreDocumentStartScripts(
+    context: android.content.Context,
+    webView: android.webkit.WebView,
+): Boolean {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
+    val color = EngineBootstrap.loadJsAsset(context, "dominant_color.js")
+    val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
+    val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
+    val combined = buildString(color.length + spa.length + blob.length + 16) {
+        if (color.isNotBlank()) { append(color); append('\n') }
+        if (spa.isNotBlank()) { append(spa); append('\n') }
+        if (blob.isNotBlank()) { append(blob); append('\n') }
+    }
+    if (combined.isBlank()) return false
+    return runCatching {
+        WebViewCompat.addDocumentStartJavaScript(webView, combined, setOf("*"))
+    }.isSuccess
 }
