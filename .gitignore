@@ -50,8 +50,10 @@ WEBVIEW159_VIEWPORT_FIX.md
 .gemini/
 .claude/
 
-# Bundled downloaded filter snapshots (optional local cache)
+# Bundled downloaded filter snapshots (generated at build time)
 .cache/
+core-adblock/src/main/assets/adblock/*
+!core-adblock/src/main/assets/adblock/resources.json
 qa_logs/
 catch_crashes.sh
 

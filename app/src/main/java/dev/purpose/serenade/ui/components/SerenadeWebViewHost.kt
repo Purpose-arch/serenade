@@ -115,6 +115,16 @@ fun SerenadeWebViewHost(
                         },
                         "SerenadePageBridge",
                     )
+                    webView.addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun shouldBlockWebSocket(wsUrl: String, pageUrl: String): Boolean {
+                                if (HardenedWebSettings.isAuthOrChallengeUrl(pageUrl)) return false
+                                return viewModel.adblockManager.shouldBlockWebSocket(wsUrl, pageUrl)
+                            }
+                        },
+                        "SerenadeShieldBridge",
+                    )
                     webView.webViewClient = SerenadeWebViewClient(
                         context = context,
                         tabId = activeTab.id,
@@ -219,10 +229,12 @@ private fun installCoreDocumentStartScripts(
     webView: android.webkit.WebView,
 ): Boolean {
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
+    val shield = EngineBootstrap.loadJsAsset(context, "privacy_shield.js")
     val color = EngineBootstrap.loadJsAsset(context, "dominant_color.js")
     val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
     val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
-    val combined = buildString(color.length + spa.length + blob.length + 16) {
+    val combined = buildString(shield.length + color.length + spa.length + blob.length + 24) {
+        if (shield.isNotBlank()) { append(shield); append('\n') }
         if (color.isNotBlank()) { append(color); append('\n') }
         if (spa.isNotBlank()) { append(spa); append('\n') }
         if (blob.isNotBlank()) { append(blob); append('\n') }

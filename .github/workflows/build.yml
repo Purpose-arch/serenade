@@ -50,12 +50,15 @@ jobs:
       - name: Build adblock-jni (arm64-v8a, 16 KB aligned)
         working-directory: rust/adblock-jni
         run: |
-          cargo ndk -t arm64-v8a --platform 24 \
+          cargo ndk --lib -t arm64-v8a --platform 24 \
             -o ../../core-adblock/src/main/jniLibs \
             build --release
 
       - name: Verify 16 KB ELF alignment on libadblock_jni.so
         run: python3 scripts/check_16kb_alignment.py core-adblock/src/main/jniLibs/arm64-v8a/libadblock_jni.so
+
+      - name: Download & precompile bundled adblock filters (fail on error)
+        run: python3 scripts/bundle_adblock_filters.py
 
       - name: Enforce 800-line Kotlin file limit
         run: |
@@ -73,11 +76,12 @@ jobs:
         if: "!startsWith(github.ref, 'refs/tags/v')"
         run: ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Verify 16 KB ELF alignment on Debug APK
+      - name: Verify 16 KB ELF alignment & bundled adblock on Debug APK
         if: "!startsWith(github.ref, 'refs/tags/v')"
         run: |
           APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
           python3 scripts/check_16kb_alignment.py "$APK"
+          python3 scripts/verify_apk_adblock.py "$APK"
 
       - name: Upload Debug APK artifact
         if: "!startsWith(github.ref, 'refs/tags/v')"
@@ -114,6 +118,7 @@ jobs:
             exit 1
           fi
           python3 scripts/check_16kb_alignment.py "$APK"
+          python3 scripts/verify_apk_adblock.py "$APK"
           TAG="${GITHUB_REF_NAME:-dev}"
           OUT_NAME="serenade-${TAG}-arm64-v8a.apk"
           cp "$APK" "dist/${OUT_NAME}"

@@ -13,7 +13,10 @@ import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -25,22 +28,42 @@ data class CosmeticResources(
     val generichide: Boolean = false,
 )
 
+@Serializable
+private data class BundleMeta(
+    val sha256: String = "",
+    @SerialName("resources_sha256") val resourcesSha256: String = "",
+)
+
+/**
+ * Throws IOException on read so Chromium aborts blocked subresources (ERR_FAILED),
+ * causing fetch(..., { mode: 'no-cors' }), <script>, <img>, and XHR to reject cleanly
+ * just like Brave/uBlock Origin's ERR_BLOCKED_BY_CLIENT.
+ */
+private class BlockedInputStream : InputStream() {
+    override fun read(): Int = throw IOException("ERR_BLOCKED_BY_CLIENT")
+    override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("ERR_BLOCKED_BY_CLIENT")
+}
+
 /**
  * 100% silent 4-layer adblocker powered by `brave/adblock-rust`:
- * 1. `shouldInterceptRequest` (network blocking & redirects)
+ * 1. `shouldInterceptRequest` (network blocking & `data:` redirects)
  * 2. `ServiceWorkerControllerCompat` (Service Worker requests)
- * 3. Cosmetic CSS injection in `WORLD_ISOLATED`
- * 4. uBO scriptlets & redirects via `resource-assembler` in `WORLD_ISOLATED`
+ * 3. Cosmetic CSS injection (pre-warmed + per-origin `DOCUMENT_START_SCRIPT` when available)
+ * 4. uBO scriptlets & redirects via `resources.json` (`resource-assembler`)
  *
- * ZERO counters, shields, or badges are ever exposed on the address bar.
+ * Pre-compiled `assets/adblock/engine.dat` and `assets/adblock/resources.json` are seeded
+ * atomically on first launch (and upgraded whenever a newer APK ships a fresh snapshot).
  */
 class AdblockManager(context: Context) {
     private val appContext = context.applicationContext
-    private val snapshotFile = File(appContext.filesDir, "adblock/engine.dat")
+    private val snapshotDir = File(appContext.filesDir, "adblock")
+    private val snapshotFile = File(snapshotDir, "engine.dat")
+    private val resourcesFile = File(snapshotDir, "resources.json")
+    private val bundledHashFile = File(snapshotDir, "bundled_sha256.txt")
     private val initialized = AtomicBoolean(false)
     private val json = Json { ignoreUnknownKeys = true }
     private val debugLog = (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-    private val cosmeticCache = LruCache<String, CosmeticResources>(64)
+    private val cosmeticCache = LruCache<String, CosmeticResources>(96)
 
     @Volatile
     var enabled: Boolean = true
@@ -58,30 +81,126 @@ class AdblockManager(context: Context) {
 
     private val emptyBytes = ByteArray(0)
 
+    @Volatile
+    private var lastObservedRevision: Long = snapshotRevision.get()
+
     fun snapshotPath(): String = snapshotFile.absolutePath
+
+    fun readResourcesJson(): String? = readResourcesJsonFromDisk(resourcesFile)
 
     fun invalidateCaches() {
         cosmeticCache.evictAll()
+    }
+
+    private fun syncSnapshotIfUpdated() {
+        val rev = snapshotRevision.get()
+        if (rev != lastObservedRevision) {
+            lastObservedRevision = rev
+            cosmeticCache.evictAll()
+            initialized.set(AdblockNativeBridge.isLibraryLoaded && snapshotFile.exists() && snapshotFile.length() > 0L)
+        } else if (!initialized.get() && AdblockNativeBridge.isLibraryLoaded && snapshotFile.exists() && snapshotFile.length() > 0L) {
+            initialize()
+        }
+    }
+
+    private fun seedAssetAtomically(assetPath: String, target: File, tmpName: String): Boolean {
+        val tmpFile = File(snapshotDir, tmpName)
+        return runCatching {
+            appContext.assets.open(assetPath).use { input ->
+                tmpFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                    output.fd.sync()
+                }
+            }
+            if (tmpFile.length() == 0L) error("bundled $assetPath is empty")
+            if (!tmpFile.renameTo(target)) {
+                tmpFile.copyTo(target, overwrite = true)
+                tmpFile.delete()
+            }
+            true
+        }.onFailure { err ->
+            Log.e(TAG, "Failed seeding bundled $assetPath: ${err.message}")
+            runCatching { tmpFile.delete() }
+        }.getOrDefault(false)
+    }
+
+    private fun seedBundledSnapshotIfNeeded(force: Boolean = false): Boolean {
+        val meta = runCatching {
+            appContext.assets.open(BUNDLED_META_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.mapCatching { json.decodeFromString<BundleMeta>(it) }
+            .getOrDefault(BundleMeta())
+
+        val combinedMarker = if (meta.sha256.isNotEmpty() || meta.resourcesSha256.isNotEmpty()) {
+            "${meta.sha256}:${meta.resourcesSha256}"
+        } else {
+            ""
+        }
+
+        val savedMarker = if (bundledHashFile.isFile) {
+            runCatching { bundledHashFile.readText(Charsets.UTF_8).trim() }.getOrDefault("")
+        } else {
+            ""
+        }
+
+        val engineMissing = !snapshotFile.exists() || snapshotFile.length() == 0L
+        val resourcesMissing = !resourcesFile.exists() || resourcesFile.length() == 0L
+        val hashChanged = combinedMarker.isNotEmpty() && combinedMarker != savedMarker
+
+        if (!force && !engineMissing && !resourcesMissing && !hashChanged) return false
+
+        snapshotDir.mkdirs()
+        var seededAny = false
+        if (force || engineMissing || hashChanged) {
+            seededAny = seedAssetAtomically(BUNDLED_ENGINE_ASSET, snapshotFile, "engine.dat.seed.tmp") || seededAny
+        }
+        if (force || resourcesMissing || hashChanged) {
+            // resources.json may be optional in older dev builds; warn cleanly without blocking engine init.
+            runCatching {
+                appContext.assets.open(BUNDLED_RESOURCES_ASSET).close()
+                seedAssetAtomically(BUNDLED_RESOURCES_ASSET, resourcesFile, "resources.json.seed.tmp")
+            }.onSuccess { copied ->
+                if (copied) seededAny = true
+            }.onFailure {
+                if (debugLog) Log.w(TAG, "Bundled $BUNDLED_RESOURCES_ASSET not present")
+            }
+        }
+        if (seededAny && combinedMarker.isNotEmpty()) {
+            runCatching { bundledHashFile.writeText(combinedMarker, Charsets.UTF_8) }
+        }
+        return seededAny
     }
 
     @Synchronized
     fun initialize(): Boolean {
         if (initialized.get()) return true
         if (!AdblockNativeBridge.isLibraryLoaded) return false
-        val ok = if (snapshotFile.exists() && snapshotFile.length() > 0L) {
-            runCatching {
-                AdblockNativeBridge.nativeInitFromSnapshot(snapshotFile.absolutePath)
-            }.onFailure { err ->
-                Log.e(TAG, "Failed to init snapshot: ${err.message}")
-            }.getOrDefault(false)
-        } else {
-            false
+
+        // Ensure bundled snapshot & resources.json are seeded on fresh install or upgraded on new APK version.
+        seedBundledSnapshotIfNeeded(force = false)
+
+        var ok = tryInitSnapshot()
+        if (!ok) {
+            // Existing on-disk snapshot may be corrupt or from an older engine format — fall back to bundled asset.
+            if (seedBundledSnapshotIfNeeded(force = true)) {
+                ok = tryInitSnapshot()
+            }
         }
         if (ok) {
             cosmeticCache.evictAll()
+            lastObservedRevision = snapshotRevision.get()
             initialized.set(true)
         }
         return ok
+    }
+
+    private fun tryInitSnapshot(): Boolean {
+        if (!snapshotFile.exists() || snapshotFile.length() == 0L) return false
+        val resourcesJson = readResourcesJson()
+        return runCatching {
+            AdblockNativeBridge.nativeInitFromSnapshot(snapshotFile.absolutePath, resourcesJson)
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to init snapshot: ${err.message}")
+        }.getOrDefault(false)
     }
 
     fun installServiceWorkerInterceptor() {
@@ -111,13 +230,43 @@ class AdblockManager(context: Context) {
         return localPhishingDomains.any { h == it || h.endsWith(".$it") }
     }
 
+    /**
+     * Evaluates a WebSocket URL (`ws://` or `wss://`) against the Rust engine using
+     * the `"websocket"` request type so `$websocket` rules work even though Android
+     * WebView's `shouldInterceptRequest` never receives WebSocket handshakes.
+     */
+    fun shouldBlockWebSocket(wsUrl: String, sourceUrl: String): Boolean {
+        if (!enabled || !AdblockNativeBridge.isLibraryLoaded) return false
+        syncSnapshotIfUpdated()
+        if (!initialized.get()) return false
+        if (!wsUrl.startsWith("ws://", ignoreCase = true) && !wsUrl.startsWith("wss://", ignoreCase = true)) {
+            return false
+        }
+        val verdict = try {
+            AdblockNativeBridge.nativeShouldBlock(
+                url = wsUrl,
+                sourceUrl = sourceUrl,
+                requestType = "websocket",
+            )
+        } catch (err: Throwable) {
+            Log.w(TAG, "shouldBlockWebSocket failed: ${err.message}")
+            null
+        } ?: return false
+        val blocked = verdict == "__BLOCK__"
+        if (debugLog && blocked) {
+            Log.w(TAG, "BLOCK type=websocket url=$wsUrl source=$sourceUrl")
+        }
+        return blocked
+    }
+
     fun intercept(request: WebResourceRequest, sourceUrl: String): WebResourceResponse? {
-        if (!enabled || !initialized.get() || !AdblockNativeBridge.isLibraryLoaded) return null
+        if (!enabled || !AdblockNativeBridge.isLibraryLoaded) return null
+        syncSnapshotIfUpdated()
+        if (!initialized.get()) return null
         val url = request.url?.toString() ?: return null
         if (!isHttpUrl(url)) return null
 
-        // Never block non-GET requests (POST/PUT/PATCH/DELETE/OPTIONS) — returning a synthetic
-        // 204 without CORS headers breaks SPA chat/API fetches and streaming APIs.
+        // Never block non-GET requests (POST/PUT/PATCH/DELETE/OPTIONS).
         val method = request.method
         if (!method.isNullOrEmpty() && !method.equals("GET", ignoreCase = true) && !method.equals("HEAD", ignoreCase = true)) {
             return null
@@ -163,13 +312,13 @@ class AdblockManager(context: Context) {
                 }
                 WebResourceResponse(mime, "utf-8", 200, "OK", REDIRECT_HEADERS, ByteArrayInputStream(payload))
             }
-            type == "script" -> {
+            type == "main_frame" -> {
                 WebResourceResponse(
-                    "application/javascript",
+                    "text/plain",
                     "utf-8",
-                    200,
-                    "OK",
-                    SCRIPT_STUB_HEADERS,
+                    403,
+                    "Forbidden",
+                    BLOCKED_HEADERS,
                     ByteArrayInputStream(emptyBytes),
                 )
             }
@@ -177,17 +326,19 @@ class AdblockManager(context: Context) {
                 WebResourceResponse(
                     "text/plain",
                     "utf-8",
-                    204,
-                    "No Content",
-                    NO_CONTENT_HEADERS,
-                    ByteArrayInputStream(emptyBytes),
+                    403,
+                    "Forbidden",
+                    BLOCKED_HEADERS,
+                    BlockedInputStream(),
                 )
             }
         }
     }
 
     fun getCosmeticResources(url: String): CosmeticResources {
-        if (!enabled || !initialized.get() || !AdblockNativeBridge.isLibraryLoaded) return CosmeticResources()
+        if (!enabled || !AdblockNativeBridge.isLibraryLoaded) return CosmeticResources()
+        syncSnapshotIfUpdated()
+        if (!initialized.get()) return CosmeticResources()
         if (!isHttpUrl(url)) return CosmeticResources()
         val cacheKey = url.substringBefore('#')
         cosmeticCache.get(cacheKey)?.let { return it }
@@ -235,12 +386,26 @@ class AdblockManager(context: Context) {
 
     companion object {
         private const val TAG = "serenade.adblock"
-        private val SCRIPT_STUB_HEADERS = mapOf(
-            "Access-Control-Allow-Origin" to "*",
-            "Cache-Control" to "public, max-age=3600",
-        )
-        private val NO_CONTENT_HEADERS = mapOf(
-            "Access-Control-Allow-Origin" to "*",
+        private const val BUNDLED_ENGINE_ASSET = "adblock/engine.dat"
+        internal const val BUNDLED_RESOURCES_ASSET = "adblock/resources.json"
+        private const val BUNDLED_META_ASSET = "adblock/bundle_meta.json"
+        private const val MAX_RESOURCES_BYTES = 16L * 1024L * 1024L
+        private val snapshotRevision = AtomicLong(0L)
+
+        fun notifySnapshotUpdated() {
+            snapshotRevision.incrementAndGet()
+        }
+
+        internal fun readResourcesJsonFromDisk(file: File): String? {
+            if (!file.isFile || file.length() == 0L || file.length() > MAX_RESOURCES_BYTES) {
+                return null
+            }
+            return runCatching { file.readText(Charsets.UTF_8) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        }
+
+        private val BLOCKED_HEADERS = mapOf(
             "Cache-Control" to "no-store",
         )
         private val REDIRECT_HEADERS = mapOf(

@@ -20,7 +20,8 @@ import okhttp3.Request
 
 /**
  * Downloads enabled default & custom filter lists, compiles them atomically into
- * `engine.dat.tmp` -> `engine.dat`, and hot-swaps the active Rust engine.
+ * `engine.dat.tmp` -> `engine.dat` (preserving `resources.json` scriptlets & redirects),
+ * and hot-swaps the active Rust engine.
  */
 class FilterUpdateWorker(
     appContext: Context,
@@ -98,10 +99,12 @@ class FilterUpdateWorker(
         val staleTmp = File(snapshotDir, "engine.dat.tmp")
         if (staleTmp.exists()) runCatching { staleTmp.delete() }
 
+        val resourcesJson = loadResourcesJson(snapshotDir)
+
         if (AdblockNativeBridge.isLibraryLoaded) {
             val ok = AdblockNativeBridge.nativeCompileAndSave(
                 rawLists = downloaded.toTypedArray(),
-                resourcesJson = null,
+                resourcesJson = resourcesJson,
                 outPath = snapshotFile.absolutePath,
             )
             if (!ok) {
@@ -110,12 +113,23 @@ class FilterUpdateWorker(
             }
         }
 
-        // Persist rule counts only after snapshot compilation succeeds.
+        // Persist rule counts and notify live AdblockManager instances after snapshot compilation succeeds.
+        AdblockManager.notifySnapshotUpdated()
         for ((listId, ruleCount) in pendingMeta) {
             runCatching { repo.updateFilterListMeta(listId, ruleCount) }
         }
         repo.prefs.update { it.copy(lastFilterUpdateAt = System.currentTimeMillis()) }
         Result.success()
+    }
+
+    private fun loadResourcesJson(snapshotDir: File): String? {
+        val localFile = File(snapshotDir, "resources.json")
+        AdblockManager.readResourcesJsonFromDisk(localFile)?.let { return it }
+        return runCatching {
+            applicationContext.assets.open(AdblockManager.BUNDLED_RESOURCES_ASSET)
+                .bufferedReader(Charsets.UTF_8)
+                .use { it.readText() }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     companion object {

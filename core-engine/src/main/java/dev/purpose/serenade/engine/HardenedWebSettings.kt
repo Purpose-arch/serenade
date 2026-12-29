@@ -22,6 +22,8 @@ import androidx.webkit.WebViewFeature
  */
 object HardenedWebSettings {
     private const val HEADER_REQUESTED_WITH = "X-Requested-With"
+    private const val HEADER_SEC_GPC = "Sec-GPC"
+    private const val HEADER_DNT = "DNT"
 
     @Volatile
     private var cachedMobileUserAgent: String? = null
@@ -90,8 +92,8 @@ object HardenedWebSettings {
     }
 
     /**
-     * Suppresses the `X-Requested-With: <packageName>` header that Android WebView injects
-     * into every HTTP request (navigations, XHR/fetch, iframes, Turnstile, OAuth).
+     * Suppresses the `X-Requested-With: <packageName>` header and sends standard
+     * privacy signals (`Sec-GPC: 1`, `DNT: 1`) at the WebView profile level.
      * Mirrors Fulguris's profile-level CustomHeader approach so loadUrl(url, headers) is never
      * needed and browser history stays clean.
      */
@@ -102,6 +104,8 @@ object HardenedWebSettings {
             runCatching {
                 val profile = WebViewCompat.getProfile(webView)
                 profile.addCustomHeader(CustomHeader(HEADER_REQUESTED_WITH, "", setOf("*")))
+                profile.addCustomHeader(CustomHeader(HEADER_SEC_GPC, "1", setOf("*")))
+                profile.addCustomHeader(CustomHeader(HEADER_DNT, "1", setOf("*")))
             }
         }
     }
@@ -279,7 +283,6 @@ object HardenedWebSettings {
     )
 
     private val AUTH_SUFFIXES = arrayOf(
-        "static.cloudflareinsights.com",
         "accounts.google.com",
         "apis.google.com",
         "oauth2.googleapis.com",

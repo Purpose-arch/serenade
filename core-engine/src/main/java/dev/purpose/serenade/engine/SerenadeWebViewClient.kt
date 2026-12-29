@@ -17,7 +17,6 @@ import android.webkit.WebViewClient
 import dev.purpose.serenade.adblock.AdblockManager
 import dev.purpose.serenade.data.search.SearchResolver
 import java.io.ByteArrayInputStream
-import org.json.JSONObject
 
 class SerenadeWebViewClient(
     private val context: Context,
@@ -49,12 +48,18 @@ class SerenadeWebViewClient(
     private var lastUpgradedHttpUrl: String? = null
     private var lastSslOrigin: String? = null
     private var pendingSampleRunnable: Runnable? = null
+    private val cosmeticInstaller = CosmeticScriptInstaller()
 
     private val combinedCoreJs: String by lazy {
+        val shield = EngineBootstrap.loadJsAsset(context, "privacy_shield.js")
         val color = EngineBootstrap.loadJsAsset(context, "dominant_color.js")
         val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
         val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
-        buildString(color.length + spa.length + blob.length + 16) {
+        buildString(shield.length + color.length + spa.length + blob.length + 24) {
+            if (shield.isNotBlank()) {
+                append(shield)
+                append('\n')
+            }
             if (color.isNotBlank()) {
                 append(color)
                 append('\n')
@@ -92,6 +97,16 @@ class SerenadeWebViewClient(
         if (HardenedWebSettings.isChallengeUri(uri) || HardenedWebSettings.isAuthOrChallengeUri(uri)) {
             return null
         }
+
+        // Pre-warm cosmetic CSS & scriptlets on WebView's IO thread before the document commits
+        // so onPageStarted / onPageCommitVisible have a warm cache hit with zero UI-thread stall.
+        if (request.isForMainFrame) {
+            val mainUrl = uri.toString()
+            if (mainUrl.startsWith("https://", ignoreCase = true) || mainUrl.startsWith("http://", ignoreCase = true)) {
+                adblockManager.getCosmeticResources(mainUrl)
+            }
+        }
+
         return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { uri.toString() })
     }
 
@@ -164,6 +179,17 @@ class SerenadeWebViewClient(
             webView = view,
             enabled = isDarkeningEnabled(),
         )
+        // Register per-origin document-start cosmetic script early using the cache
+        // pre-warmed in shouldInterceptRequest(main_frame). Do not evaluateJavascript
+        // here because `onPageStarted` can still execute against the previous document;
+        // `onPageCommitVisible` guarantees injection onto the newly committed DOM.
+        if (!hasActiveChallenge && isHttpUrl(url)) {
+            val resources = adblockManager.getCosmeticResources(url)
+            val payload = cosmeticInstaller.buildPayload(resources)
+            if (payload.isNotEmpty()) {
+                cosmeticInstaller.installForOrigin(view, url, payload)
+            }
+        }
         onPageStartedCallback(url)
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
     }
@@ -176,7 +202,7 @@ class SerenadeWebViewClient(
 
     override fun onPageCommitVisible(view: WebView, url: String) {
         currentPageUrl = url
-        injectCoreScripts(view, url, isCommitVisible = true)
+        injectCoreScripts(view, url)
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
         pendingSampleRunnable?.let { view.removeCallbacks(it) }
         val r = Runnable {
@@ -190,7 +216,7 @@ class SerenadeWebViewClient(
     override fun onPageFinished(view: WebView, url: String) {
         currentPageUrl = url
         if (url != "about:blank") {
-            injectCoreScripts(view, url, isCommitVisible = false)
+            injectCoreScripts(view, url)
             sampleEdgeColor(view)
         }
         if (HardenedWebSettings.isAuthOrChallengeUrl(url)) {
@@ -202,8 +228,8 @@ class SerenadeWebViewClient(
         }
     }
 
-    private fun injectCoreScripts(view: WebView, url: String, isCommitVisible: Boolean) {
-        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return
+    private fun injectCoreScripts(view: WebView, url: String) {
+        if (!isHttpUrl(url)) return
         // When DOCUMENT_START_SCRIPT already registered the core scripts on this WebView,
         // skip redundant per-navigation evaluateJavascript IPC.
         if (!coreScriptsInstalledAtStart && lastInjectedUrl != url) {
@@ -217,26 +243,10 @@ class SerenadeWebViewClient(
         if (lastCosmeticUrl != url && !HardenedWebSettings.isAuthOrChallengeUrl(url)) {
             lastCosmeticUrl = url
             val resources = adblockManager.getCosmeticResources(url)
-            if (resources.hideSelectors.isNotEmpty() || resources.injectedScript.isNotBlank()) {
-                val sb = StringBuilder()
-                if (resources.hideSelectors.isNotEmpty()) {
-                    val css = resources.hideSelectors
-                        .asSequence()
-                        .filter { it.isNotBlank() && !it.contains('{') && !it.contains('}') }
-                        .joinToString(",")
-                    if (css.isNotEmpty()) {
-                        val quotedCss = JSONObject.quote("$css{display:none!important;}")
-                        sb.append("(function(){var s=document.getElementById('__serenade_cosmetic');if(!s){s=document.createElement('style');s.id='__serenade_cosmetic';(document.head||document.documentElement).appendChild(s);}s.textContent=")
-                        sb.append(quotedCss)
-                        sb.append(";})();\n")
-                    }
-                }
-                if (resources.injectedScript.isNotBlank()) {
-                    sb.append(resources.injectedScript)
-                }
-                if (sb.isNotEmpty()) {
-                    view.evaluateJavascript(sb.toString(), null)
-                }
+            val payload = cosmeticInstaller.buildPayload(resources)
+            if (payload.isNotEmpty()) {
+                cosmeticInstaller.installForOrigin(view, url, payload)
+                view.evaluateJavascript(payload, null)
             }
         }
     }
@@ -244,11 +254,7 @@ class SerenadeWebViewClient(
     fun sampleTopColor(view: WebView) = sampleEdgeColor(view)
 
     fun sampleEdgeColor(view: WebView) {
-        if (!currentPageUrl.startsWith("http://", ignoreCase = true) &&
-            !currentPageUrl.startsWith("https://", ignoreCase = true)
-        ) {
-            return
-        }
+        if (!isHttpUrl(currentPageUrl)) return
         val edge = if (isBarAtBottom()) "bottom" else "top"
         view.evaluateJavascript(
             "(function(){window.__serenadeBarEdge='$edge';return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
@@ -300,6 +306,13 @@ class SerenadeWebViewClient(
         error: SslError,
     ) {
         val origin = error.url ?: view.url.orEmpty()
+        // Never spam interactive SSL modals for broken third-party subresources (trackers/favicons).
+        val errorHost = SearchResolver.extractHost(origin).orEmpty()
+        val pageHost = SearchResolver.extractHost(currentPageUrl.ifBlank { view.url.orEmpty() }).orEmpty()
+        if (errorHost.isNotEmpty() && pageHost.isNotEmpty() && errorHost != pageHost) {
+            handler.cancel()
+            return
+        }
         if (origin.isNotBlank() && origin == lastSslOrigin) {
             handler.cancel()
             return
@@ -334,11 +347,15 @@ class SerenadeWebViewClient(
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         pendingSampleRunnable?.let { view.removeCallbacks(it) }
         pendingSampleRunnable = null
+        cosmeticInstaller.clear()
         val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail.didCrash() else true
         Log.e(TAG, "Render process gone for tab=$tabId crashed=$crashed")
         onRenderCrash(tabId)
         return true
     }
+
+    private fun isHttpUrl(url: String): Boolean =
+        url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
 
     companion object {
         private const val TAG = "serenade.wvc"

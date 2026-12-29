@@ -34,6 +34,9 @@ struct EngineStats {
 }
 
 fn read_jstring(env: &mut JNIEnv, input: &JString) -> Option<String> {
+    if input.is_null() {
+        return None;
+    }
     env.get_string(input).ok().map(|s| s.into())
 }
 
@@ -43,17 +46,35 @@ fn to_jstring(env: &mut JNIEnv, value: &str) -> jstring {
         .unwrap_or(std::ptr::null_mut())
 }
 
-fn build_empty_engine_from_snapshot(path: &Path) -> Option<Engine> {
+fn apply_resources(engine: &mut Engine, resources_json: &str) -> usize {
+    if resources_json.trim().is_empty() {
+        return 0;
+    }
+    match serde_json::from_str::<Vec<Resource>>(resources_json) {
+        Ok(resources) => {
+            let count = resources.len();
+            engine.use_resources(resources);
+            count
+        }
+        Err(_) => 0,
+    }
+}
+
+fn build_engine_from_snapshot(path: &Path, resources_json: Option<&str>) -> Option<Engine> {
     let bytes = fs::read(path).ok()?;
     if bytes.is_empty() {
         return None;
     }
     let mut engine = Engine::new_with_filter_set(FilterSet::new(false));
-    if engine.deserialize(&bytes).is_ok() {
-        Some(engine)
-    } else {
-        None
+    if engine.deserialize(&bytes).is_err() {
+        return None;
     }
+    // adblock-rust does not include ResourceStorage in serialized engine.dat,
+    // so always re-attach resources.json when restoring from snapshot.
+    if let Some(json_str) = resources_json {
+        apply_resources(&mut engine, json_str);
+    }
+    Some(engine)
 }
 
 #[no_mangle]
@@ -61,12 +82,14 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     mut env: JNIEnv,
     _class: JClass,
     snapshot_path: JString,
+    resources_json: JString,
 ) -> jboolean {
     let Some(path_str) = read_jstring(&mut env, &snapshot_path) else {
         return JNI_FALSE;
     };
+    let res_opt = read_jstring(&mut env, &resources_json);
     let path = Path::new(&path_str);
-    match build_empty_engine_from_snapshot(path) {
+    match build_engine_from_snapshot(path, res_opt.as_deref()) {
         Some(engine) => {
             ENGINE.store(Arc::new(Some(engine)));
             JNI_TRUE
@@ -103,14 +126,8 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
 
     let mut engine = Engine::new_with_filter_set(filter_set);
 
-    if !resources_json.is_null() {
-        if let Some(json_str) = read_jstring(&mut env, &resources_json) {
-            if !json_str.trim().is_empty() {
-                if let Ok(resources) = serde_json::from_str::<Vec<Resource>>(&json_str) {
-                    let _ = engine.use_resources(resources);
-                }
-            }
-        }
+    if let Some(json_str) = read_jstring(&mut env, &resources_json) {
+        apply_resources(&mut engine, &json_str);
     }
 
     let bytes = engine.serialize();

@@ -13,8 +13,8 @@ android {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.1.0-beta.34"
+        versionCode = 35
+        versionName = "0.1.0-beta.35"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -101,4 +101,29 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.animation)
+}
+
+val verifyBundledAdblock = tasks.register("verifyBundledAdblock") {
+    doLast {
+        val engineFile = rootProject.file("core-adblock/src/main/assets/adblock/engine.dat")
+        val soFile = rootProject.file("core-adblock/src/main/jniLibs/arm64-v8a/libadblock_jni.so")
+        if (!soFile.isFile || soFile.length() == 0L) {
+            throw GradleException(
+                "Missing native adblock library: ${soFile.path}. Build it with cargo ndk --lib first.",
+            )
+        }
+        if (!engineFile.isFile || engineFile.length() < 512L * 1024L) {
+            throw GradleException(
+                "Missing or undersized bundled adblock snapshot: ${engineFile.path} " +
+                    "(${if (engineFile.isFile) engineFile.length() else 0} bytes). " +
+                    "Run `python3 scripts/bundle_adblock_filters.py` first.",
+            )
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "packageDebug" || name == "packageRelease" || name == "assembleDebug" || name == "assembleRelease") {
+        dependsOn(verifyBundledAdblock)
+    }
 }

@@ -92,7 +92,31 @@ fi
 DEVICE_SERIAL="$(echo "$ONLINE_DEVICES" | head -n1)"
 echo "Устройство найдено: ${DEVICE_SERIAL}"
 
-# 5. Собираем debug APK (в debug BuildConfig.DEBUG=true, поэтому chrome://inspect включён)
+# 5. Собираем нативный блокировщик рекламы libadblock_jni.so (arm64-v8a), если его ещё нет
+ADBLOCK_SO="core-adblock/src/main/jniLibs/arm64-v8a/libadblock_jni.so"
+if [[ ! -f "$ADBLOCK_SO" ]]; then
+  echo "libadblock_jni.so не найден — пробую собрать через cargo ndk..."
+  if [[ -d "$HOME/.cargo/bin" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+  if [[ -z "${ANDROID_NDK_HOME:-}" && -n "${ANDROID_HOME:-}" && -d "${ANDROID_HOME}/ndk" ]]; then
+    LATEST_NDK="$(ls -1d "${ANDROID_HOME}/ndk/"* 2>/dev/null | sort -V | tail -n1 || true)"
+    if [[ -n "$LATEST_NDK" ]]; then
+      export ANDROID_NDK_HOME="$LATEST_NDK"
+    fi
+  fi
+  if command -v cargo >/dev/null 2>&1 && cargo ndk --version >/dev/null 2>&1 && [[ -n "${ANDROID_NDK_HOME:-}" ]]; then
+    (cd rust/adblock-jni && cargo ndk -t arm64-v8a --platform 24 -o ../../core-adblock/src/main/jniLibs build --release)
+  else
+    echo "ВНИМАНИЕ: cargo-ndk или Android NDK не найдены — сборка пойдёт БЕЗ нативного адблока!"
+    echo "Для включения адблока в локальной сборке:"
+    echo "  rustup target add aarch64-linux-android"
+    echo "  cargo install cargo-ndk --locked"
+    echo "  (убедись, что установлен Android NDK в \$ANDROID_HOME/ndk)"
+  fi
+fi
+
+# 6. Собираем debug APK (в debug BuildConfig.DEBUG=true, поэтому chrome://inspect включён)
 echo "Собираю debug APK..."
 ./gradlew :app:assembleDebug
 

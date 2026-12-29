@@ -17,7 +17,10 @@ object AdblockNativeBridge {
     }.getOrDefault(false)
 
     @JvmStatic
-    external fun nativeInitFromSnapshot(snapshotPath: String): Boolean
+    external fun nativeInitFromSnapshot(
+        snapshotPath: String,
+        resourcesJson: String?,
+    ): Boolean
 
     @JvmStatic
     external fun nativeCompileAndSave(

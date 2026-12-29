@@ -8,6 +8,10 @@ license = "MPL-2.0"
 name = "adblock_jni"
 crate-type = ["cdylib"]
 
+[[bin]]
+name = "build_snapshot"
+path = "src/bin/build_snapshot.rs"
+
 [dependencies]
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "resource-assembler", "css-validation"] }
 arc-swap = "1.7"

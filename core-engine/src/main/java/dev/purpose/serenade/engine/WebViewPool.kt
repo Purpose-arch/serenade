@@ -124,6 +124,7 @@ class WebViewPool(
             entry.webView.setDownloadListener(null)
             entry.webView.removeJavascriptInterface("SerenadeBlobBridge")
             entry.webView.removeJavascriptInterface("SerenadePageBridge")
+            entry.webView.removeJavascriptInterface("SerenadeShieldBridge")
             entry.webView.webChromeClient = WebChromeClient()
             entry.webView.webViewClient = WebViewClient()
             entry.webView.destroy()
