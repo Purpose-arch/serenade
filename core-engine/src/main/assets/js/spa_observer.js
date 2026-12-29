@@ -1,4 +1,4 @@
-// Lightweight SPA soft-navigation, viewport-height guard, and debounced edge-color observer.
+// Lightweight SPA soft-navigation, WebView 159 viewport-height guard, and debounced edge-color observer.
 // Avoids subtree MutationObserver so streaming React/chat SPAs (e.g. Janitor AI) stay fast.
 (function () {
   if (window.__serenadeSpaInstalled) {
@@ -16,6 +16,7 @@
   var vhTimers = [];
   var lastHref = location.href;
   var lastEdgeColor = '';
+  var resizeObserver = null;
 
   function isStretchValue(v) {
     return v === 'stretch' || v === '-webkit-fill-available';
@@ -28,6 +29,13 @@
       (document.documentElement && document.documentElement.clientHeight) ||
       0
     );
+  }
+
+  function getAppRoot() {
+    return document.getElementById('root') ||
+      document.getElementById('__next') ||
+      document.getElementById('app') ||
+      document.body;
   }
 
   function hasCollapsedStretchRoot() {
@@ -53,27 +61,44 @@
     return htmlH < 1 && bodyH < 1 && (isStretchValue(bodyCs.minHeight) || isStretchValue(bodyCs.height));
   }
 
+  // Shallow BFS (depth <= 6, max 80 nodes) so nested flex/virtuoso scrollers collapsed by
+  // WebView 159 `min-height: stretch` / `-webkit-fill-available` are caught even when #root is non-zero.
   function restoreCollapsedWrappers(vh) {
-    var root = document.getElementById('root') || document.getElementById('__next') || document.getElementById('app');
+    var root = getAppRoot();
     if (!root) return false;
     var px = vh + 'px';
-    var minWidth = Math.max(200, window.innerWidth * 0.6);
+    var minWidth = Math.max(200, window.innerWidth * 0.55);
     var touched = false;
-    var queue = Array.prototype.slice.call(root.children);
+    var queue = [];
+    for (var k = 0; k < root.children.length; k++) {
+      queue.push({ el: root.children[k], depth: 1 });
+    }
     var visited = 0;
 
-    while (queue.length > 0 && visited < 40) {
+    while (queue.length > 0 && visited < 80) {
       visited++;
-      var el = queue.shift();
+      var item = queue.shift();
+      var el = item.el;
       if (!el || el.nodeType !== 1) continue;
       var tag = el.tagName;
-      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'BUTTON' || tag === 'SVG') continue;
+      if (
+        tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' ||
+        tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'BUTTON' || tag === 'SVG' ||
+        tag === 'PATH' || tag === 'IMG' || tag === 'NOSCRIPT'
+      ) continue;
+
+      var cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position === 'fixed' || cs.position === 'absolute') {
+        continue;
+      }
 
       var rect = el.getBoundingClientRect();
-      var cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position === 'fixed' || cs.position === 'absolute') continue;
+      var usesStretch = isStretchValue(cs.minHeight) || isStretchValue(cs.height);
+      var hasChildren = el.children && el.children.length > 0;
+      var isScrollLike = cs.overflowY === 'auto' || cs.overflowY === 'scroll' ||
+        el.hasAttribute('data-virtuoso-scroller') || el.hasAttribute('data-testid');
 
-      if (rect.height < 1 && rect.width >= minWidth) {
+      if (rect.height < 1 && rect.width >= minWidth && (usesStretch || isScrollLike || hasChildren)) {
         el.style.setProperty('height', px, 'important');
         el.style.setProperty('min-height', px, 'important');
         touched = true;
@@ -83,41 +108,64 @@
             el.dispatchEvent(new Event('scroll'));
           } catch (_) {}
         }
-        for (var i = 0; i < el.children.length; i++) queue.push(el.children[i]);
+      }
+
+      if (item.depth < 6 && hasChildren) {
+        for (var i = 0; i < el.children.length; i++) {
+          queue.push({ el: el.children[i], depth: item.depth + 1 });
+        }
       }
     }
     return touched;
   }
 
   // Chromium WebView 159+ can collapse `min-height: stretch` (-webkit-fill-available) to 0px,
-  // starving virtualized scrollers (e.g. react-virtuoso). No-op on healthy pages.
+  // starving virtualized scrollers (e.g. react-virtuoso on Janitor AI). No-op on healthy pages.
   function syncViewportHeight() {
     var vh = viewportHeightPx();
     if (vh <= 0) return;
 
     var existing = document.getElementById(VH_STYLE_ID);
-    if (!existing && !hasCollapsedStretchRoot()) return;
-
-    document.documentElement.style.setProperty('--serenade-vh', vh + 'px');
-    if (!existing) {
-      var style = document.createElement('style');
-      style.id = VH_STYLE_ID;
-      style.textContent =
-        'html,body,#root,#__next,#app{height:var(--serenade-vh)!important;min-height:var(--serenade-vh)!important;}';
-      (document.head || document.documentElement).appendChild(style);
+    var rootCollapsed = hasCollapsedStretchRoot();
+    if (rootCollapsed) {
+      document.documentElement.style.setProperty('--serenade-vh', vh + 'px');
+      if (!existing) {
+        var style = document.createElement('style');
+        style.id = VH_STYLE_ID;
+        style.textContent =
+          'html,body,#root,#__next,#app{height:var(--serenade-vh)!important;min-height:var(--serenade-vh)!important;}';
+        (document.head || document.documentElement).appendChild(style);
+        attachResizeObserver();
+      }
+    } else if (existing) {
+      document.documentElement.style.setProperty('--serenade-vh', vh + 'px');
     }
-    if (restoreCollapsedWrappers(vh) || !existing) {
+
+    var nestedFixed = restoreCollapsedWrappers(vh);
+    if (nestedFixed || (rootCollapsed && !existing)) {
       try {
         window.dispatchEvent(new Event('resize'));
       } catch (_) {}
     }
   }
 
+  function attachResizeObserver() {
+    if (resizeObserver || typeof ResizeObserver !== 'function' || !document.body) return;
+    try {
+      resizeObserver = new ResizeObserver(function () {
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(syncViewportHeight, 120);
+      });
+      resizeObserver.observe(document.body);
+    } catch (_) {}
+  }
+
   function scheduleViewportSync() {
     for (var i = 0; i < vhTimers.length; i++) clearTimeout(vhTimers[i]);
     vhTimers = [];
     syncViewportHeight();
-    var delays = [250, 900, 2000];
+    // Extended delays cover slow Cloudflare Turnstile handoffs + late React SPA mounts.
+    var delays = [250, 900, 2000, 3800, 6500];
     for (var j = 0; j < delays.length; j++) {
       vhTimers.push(setTimeout(syncViewportHeight, delays[j]));
     }
@@ -174,8 +222,6 @@
     }, 260);
   }
 
-  // Universal smooth input lift: ensure focused inputs stay visible above the Android keyboard
-  // on any website (including SPAs, custom scroll containers, and bottom composers).
   var focusTimers = [];
   function isEditableElement(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -217,7 +263,7 @@
   function handleResize() {
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
-      if (document.getElementById(VH_STYLE_ID)) syncViewportHeight();
+      syncViewportHeight();
       ensureFocusedInputVisible();
       notifyScrollColor();
     }, 80);
@@ -237,6 +283,11 @@
   };
   window.addEventListener('popstate', notifyRoute);
   window.addEventListener('hashchange', notifyRoute);
+  window.addEventListener('load', scheduleViewportSync);
+  window.addEventListener('pageshow', scheduleViewportSync);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) scheduleViewportSync();
+  });
   window.addEventListener('scroll', notifyScrollColor, { passive: true });
   window.addEventListener('resize', handleResize, { passive: true });
   document.addEventListener('focusin', function (e) {

@@ -29,9 +29,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +42,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,6 +67,7 @@ import dev.purpose.serenade.design.theme.SereneDockPhysics
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.design.theme.sereneGlass
 import dev.purpose.serenade.engine.BrowserTab
 import kotlinx.coroutines.launch
@@ -236,163 +242,195 @@ fun DepthStackTabSwitcher(
                 .padding(top = 48.dp, bottom = 104.dp, start = 22.dp, end = 22.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val reducedMotion = rememberPrefersReducedMotion()
             tabs.forEachIndexed { index, tab ->
-                val thumb = remember(tab.id) { thumbnailProvider(tab.id) }
-                val cardInteraction = remember(tab.id) { MutableInteractionSource() }
-                val cardReveal = remember(tab.id) { Animatable(0f) }
-                LaunchedEffect(tab.id) {
-                    val reverseIdx = ((tabs.size - 1) - index).coerceIn(0, 6)
-                    kotlinx.coroutines.delay(reverseIdx * 55L)
-                    cardReveal.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 270f),
-                    )
-                }
-                val cardDist = scrollSpring.value - index
-                val isInteractive = if (cardDist >= 0f) {
-                    (1f - cardDist * 0.17f) > 0.15f
-                } else {
-                    (1f - (-cardDist) * 0.72f) > 0.15f
-                }
-                val cardZ = when {
-                    !isInteractive -> -100f
-                    cardDist >= 0f -> -cardDist
-                    else -> 10f - (-cardDist)
-                }
-                Box(
-                    modifier = Modifier
-                        .zIndex(cardZ)
-                        .fillMaxWidth()
-                        .height(380.dp)
-                        .graphicsLayer {
-                            val d = scrollSpring.value - index
-                            val rv = cardReveal.value
-                            val dealOffsetY = (1f - rv) * 140f * density
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
-                            cameraDistance = 16f * density
-                            if (d >= 0f) {
-                                translationY = -d.pow(0.84f) * 62f * density + dealOffsetY
-                                val s = (1f - d * 0.05f).coerceAtLeast(0.76f) * (0.94f + 0.06f * rv)
-                                scaleX = s
-                                scaleY = s
-                                rotationX = (-(d * 4.5f)).coerceIn(-12f, 0f)
-                                alpha = (1f - d * 0.16f).coerceIn(0.28f, 1f) * rv.coerceIn(0f, 1f)
-                            } else {
-                                val a = -d
-                                translationY = a * 232f * density + dealOffsetY
-                                val s = (1f + a * 0.02f).coerceAtMost(1.03f) * (0.94f + 0.06f * rv)
-                                scaleX = s
-                                scaleY = s
-                                rotationX = (-(a * 5.2f)).coerceIn(-12f, 0f)
-                                alpha = (1f - a * 0.72f).coerceIn(0f, 1f) * rv.coerceIn(0f, 1f)
-                            }
-
-                            if (draggingCardId == tab.id) {
-                                val ox = dragOffsetAnim.value
-                                translationX = ox
-                                rotationZ = (ox * 0.028f).coerceIn(-8f, 8f)
-                                alpha *= (1f - abs(ox) / widthPx).coerceIn(0f, 1f)
-                            }
-                            shape = SereneShapes.Outer
-                            clip = true
+                key(tab.id) {
+                    val thumb = remember(tab.id) { thumbnailProvider(tab.id) }
+                    val cardInteraction = remember(tab.id) { MutableInteractionSource() }
+                    val cardReveal = remember(tab.id) { Animatable(if (reducedMotion) 1f else 0f) }
+                    LaunchedEffect(tab.id, reducedMotion) {
+                        if (reducedMotion) {
+                            cardReveal.snapTo(1f)
+                            return@LaunchedEffect
                         }
-                        .background(if (tab.isPrivate) Color(0xFF141416) else Color(0xFF1C1C1E))
-                        .then(
-                            if (tab.isPrivate) {
-                                Modifier.border(0.75.dp, Color.White.copy(alpha = 0.28f), SereneShapes.Outer)
-                            } else {
-                                Modifier.border(0.5.dp, Color(0xFF38383A), SereneShapes.Outer)
-                            },
+                        val reverseIdx = ((tabs.size - 1) - index).coerceIn(0, 4)
+                        if (reverseIdx > 0) {
+                            kotlinx.coroutines.delay(reverseIdx * 18L)
+                        }
+                        cardReveal.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 320f),
                         )
-                        .clickable(
-                            interactionSource = cardInteraction,
-                            indication = null,
-                            enabled = isInteractive,
-                            onClick = { onSelectTab(tab.id) },
-                        ),
-                ) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        // Frosted card header bar with crisp hairline divider
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(38.dp)
-                                .background(if (tab.isPrivate) Color(0xFF262629) else Color(0xFF2C2C2E))
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = if (tab.isPrivate) SerenadeIcons.PrivateTab else SerenadeIcons.Lock,
-                                contentDescription = null,
-                                tint = Color(0xFFEBEBF5).copy(alpha = 0.62f),
-                                modifier = Modifier.size(13.dp),
+                    }
+                    val isInteractive by remember(index, tabs.size) {
+                        derivedStateOf {
+                            val d = scrollSpring.value - index
+                            if (d >= 0f) d <= 4.2f else (-d) <= 1.2f
+                        }
+                    }
+                    val cardZ by remember(index) {
+                        derivedStateOf {
+                            val d = scrollSpring.value - index
+                            when {
+                                d > 5.0f || d < -1.5f -> -100f
+                                d >= 0f -> -d
+                                else -> 10f - (-d)
+                            }
+                        }
+                    }
+                    val isDraggingThis = draggingCardId == tab.id
+
+                    Box(
+                        modifier = Modifier
+                            .zIndex(cardZ)
+                            .fillMaxWidth()
+                            .height(380.dp)
+                            .graphicsLayer {
+                                val d = scrollSpring.value - index
+                                val rv = cardReveal.value
+                                val dealOffsetY = (1f - rv) * 42f * density
+                                transformOrigin = TransformOrigin(0.5f, 0f)
+                                cameraDistance = 16f * density
+                                val isFrontExit = d < -0.55f
+                                if (d >= 0f) {
+                                    translationY = -d.pow(0.84f) * 62f * density + dealOffsetY
+                                    val s = (1f - d * 0.052f).coerceAtLeast(0.76f) * (0.96f + 0.04f * rv)
+                                    scaleX = s
+                                    scaleY = s
+                                    rotationX = (-(d * 4.5f)).coerceIn(-12f, 0f)
+                                    // Keep stacked cards solid — depth uses a dim scrim overlay so headers
+                                    // and previews never bleed through each other or flicker.
+                                    alpha = if (d > 4.2f) (1f - (d - 4.2f) * 1.4f).coerceIn(0f, 1f) else 1f
+                                } else {
+                                    val a = -d
+                                    translationY = a * 238f * density + dealOffsetY
+                                    val s = (1f + a * 0.02f).coerceAtMost(1.03f) * (0.96f + 0.04f * rv)
+                                    scaleX = s
+                                    scaleY = s
+                                    rotationX = (-(a * 5.2f)).coerceIn(-12f, 0f)
+                                    alpha = (1f - ((a - 0.55f) * 1.4f).coerceAtLeast(0f)).coerceIn(0f, 1f)
+                                }
+
+                                if (isDraggingThis) {
+                                    val ox = dragOffsetAnim.value
+                                    translationX = ox
+                                    rotationZ = (ox * 0.026f).coerceIn(-7.5f, 7.5f)
+                                    alpha *= (1f - (abs(ox) / (widthPx * 0.92f))).coerceIn(0f, 1f)
+                                }
+                                compositingStrategy = if (isDraggingThis || isFrontExit || d > 4.2f) {
+                                    CompositingStrategy.Offscreen
+                                } else {
+                                    CompositingStrategy.Auto
+                                }
+                                shape = SereneShapes.Outer
+                                clip = true
+                            }
+                            .background(if (tab.isPrivate) Color(0xFF141416) else Color(0xFF1C1C1E))
+                            .drawWithContent {
+                                drawContent()
+                                val d = scrollSpring.value - index
+                                val dimAlpha = if (d > 0f) (d * 0.14f).coerceIn(0f, 0.56f) else 0f
+                                if (dimAlpha > 0.005f) {
+                                    drawRect(color = Color.Black.copy(alpha = dimAlpha))
+                                }
+                            }
+                            .then(
+                                if (tab.isPrivate) {
+                                    Modifier.border(0.75.dp, Color.White.copy(alpha = 0.28f), SereneShapes.Outer)
+                                } else {
+                                    Modifier.border(0.5.dp, Color(0xFF38383A), SereneShapes.Outer)
+                                },
                             )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = (tab.title.ifBlank { tab.displayDomain.ifBlank { "new tab" } }).lowercase(),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (tab.isAudioPlaying) {
+                            .clickable(
+                                interactionSource = cardInteraction,
+                                indication = null,
+                                enabled = isInteractive,
+                                onClick = { onSelectTab(tab.id) },
+                            ),
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Frosted card header bar with crisp hairline divider
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .background(if (tab.isPrivate) Color(0xFF262629) else Color(0xFF2C2C2E))
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = if (tab.isPrivate) SerenadeIcons.PrivateTab else SerenadeIcons.Lock,
+                                    contentDescription = null,
+                                    tint = Color(0xFFEBEBF5).copy(alpha = 0.62f),
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = (tab.title.ifBlank { tab.displayDomain.ifBlank { "new tab" } }).lowercase(),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (tab.isAudioPlaying) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clickable { onToggleMute(tab.id) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (tab.isAudioMuted) SerenadeIcons.VolumeOff else SerenadeIcons.VolumeOn,
+                                            contentDescription = "mute",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .clickable { onToggleMute(tab.id) },
+                                        .size(24.dp)
+                                        .background(Color.White.copy(alpha = 0.14f), SereneShapes.Capsule)
+                                        .clickable { onCloseTab(tab.id) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = if (tab.isAudioMuted) SerenadeIcons.VolumeOff else SerenadeIcons.VolumeOn,
-                                        contentDescription = "mute",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp),
+                                        imageVector = SerenadeIcons.Close,
+                                        contentDescription = "close",
+                                        tint = Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(13.dp),
                                     )
                                 }
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
-                                    .background(Color.White.copy(alpha = 0.14f), SereneShapes.Capsule)
-                                    .clickable { onCloseTab(tab.id) },
+                                    .fillMaxWidth()
+                                    .height(0.5.dp)
+                                    .background(Color(0xFF38383A)),
+                            )
+
+                            // Preview area
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFF202026)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = SerenadeIcons.Close,
-                                    contentDescription = "close",
-                                    tint = Color.White.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(13.dp),
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(0.5.dp)
-                                .background(Color(0xFF38383A)),
-                        )
-
-                        // Preview area
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF202026)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (thumb != null) {
-                                Image(
-                                    bitmap = thumb.asImageBitmap(),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Text(
-                                    text = tab.displayDomain.ifBlank { "serenade" }.lowercase(),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = palette.textSecondary.copy(alpha = 0.55f),
-                                )
+                                if (thumb != null) {
+                                    Image(
+                                        bitmap = thumb.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Text(
+                                        text = tab.displayDomain.ifBlank { "serenade" }.lowercase(),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = palette.textSecondary.copy(alpha = 0.55f),
+                                    )
+                                }
                             }
                         }
                     }

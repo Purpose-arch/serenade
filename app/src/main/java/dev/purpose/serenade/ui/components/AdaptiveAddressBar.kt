@@ -33,8 +33,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,27 +49,33 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.AdaptiveColorUtils
+import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.design.theme.sereneGlass
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.tanh
 import kotlinx.coroutines.launch
 
 /**
  * Seamless adaptive TOP (or BOTTOM) address bar:
  * - Extends background behind status bar (or nav bar in bottom mode).
  * - Smooth Glass Shimmer only while loading (zero idle frames).
- * - Clean horizontal rubber-band translation (no broken stretch) on tab-switch swipe.
+ * - Free omni-directional `tanh` liquid-glass drag with live page peek callbacks
+ *   and playful omni-directional drag on the `⋯` menu button.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -85,10 +93,13 @@ fun AdaptiveAddressBar(
     onMenuClick: () -> Unit,
     onMenuAnchorPositioned: (Rect) -> Unit,
     modifier: Modifier = Modifier,
+    onDragPreview: (dxFraction: Float, dyFraction: Float) -> Unit = { _, _ -> },
+    onDragRelease: (committed: Boolean) -> Unit = {},
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val reducedMotion = rememberPrefersReducedMotion()
     val fallbackSurface = if (darkeningActive || palette.isDark) Color(0xFF14151A) else Color(0xFFF2F3F5)
     val parsedColor = remember(sampledColorHex, darkeningActive, fallbackSurface) {
         val raw = AdaptiveColorUtils.parseHexColor(sampledColorHex) ?: fallbackSurface
@@ -126,10 +137,23 @@ fun AdaptiveAddressBar(
         -0.5f
     }
 
+    val density = LocalDensity.current
+    val horizThresholdPx = with(density) { 48.dp.toPx() }
+    val vertThresholdPx = with(density) { 52.dp.toPx() }
+    val maxPullXPx = with(density) { 28.dp.toPx() }
+    val maxPullYPx = with(density) { 18.dp.toPx() }
+    val falloffXPx = with(density) { 64.dp.toPx() }
+    val falloffYPx = with(density) { 58.dp.toPx() }
+    val currentOnSwipeTab by rememberUpdatedState(onSwipeTab)
+    val currentOnSwipeToTabs by rememberUpdatedState(onSwipeToTabs)
+    val currentOnDragPreview by rememberUpdatedState(onDragPreview)
+    val currentOnDragRelease by rememberUpdatedState(onDragRelease)
+
     val dragOffsetX = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
-    var totalDx by remember { mutableFloatStateOf(0f) }
-    var totalDy by remember { mutableFloatStateOf(0f) }
+    var livePullX by remember { mutableFloatStateOf(0f) }
+    var livePullY by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -154,8 +178,22 @@ fun AdaptiveAddressBar(
                     .weight(1f)
                     .height(SereneTokens.AddressCapsuleHeight)
                     .graphicsLayer {
-                        translationX = dragOffsetX.value
-                        translationY = dragOffsetY.value
+                        if (reducedMotion) return@graphicsLayer
+                        val activeX = if (isDragging) livePullX else dragOffsetX.value
+                        val activeY = if (isDragging) livePullY else dragOffsetY.value
+                        translationX = activeX
+                        translationY = activeY
+                        val normX = (activeX / maxPullXPx).coerceIn(-1f, 1f)
+                        val normY = (activeY / maxPullYPx).coerceIn(-1f, 1f)
+                        val mag = hypot(normX, normY).coerceIn(0f, 1f)
+                        // Continuous area-preserving stretch (zero snap on diagonals)
+                        val stretchMag = mag * 0.032f
+                        val denom = (abs(activeX) + abs(activeY)).coerceAtLeast(0.001f)
+                        val bias = (abs(activeX) - abs(activeY)) / denom
+                        scaleX = 1f + stretchMag * bias + (if (isDragging) 0.018f else 0f)
+                        scaleY = 1f - stretchMag * bias + (if (isDragging) 0.018f else 0f)
+                        // Subtle organic tilt in hand
+                        rotationZ = normX * 0.85f
                     }
                     .sereneGlass(
                         shape = SereneShapes.Capsule,
@@ -194,56 +232,99 @@ fun AdaptiveAddressBar(
                             }
                         }
                     }
-                    .pointerInput(position) {
+                    .pointerInput(position, horizThresholdPx, vertThresholdPx, maxPullXPx, maxPullYPx) {
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var crossedHoriz = false
+                        var crossedVert = false
+
+                        fun releaseSpring(committed: Boolean) {
+                            val releaseX = livePullX
+                            val releaseY = livePullY
+                            isDragging = false
+                            livePullX = 0f
+                            livePullY = 0f
+                            totalDx = 0f
+                            totalDy = 0f
+                            crossedHoriz = false
+                            crossedVert = false
+                            currentOnDragRelease(committed)
+                            if (releaseX != 0f || dragOffsetX.value != 0f) {
+                                scope.launch {
+                                    dragOffsetX.snapTo(releaseX)
+                                    dragOffsetX.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 320f))
+                                }
+                            }
+                            if (releaseY != 0f || dragOffsetY.value != 0f) {
+                                scope.launch {
+                                    dragOffsetY.snapTo(releaseY)
+                                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 320f))
+                                }
+                            }
+                        }
+
                         detectDragGestures(
                             onDragStart = {
                                 totalDx = 0f
                                 totalDy = 0f
+                                crossedHoriz = false
+                                crossedVert = false
+                                livePullX = 0f
+                                livePullY = 0f
+                                isDragging = true
+                                scope.launch {
+                                    dragOffsetX.stop()
+                                    dragOffsetY.stop()
+                                }
                             },
                             onDragCancel = {
-                                totalDx = 0f
-                                totalDy = 0f
-                                scope.launch {
-                                    dragOffsetX.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 460f))
-                                }
-                                scope.launch {
-                                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 460f))
-                                }
+                                releaseSpring(committed = false)
                             },
                             onDrag = { change, dragAmount ->
                                 totalDx += dragAmount.x
                                 totalDy += dragAmount.y
-                                val isHoriz = abs(totalDx) >= abs(totalDy)
-                                if (isHoriz) {
-                                    val dampedX = (totalDx * 0.24f).coerceIn(-38f, 38f)
-                                    scope.launch { dragOffsetX.snapTo(dampedX) }
-                                    scope.launch { dragOffsetY.snapTo(0f) }
-                                } else {
-                                    val dampedY = (totalDy * 0.18f).coerceIn(-18f, 18f)
-                                    scope.launch { dragOffsetY.snapTo(dampedY) }
-                                    scope.launch { dragOffsetX.snapTo(0f) }
+
+                                // Free omni-directional tanh rubber-band (no rigid axis lock)
+                                livePullX = maxPullXPx * tanh((totalDx / falloffXPx).toDouble()).toFloat()
+                                livePullY = maxPullYPx * tanh((totalDy / falloffYPx).toDouble()).toFloat()
+
+                                // Continuous preview intent sent live to BrowserScreen
+                                val horizFrac = (totalDx / horizThresholdPx).coerceIn(-1.2f, 1.2f)
+                                val towardCenterPx = if (position == AddressBarPosition.TOP) totalDy else -totalDy
+                                val vertFrac = (towardCenterPx / vertThresholdPx).coerceIn(0f, 1.2f)
+                                currentOnDragPreview(horizFrac, vertFrac)
+
+                                // Crisp single haptic tick when crossing either threshold (with hysteresis)
+                                val isHorizDominant = abs(totalDx) >= abs(totalDy) * 0.9f
+                                val horizCrossedNow = isHorizDominant && abs(totalDx) >= horizThresholdPx
+                                val vertCrossedNow = !isHorizDominant && towardCenterPx >= vertThresholdPx
+
+                                if (horizCrossedNow && !crossedHoriz) {
+                                    crossedHoriz = true
+                                    view.performSereneSegmentTick()
+                                } else if (crossedHoriz && abs(totalDx) < horizThresholdPx * 0.78f) {
+                                    crossedHoriz = false
                                 }
+
+                                if (vertCrossedNow && !crossedVert) {
+                                    crossedVert = true
+                                    view.performSereneSegmentTick()
+                                } else if (crossedVert && towardCenterPx < vertThresholdPx * 0.78f) {
+                                    crossedVert = false
+                                }
+
                                 change.consume()
                             },
                             onDragEnd = {
-                                val swipeThreshold = 56f
-                                if (abs(totalDx) > abs(totalDy) * 1.25f && abs(totalDx) > swipeThreshold) {
-                                    view.performSereneSegmentTick()
-                                    onSwipeTab(if (totalDx < 0f) 1 else -1)
-                                } else if (abs(totalDy) > swipeThreshold) {
-                                    val towardCenter = if (position == AddressBarPosition.TOP) totalDy > 0f else totalDy < 0f
-                                    if (towardCenter || abs(totalDy) > swipeThreshold * 1.15f) {
-                                        view.performSereneSegmentTick()
-                                        onSwipeToTabs()
-                                    }
-                                }
-                                totalDx = 0f
-                                totalDy = 0f
-                                scope.launch {
-                                    dragOffsetX.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 460f))
-                                }
-                                scope.launch {
-                                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 460f))
+                                val finalDx = totalDx
+                                val finalDy = totalDy
+                                val towardCenterPx = if (position == AddressBarPosition.TOP) finalDy else -finalDy
+                                val commitHoriz = abs(finalDx) >= horizThresholdPx && abs(finalDx) >= abs(finalDy) * 0.9f
+                                val commitVert = !commitHoriz && (towardCenterPx >= vertThresholdPx || abs(finalDy) >= vertThresholdPx * 1.25f)
+                                releaseSpring(committed = commitHoriz || commitVert)
+                                when {
+                                    commitHoriz -> currentOnSwipeTab(if (finalDx < 0f) 1 else -1)
+                                    commitVert -> currentOnSwipeToTabs()
                                 }
                             },
                         )
@@ -281,13 +362,19 @@ fun AdaptiveAddressBar(
                 }
             }
 
-            // Separate circular `⋯` button reporting boundsInRoot for Prism Morph Menu
+            // Playful `⋯` button: drags freely in any 2D direction with liquid-glass spring return
             Box(
                 modifier = Modifier
                     .size(SereneTokens.MenuCircleSize)
                     .onGloballyPositioned { coords ->
                         onMenuAnchorPositioned(coords.boundsInRoot())
                     }
+                    .sereneTactileCapsule(
+                        shape = SereneShapes.Capsule,
+                        pressScale = 1.12f,
+                        maxDragDp = 16f,
+                        glowAlpha = 0.28f,
+                    )
                     .sereneGlass(
                         shape = SereneShapes.Capsule,
                         fillColor = barColors.capsuleFill,

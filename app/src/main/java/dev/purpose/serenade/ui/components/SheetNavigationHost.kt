@@ -1,0 +1,175 @@
+package dev.purpose.serenade.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.ui.ActiveOverlay
+import kotlinx.coroutines.launch
+
+/**
+ * Authentic iOS push/pop side-slide navigation host for full-screen sheets
+ * (Settings, Flags, Bookmarks, History, Downloads, Archive).
+ *
+ * - Full-width 100% slide on enter, exact inverse on exit.
+ * - Explicit Z-ordering (`targetContentZIndex`) so pushing slides over the old sheet
+ *   and popping reveals the previous sheet underneath.
+ * - Interactive left-edge swipe back synced live with [sheetParallax] / [archiveParallax].
+ * - Crisp left-edge drop shadow separating the active sheet from the dimmed screen behind.
+ */
+@Composable
+fun SheetNavigationHost(
+    sheetOverlay: ActiveOverlay?,
+    screenWidthPx: Float,
+    reducedMotion: Boolean,
+    sheetParallax: Animatable<Float, AnimationVector1D>,
+    archiveParallax: Animatable<Float, AnimationVector1D>,
+    onNavigateBack: (ActiveOverlay) -> Unit,
+    content: @Composable (ActiveOverlay) -> Unit,
+) {
+    val density = LocalDensity.current
+    AnimatedContent(
+        targetState = sheetOverlay,
+        transitionSpec = {
+            val isPush = (initialState == null && targetState != null) ||
+                (initialState == ActiveOverlay.SETTINGS && targetState == ActiveOverlay.FLAGS)
+            val spec = if (reducedMotion) {
+                fadeIn(tween(100)) togetherWith fadeOut(tween(80))
+            } else if (isPush) {
+                (slideInHorizontally(
+                    animationSpec = SereneMotion.IosSheetEnterSpring,
+                    initialOffsetX = { it },
+                ) togetherWith (
+                    slideOutHorizontally(
+                        animationSpec = SereneMotion.IosSheetExitSpring,
+                        targetOffsetX = { -(it * 0.28f).toInt() },
+                    ) + fadeOut(animationSpec = tween(260, easing = SereneMotion.EaseOutCubic), targetAlpha = 0.78f)
+                    )).apply {
+                    targetContentZIndex = 1f
+                }
+            } else {
+                ((slideInHorizontally(
+                    animationSpec = SereneMotion.IosSheetEnterSpring,
+                    initialOffsetX = { -(it * 0.28f).toInt() },
+                ) + fadeIn(animationSpec = tween(260, easing = SereneMotion.EaseOutCubic), initialAlpha = 0.78f)) togetherWith
+                    slideOutHorizontally(
+                        animationSpec = SereneMotion.IosSheetExitSpring,
+                        targetOffsetX = { it },
+                    )).apply {
+                    targetContentZIndex = 0f
+                }
+            }
+            spec using SizeTransform(clip = false)
+        },
+        label = "sheetOverlayTransition",
+    ) { overlay ->
+        if (overlay == null) return@AnimatedContent
+        val backTarget = when (overlay) {
+            ActiveOverlay.ARCHIVE -> ActiveOverlay.TABS
+            ActiveOverlay.FLAGS -> ActiveOverlay.SETTINGS
+            else -> ActiveOverlay.NONE
+        }
+        val parallaxAnim = if (overlay == ActiveOverlay.ARCHIVE) archiveParallax else sheetParallax
+        val scopeSwipe = rememberCoroutineScope()
+        val edgeWidthPx = with(density) { 28.dp.toPx() }
+        val dragX = remember(overlay) { Animatable(0f) }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(overlay, screenWidthPx) {
+                    var startedAtEdge = false
+                    detectHorizontalDragGestures(
+                        onDragStart = { start -> startedAtEdge = start.x <= edgeWidthPx },
+                        onDragCancel = {
+                            if (!startedAtEdge) return@detectHorizontalDragGestures
+                            startedAtEdge = false
+                            scopeSwipe.launch {
+                                dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                            }
+                            if (overlay != ActiveOverlay.FLAGS) {
+                                scopeSwipe.launch {
+                                    parallaxAnim.animateTo(1f, SereneMotion.IosSheetParallaxPushSpring)
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            if (!startedAtEdge) return@detectHorizontalDragGestures
+                            startedAtEdge = false
+                            if (dragX.value / screenWidthPx > 0.28f) {
+                                scopeSwipe.launch {
+                                    dragX.animateTo(screenWidthPx, spring(dampingRatio = 0.94f, stiffness = 460f))
+                                    onNavigateBack(backTarget)
+                                }
+                                if (overlay != ActiveOverlay.FLAGS) {
+                                    scopeSwipe.launch {
+                                        parallaxAnim.animateTo(0f, SereneMotion.IosSheetParallaxPopSpring)
+                                    }
+                                }
+                            } else {
+                                scopeSwipe.launch {
+                                    dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                                }
+                                if (overlay != ActiveOverlay.FLAGS) {
+                                    scopeSwipe.launch {
+                                        parallaxAnim.animateTo(1f, SereneMotion.IosSheetParallaxPushSpring)
+                                    }
+                                }
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            if (!startedAtEdge) return@detectHorizontalDragGestures
+                            change.consume()
+                            val next = (dragX.value + dragAmount).coerceIn(0f, screenWidthPx)
+                            scopeSwipe.launch { dragX.snapTo(next) }
+                            if (overlay != ActiveOverlay.FLAGS) {
+                                scopeSwipe.launch { parallaxAnim.snapTo(1f - (next / screenWidthPx)) }
+                            }
+                        },
+                    )
+                }
+                .graphicsLayer { translationX = dragX.value },
+        ) {
+            // Crisp iOS left-edge drop shadow separating the sliding sheet from the dimmed screen behind
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = (-14).dp)
+                    .width(14.dp)
+                    .fillMaxHeight()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
+                        ),
+                    ),
+            )
+            content(overlay)
+        }
+    }
+}

@@ -1,5 +1,7 @@
 package dev.purpose.serenade.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,14 +33,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,14 +58,19 @@ import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.design.theme.sereneGlass
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.tanh
+import kotlinx.coroutines.launch
 
 /**
  * Minimal New Tab (`serenade://newtab`):
  * - Zero text headings, hints, or captions — strictly favorites only.
  * - Clean squircle tiles matching iOS 15 Safari Start Page proportions.
- * - Honors [position] (`TOP` / `BOTTOM`) and supports swipe-to-tabs gestures.
+ * - Honors [position] (`TOP` / `BOTTOM`) with matching free 2D `tanh` drag feel
+ *   and playful omni-directional drag on the `⋯` menu button.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -74,13 +86,33 @@ fun NewTabScreen(
     onSwipeToTabs: () -> Unit,
     onSwipeTab: (delta: Int) -> Unit,
     modifier: Modifier = Modifier,
+    onDragPreview: (dxFraction: Float, dyFraction: Float) -> Unit = { _, _ -> },
+    onDragRelease: (committed: Boolean) -> Unit = {},
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
-    var canvasDx by remember { mutableFloatStateOf(0f) }
-    var canvasDy by remember { mutableFloatStateOf(0f) }
-    var pillDx by remember { mutableFloatStateOf(0f) }
-    var pillDy by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val reducedMotion = rememberPrefersReducedMotion()
+
+    val horizThresholdPx = with(density) { 48.dp.toPx() }
+    val vertThresholdPx = with(density) { 52.dp.toPx() }
+    val canvasThresholdPx = with(density) { 60.dp.toPx() }
+    val maxPullXPx = with(density) { 28.dp.toPx() }
+    val maxPullYPx = with(density) { 18.dp.toPx() }
+    val falloffXPx = with(density) { 64.dp.toPx() }
+    val falloffYPx = with(density) { 58.dp.toPx() }
+
+    val currentOnSwipeTab by rememberUpdatedState(onSwipeTab)
+    val currentOnSwipeToTabs by rememberUpdatedState(onSwipeToTabs)
+    val currentOnDragPreview by rememberUpdatedState(onDragPreview)
+    val currentOnDragRelease by rememberUpdatedState(onDragRelease)
+
+    val pillOffsetX = remember { Animatable(0f) }
+    val pillOffsetY = remember { Animatable(0f) }
+    var livePullX by remember { mutableFloatStateOf(0f) }
+    var livePullY by remember { mutableFloatStateOf(0f) }
+    var isDraggingPill by remember { mutableStateOf(false) }
 
     val barAlignment = if (position == AddressBarPosition.TOP) {
         Alignment.TopCenter
@@ -92,7 +124,9 @@ fun NewTabScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background)
-            .pointerInput(Unit) {
+            .pointerInput(position, canvasThresholdPx) {
+                var canvasDx = 0f
+                var canvasDy = 0f
                 detectDragGestures(
                     onDragStart = {
                         canvasDx = 0f
@@ -101,20 +135,30 @@ fun NewTabScreen(
                     onDragCancel = {
                         canvasDx = 0f
                         canvasDy = 0f
+                        currentOnDragRelease(false)
                     },
                     onDrag = { change, dragAmount ->
                         canvasDx += dragAmount.x
                         canvasDy += dragAmount.y
+                        val horizFrac = (canvasDx / (canvasThresholdPx * 1.1f)).coerceIn(-1.2f, 1.2f)
+                        val towardCenter = if (position == AddressBarPosition.TOP) canvasDy else -canvasDy
+                        val vertFrac = (towardCenter / (canvasThresholdPx * 1.1f)).coerceIn(0f, 1.2f)
+                        currentOnDragPreview(horizFrac, vertFrac)
                         change.consume()
                     },
                     onDragEnd = {
-                        val threshold = 72f
-                        if (abs(canvasDx) > abs(canvasDy) * 1.4f && abs(canvasDx) > threshold) {
-                            view.performSereneSegmentTick()
-                            onSwipeTab(if (canvasDx < 0f) 1 else -1)
-                        } else if (abs(canvasDy) > threshold) {
-                            view.performSereneSegmentTick()
-                            onSwipeToTabs()
+                        val commitHoriz = abs(canvasDx) > abs(canvasDy) * 1.25f && abs(canvasDx) > canvasThresholdPx
+                        val commitVert = !commitHoriz && abs(canvasDy) > canvasThresholdPx
+                        currentOnDragRelease(commitHoriz || commitVert)
+                        when {
+                            commitHoriz -> {
+                                view.performSereneSegmentTick()
+                                currentOnSwipeTab(if (canvasDx < 0f) 1 else -1)
+                            }
+                            commitVert -> {
+                                view.performSereneSegmentTick()
+                                currentOnSwipeToTabs()
+                            }
                         }
                     },
                 )
@@ -145,7 +189,7 @@ fun NewTabScreen(
                     Box(
                         modifier = Modifier
                             .aspectRatio(1f)
-                            .sereneTactileCapsule(shape = RoundedCornerShape(16.dp), pressScale = 1.06f)
+                            .sereneTactileCapsule(shape = RoundedCornerShape(16.dp), pressScale = 1.08f, maxDragDp = 10f)
                             .sereneGlass(
                                 shape = RoundedCornerShape(16.dp),
                                 fillColor = palette.surfaceRow,
@@ -210,7 +254,22 @@ fun NewTabScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
-                        .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.02f)
+                        .graphicsLayer {
+                            if (reducedMotion) return@graphicsLayer
+                            val activeX = if (isDraggingPill) livePullX else pillOffsetX.value
+                            val activeY = if (isDraggingPill) livePullY else pillOffsetY.value
+                            translationX = activeX
+                            translationY = activeY
+                            val normX = (activeX / maxPullXPx).coerceIn(-1f, 1f)
+                            val normY = (activeY / maxPullYPx).coerceIn(-1f, 1f)
+                            val mag = hypot(normX, normY).coerceIn(0f, 1f)
+                            val stretchMag = mag * 0.032f
+                            val denom = (abs(activeX) + abs(activeY)).coerceAtLeast(0.001f)
+                            val bias = (abs(activeX) - abs(activeY)) / denom
+                            scaleX = 1f + stretchMag * bias + (if (isDraggingPill) 0.018f else 0f)
+                            scaleY = 1f - stretchMag * bias + (if (isDraggingPill) 0.018f else 0f)
+                            rotationZ = normX * 0.85f
+                        }
                         .sereneGlass(
                             shape = SereneShapes.Capsule,
                             fillColor = palette.surfaceSubtle,
@@ -218,32 +277,90 @@ fun NewTabScreen(
                             rimBottom = palette.rimBottom,
                             rimWidth = 0.5.dp,
                         )
-                        .pointerInput(position) {
+                        .pointerInput(position, horizThresholdPx, vertThresholdPx) {
+                            var pillDx = 0f
+                            var pillDy = 0f
+                            var crossedHoriz = false
+                            var crossedVert = false
+
+                            fun releasePill(committed: Boolean) {
+                                val rx = livePullX
+                                val ry = livePullY
+                                isDraggingPill = false
+                                livePullX = 0f
+                                livePullY = 0f
+                                pillDx = 0f
+                                pillDy = 0f
+                                crossedHoriz = false
+                                crossedVert = false
+                                currentOnDragRelease(committed)
+                                if (rx != 0f || pillOffsetX.value != 0f) {
+                                    scope.launch {
+                                        pillOffsetX.snapTo(rx)
+                                        pillOffsetX.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 320f))
+                                    }
+                                }
+                                if (ry != 0f || pillOffsetY.value != 0f) {
+                                    scope.launch {
+                                        pillOffsetY.snapTo(ry)
+                                        pillOffsetY.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 320f))
+                                    }
+                                }
+                            }
+
                             detectDragGestures(
                                 onDragStart = {
                                     pillDx = 0f
                                     pillDy = 0f
+                                    crossedHoriz = false
+                                    crossedVert = false
+                                    livePullX = 0f
+                                    livePullY = 0f
+                                    isDraggingPill = true
+                                    scope.launch {
+                                        pillOffsetX.stop()
+                                        pillOffsetY.stop()
+                                    }
                                 },
+                                onDragCancel = { releasePill(committed = false) },
                                 onDrag = { change, dragAmount ->
                                     pillDx += dragAmount.x
                                     pillDy += dragAmount.y
+                                    livePullX = maxPullXPx * tanh((pillDx / falloffXPx).toDouble()).toFloat()
+                                    livePullY = maxPullYPx * tanh((pillDy / falloffYPx).toDouble()).toFloat()
+
+                                    val horizFrac = (pillDx / horizThresholdPx).coerceIn(-1.2f, 1.2f)
+                                    val towardCenterPx = if (position == AddressBarPosition.TOP) pillDy else -pillDy
+                                    val vertFrac = (towardCenterPx / vertThresholdPx).coerceIn(0f, 1.2f)
+                                    currentOnDragPreview(horizFrac, vertFrac)
+
+                                    val isHorizDominant = abs(pillDx) >= abs(pillDy) * 0.9f
+                                    val hNow = isHorizDominant && abs(pillDx) >= horizThresholdPx
+                                    val vNow = !isHorizDominant && towardCenterPx >= vertThresholdPx
+                                    if (hNow && !crossedHoriz) {
+                                        crossedHoriz = true
+                                        view.performSereneSegmentTick()
+                                    } else if (crossedHoriz && abs(pillDx) < horizThresholdPx * 0.78f) {
+                                        crossedHoriz = false
+                                    }
+                                    if (vNow && !crossedVert) {
+                                        crossedVert = true
+                                        view.performSereneSegmentTick()
+                                    } else if (crossedVert && towardCenterPx < vertThresholdPx * 0.78f) {
+                                        crossedVert = false
+                                    }
                                     change.consume()
                                 },
                                 onDragEnd = {
-                                    val threshold = 58f
-                                    if (abs(pillDx) > abs(pillDy) * 1.4f && abs(pillDx) > threshold) {
-                                        view.performSereneSegmentTick()
-                                        onSwipeTab(if (pillDx < 0f) 1 else -1)
-                                    } else {
-                                        val towardCenter = if (position == AddressBarPosition.TOP) {
-                                            pillDy > threshold
-                                        } else {
-                                            pillDy < -threshold
-                                        }
-                                        if (towardCenter) {
-                                            view.performSereneSegmentTick()
-                                            onSwipeToTabs()
-                                        }
+                                    val fx = pillDx
+                                    val fy = pillDy
+                                    val towardCenterPx = if (position == AddressBarPosition.TOP) fy else -fy
+                                    val commitHoriz = abs(fx) >= horizThresholdPx && abs(fx) >= abs(fy) * 0.9f
+                                    val commitVert = !commitHoriz && (towardCenterPx >= vertThresholdPx || abs(fy) >= vertThresholdPx * 1.25f)
+                                    releasePill(committed = commitHoriz || commitVert)
+                                    when {
+                                        commitHoriz -> currentOnSwipeTab(if (fx < 0f) 1 else -1)
+                                        commitVert -> currentOnSwipeToTabs()
                                     }
                                 },
                             )
@@ -276,7 +393,12 @@ fun NewTabScreen(
                         .onGloballyPositioned { coords ->
                             onMenuAnchorPositioned(coords.boundsInRoot())
                         }
-                        .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.05f)
+                        .sereneTactileCapsule(
+                            shape = SereneShapes.Capsule,
+                            pressScale = 1.12f,
+                            maxDragDp = 16f,
+                            glowAlpha = 0.28f,
+                        )
                         .sereneGlass(
                             shape = SereneShapes.Capsule,
                             fillColor = palette.surfaceSubtle,

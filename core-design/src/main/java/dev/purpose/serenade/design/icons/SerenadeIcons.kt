@@ -322,48 +322,37 @@ object SerenadeIcons {
         }
     }
 
-    /** gearshape — optically centered rounded SF-style settings gear on 24x24 grid. */
+    /** settings — optically centered, mathematically symmetric 8-tooth monoline gear on 24x24 grid. */
     val Settings: ImageVector by lazy {
         symbol("settings") {
             stroke(width = 1.75f) {
-                moveTo(12.0f, 8.85f)
-                arcTo(3.15f, 3.15f, 0f, true, true, 11.99f, 8.85f)
+                moveTo(12.0f, 9.1f)
+                arcTo(2.9f, 2.9f, 0f, true, true, 11.99f, 9.1f)
                 close()
             }
             stroke(width = 1.75f) {
-                // Smooth 8-tooth symmetric gear centered exactly at (12, 12)
-                moveTo(10.55f, 3.25f)
-                quadTo(12.0f, 2.9f, 13.45f, 3.25f)
-                lineTo(13.95f, 5.45f)
-                quadTo(14.9f, 5.75f, 15.7f, 6.2f)
-                lineTo(17.6f, 5.0f)
-                quadTo(18.75f, 5.75f, 19.55f, 6.95f)
-                lineTo(18.35f, 8.85f)
-                quadTo(18.8f, 9.65f, 19.1f, 10.6f)
-                lineTo(21.25f, 11.05f)
-                quadTo(21.55f, 12.5f, 21.25f, 13.95f)
-                lineTo(19.1f, 14.4f)
-                quadTo(18.8f, 15.35f, 18.35f, 16.15f)
-                lineTo(19.55f, 18.05f)
-                quadTo(18.75f, 19.25f, 17.6f, 20.0f)
-                lineTo(15.7f, 18.8f)
-                quadTo(14.9f, 19.25f, 13.95f, 19.55f)
-                lineTo(13.45f, 21.75f)
-                quadTo(12.0f, 22.1f, 10.55f, 21.75f)
-                lineTo(10.05f, 19.55f)
-                quadTo(9.1f, 19.25f, 8.3f, 18.8f)
-                lineTo(6.4f, 20.0f)
-                quadTo(5.25f, 19.25f, 4.45f, 18.05f)
-                lineTo(5.65f, 16.15f)
-                quadTo(5.2f, 15.35f, 4.9f, 14.4f)
-                lineTo(2.75f, 13.95f)
-                quadTo(2.45f, 12.5f, 2.75f, 11.05f)
-                lineTo(4.9f, 10.6f)
-                quadTo(5.2f, 9.65f, 5.65f, 8.85f)
-                lineTo(4.45f, 6.95f)
-                quadTo(5.25f, 5.75f, 6.4f, 5.0f)
-                lineTo(8.3f, 6.2f)
-                quadTo(9.1f, 5.75f, 10.05f, 5.45f)
+                val cx = 12f
+                val cy = 12f
+                val rInner = 6.55f
+                val rOuter = 8.65f
+                val teeth = 8
+                val step = (2.0 * Math.PI) / teeth
+                val pts = ArrayList<Pair<Float, Float>>(teeth * 4)
+                for (i in 0 until teeth) {
+                    val base = i * step - Math.PI / 2.0
+                    val a1 = base - step * 0.25
+                    val a2 = base - step * 0.14
+                    val a3 = base + step * 0.14
+                    val a4 = base + step * 0.25
+                    pts.add((cx + rInner * kotlin.math.cos(a1)).toFloat() to (cy + rInner * kotlin.math.sin(a1)).toFloat())
+                    pts.add((cx + rOuter * kotlin.math.cos(a2)).toFloat() to (cy + rOuter * kotlin.math.sin(a2)).toFloat())
+                    pts.add((cx + rOuter * kotlin.math.cos(a3)).toFloat() to (cy + rOuter * kotlin.math.sin(a3)).toFloat())
+                    pts.add((cx + rInner * kotlin.math.cos(a4)).toFloat() to (cy + rInner * kotlin.math.sin(a4)).toFloat())
+                }
+                moveTo(pts[0].first, pts[0].second)
+                for (i in 1 until pts.size) {
+                    lineTo(pts[i].first, pts[i].second)
+                }
                 close()
             }
         }

@@ -377,6 +377,13 @@ fun SereneGlassCheckbox(
                 role = Role.Checkbox
                 toggleableState = ToggleableState(checked)
             }
+            .sereneTactileCapsule(
+                shape = SereneShapes.Capsule,
+                pressScale = 1.18f,
+                maxDragDp = 5f,
+                glowColor = if (checked) palette.accent else Color.White,
+                glowAlpha = 0.22f,
+            )
             .sereneGlass(
                 shape = SereneShapes.Capsule,
                 fillColor = fill,

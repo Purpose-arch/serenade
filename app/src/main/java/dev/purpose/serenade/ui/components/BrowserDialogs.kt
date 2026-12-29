@@ -2,12 +2,17 @@ package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,14 +53,69 @@ import dev.purpose.serenade.R
 import dev.purpose.serenade.design.components.SereneGlassPrimaryButton
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.engine.PendingJsDialog
 import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError
 
 private val IosAlertShape = RoundedCornerShape(14.dp)
 
+@Composable
+private fun DialogActionButton(
+    label: String,
+    color: Color,
+    fontWeight: FontWeight = FontWeight.Normal,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val palette = LocalSerenePalette.current
+    val view = LocalView.current
+    val reducedMotion = rememberPrefersReducedMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val labelScale by animateFloatAsState(
+        targetValue = if (pressed && !reducedMotion) 1.09f else 1f,
+        animationSpec = if (pressed) {
+            spring(dampingRatio = 0.72f, stiffness = 560f)
+        } else {
+            spring(dampingRatio = 0.64f, stiffness = 320f)
+        },
+        label = "dialogBtnScale",
+    )
+    val pressHighlight = if (pressed) {
+        if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+    } else {
+        Color.Transparent
+    }
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .background(pressHighlight)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    view.performSereneSegmentTick()
+                    onClick()
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label.lowercase(),
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = fontWeight),
+            color = color,
+            modifier = Modifier.graphicsLayer {
+                scaleX = labelScale
+                scaleY = labelScale
+            },
+        )
+    }
+}
+
 /**
- * Calm iOS 15-style alert dialog with smooth fade transitions (no shrinking collapse).
+ * Calm iOS 15-style alert dialog with spring card pop and symmetrical grow-on-press buttons.
  */
 @Composable
 fun MonochromeDialogFrame(
@@ -66,6 +128,7 @@ fun MonochromeDialogFrame(
     primaryLabel: String? = null,
     onPrimary: (() -> Unit)? = null,
     primaryColor: Color? = null,
+    cardModifier: Modifier = Modifier,
 ) {
     val palette = LocalSerenePalette.current
     val dividerColor = if (palette.isDark) Color(0xFF38383A) else Color(0xFFC6C6C8).copy(alpha = 0.8f)
@@ -85,7 +148,7 @@ fun MonochromeDialogFrame(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier
+            modifier = cardModifier
                 .widthIn(min = 264.dp, max = 296.dp)
                 .clip(IosAlertShape)
                 .background(surfaceColor, IosAlertShape)
@@ -135,19 +198,12 @@ fun MonochromeDialogFrame(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (secondaryLabel != null && onSecondary != null) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(onClick = onSecondary),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = secondaryLabel.lowercase(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = palette.accent,
-                        )
-                    }
+                    DialogActionButton(
+                        label = secondaryLabel,
+                        color = palette.accent,
+                        modifier = Modifier.weight(1f),
+                        onClick = onSecondary,
+                    )
                     Box(
                         modifier = Modifier
                             .width(0.5.dp)
@@ -156,19 +212,13 @@ fun MonochromeDialogFrame(
                     )
                 }
                 if (primaryLabel != null && onPrimary != null) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(onClick = onPrimary),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = primaryLabel.lowercase(),
-                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = primaryColor ?: palette.accent,
-                        )
-                    }
+                    DialogActionButton(
+                        label = primaryLabel,
+                        color = primaryColor ?: palette.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                        onClick = onPrimary,
+                    )
                 }
             }
         }
@@ -185,6 +235,7 @@ fun BrowserDialogsHost(
     onClearSslError: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
+    val reducedMotion = rememberPrefersReducedMotion()
     var retainedPermission by remember { mutableStateOf(permission) }
     var retainedJs by remember { mutableStateOf(jsDialog) }
     var retainedSsl by remember { mutableStateOf(sslError) }
@@ -193,10 +244,21 @@ fun BrowserDialogsHost(
     LaunchedEffect(jsDialog) { if (jsDialog != null) retainedJs = jsDialog }
     LaunchedEffect(sslError) { if (sslError != null) retainedSsl = sslError }
 
+    val cardEnter = if (reducedMotion) {
+        fadeIn(tween(100))
+    } else {
+        scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f))
+    }
+    val cardExit = if (reducedMotion) {
+        fadeOut(tween(80))
+    } else {
+        scaleOut(targetScale = 0.96f, animationSpec = tween(140))
+    }
+
     AnimatedVisibility(
         visible = permission != null,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(140)),
     ) {
         val active = retainedPermission ?: return@AnimatedVisibility
         MonochromeDialogFrame(
@@ -216,13 +278,14 @@ fun BrowserDialogsHost(
                 active.onAllow()
                 onClearPermission()
             },
+            cardModifier = Modifier.animateEnterExit(enter = cardEnter, exit = cardExit),
         )
     }
 
     AnimatedVisibility(
         visible = jsDialog != null,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(140)),
     ) {
         val active = retainedJs ?: return@AnimatedVisibility
         var promptText by remember(active) {
@@ -283,13 +346,14 @@ fun BrowserDialogsHost(
                 }
                 onClearJsDialog()
             },
+            cardModifier = Modifier.animateEnterExit(enter = cardEnter, exit = cardExit),
         )
     }
 
     AnimatedVisibility(
         visible = sslError != null,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(140)),
     ) {
         val active = retainedSsl ?: return@AnimatedVisibility
         MonochromeDialogFrame(
@@ -309,6 +373,7 @@ fun BrowserDialogsHost(
                 active.onBack()
                 onClearSslError()
             },
+            cardModifier = Modifier.animateEnterExit(enter = cardEnter, exit = cardExit),
         )
     }
 }

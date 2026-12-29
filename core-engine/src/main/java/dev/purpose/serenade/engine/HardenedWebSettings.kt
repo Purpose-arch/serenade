@@ -42,6 +42,8 @@ object HardenedWebSettings {
         settings.displayZoomControls = false
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
+        settings.textZoom = 100
+        settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
         settings.cacheMode = WebSettings.LOAD_DEFAULT
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

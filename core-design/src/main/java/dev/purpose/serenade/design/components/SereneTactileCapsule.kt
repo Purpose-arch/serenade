@@ -1,131 +1,321 @@
 package dev.purpose.serenade.design.components
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import dev.purpose.serenade.design.theme.SereneMotion
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import androidx.compose.ui.input.pointer.SuspendingPointerInputModifierNode
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.invalidatePlacement
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.tanh
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+private fun readReducedMotionSetting(context: Context): Boolean = try {
+    Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f,
+    ) == 0f
+} catch (_: Throwable) {
+    false
+}
+
+private val PressSpatialSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 560f)
+private val ReleaseSpatialSpring = spring<Float>(dampingRatio = 0.64f, stiffness = 310f)
+private val EffectsFastSpring = spring<Float>(dampingRatio = 1.0f, stiffness = 680f)
+
+internal data class TactileCapsuleTransform(
+    val translationX: Float,
+    val translationY: Float,
+    val scaleX: Float,
+    val scaleY: Float,
+)
+
 /**
- * Tactile Liquid Glass capsule modifier:
- * - soft grow-on-press (`1.03–1.07f`)
- * - silky radial touch-following glow with animated fade
- * - volume-preserving `tanh` rubber stretch along drag axis
- * - organic spring return (`SereneMotion.PressReturn`)
+ * Omni-directional liquid-glass physics inspired by Serenity's tactile engine:
+ * - smooth `tanh` displacement freely in any 2D direction (no hard walls or axis popping)
+ * - continuous area-preserving elastic stretch along the actual drag vector
+ */
+internal fun computeTactileCapsuleTransform(
+    pressed: Boolean,
+    dragDeltaX: Float,
+    dragDeltaY: Float,
+    widthPx: Float,
+    pressScale: Float = 1.10f,
+    maxDragPx: Float = 24f,
+    dragFalloffPx: Float = 96f,
+): TactileCapsuleTransform {
+    val safeFalloff = dragFalloffPx.coerceAtLeast(1f)
+    val safeWidth = widthPx.coerceAtLeast(48f)
+    val tx = if (pressed) maxDragPx * tanh((dragDeltaX / safeFalloff).toDouble()).toFloat() else 0f
+    val ty = if (pressed) maxDragPx * tanh((dragDeltaY / safeFalloff).toDouble()).toFloat() else 0f
+    val grow = if (pressed) pressScale else 1f
+    val mag = if (pressed) hypot(tx, ty) else 0f
+    val stretchMag = (mag / (1.5f * safeWidth)).coerceIn(0f, 0.14f)
+    // Smooth directional bias in [-1, 1]: +1 pure horizontal, -1 pure vertical, 0 diagonal.
+    val denom = (abs(tx) + abs(ty)).coerceAtLeast(0.001f)
+    val bias = (abs(tx) - abs(ty)) / denom
+    val sx = grow * (1f + stretchMag * bias)
+    val sy = grow * (1f - stretchMag * bias)
+    return TactileCapsuleTransform(
+        translationX = tx,
+        translationY = ty,
+        scaleX = sx,
+        scaleY = sy,
+    )
+}
+
+/**
+ * Zero-recomposition tactile liquid-glass capsule modifier backed by [Modifier.Node].
  * Uses [PointerEventPass.Initial] so `clickable`, haptics, and accessibility continue working.
  */
 fun Modifier.sereneTactileCapsule(
     enabled: Boolean = true,
     shape: Shape,
-    pressScale: Float = 1.055f,
-    maxDragDp: Float = 7f,
+    pressScale: Float = 1.07f,
+    maxDragDp: Float = 9f,
     glowColor: Color = Color.White,
-    glowAlpha: Float = 0.22f,
-): Modifier = composed {
-    if (!enabled) return@composed this
-    val reducedMotion = rememberPrefersReducedMotion()
-    val scope = rememberCoroutineScope()
-    val scale = remember { Animatable(1f) }
-    val glow = remember { Animatable(0f) }
-    val stretchOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    var touchPoint by remember { mutableStateOf(Offset.Unspecified) }
+    glowAlpha: Float = 0.24f,
+): Modifier {
+    if (!enabled) return this
+    return this then TactileCapsuleElement(
+        shape = shape,
+        pressScale = pressScale,
+        maxDragDp = maxDragDp,
+        glowColor = glowColor,
+        glowAlpha = glowAlpha,
+    )
+}
 
-    this
-        .graphicsLayer {
-            val s = scale.value
-            val d = stretchOffset.value
-            val maxPx = maxDragDp * density
-            val mag = hypot(d.x, d.y)
-            if (reducedMotion || mag < 0.5f) {
-                scaleX = s
-                scaleY = s
-                translationX = 0f
-                translationY = 0f
-            } else {
-                val stretch = 1f + 0.068f * tanh((mag / (maxPx.coerceAtLeast(1f) * 2.2f)).toDouble()).toFloat()
-                val horizontalBias = abs(d.x) >= abs(d.y)
-                scaleX = s * if (horizontalBias) stretch else (1f / stretch)
-                scaleY = s * if (horizontalBias) (1f / stretch) else stretch
-                translationX = (maxPx * tanh((d.x / (maxPx * 2.6f)).toDouble())).toFloat()
-                translationY = (maxPx * tanh((d.y / (maxPx * 2.6f)).toDouble())).toFloat()
-            }
-        }
-        .drawWithContent {
-            drawContent()
-            val g = glow.value
-            if (!reducedMotion && g > 0.01f && touchPoint != Offset.Unspecified) {
-                val outline = shape.createOutline(size, layoutDirection, this)
-                val radius = size.maxDimension * 0.78f
-                val brush = Brush.radialGradient(
-                    colors = listOf(
-                        glowColor.copy(alpha = glowAlpha * g),
-                        Color.Transparent,
-                    ),
-                    center = touchPoint,
-                    radius = radius.coerceAtLeast(1f),
-                )
-                drawOutline(outline = outline, brush = brush)
-            }
-        }
-        .pointerInput(pressScale, reducedMotion) {
+private data class TactileCapsuleElement(
+    val shape: Shape,
+    val pressScale: Float,
+    val maxDragDp: Float,
+    val glowColor: Color,
+    val glowAlpha: Float,
+) : ModifierNodeElement<TactileCapsuleNode>() {
+    override fun create(): TactileCapsuleNode = TactileCapsuleNode(
+        shape = shape,
+        pressScale = pressScale,
+        maxDragDp = maxDragDp,
+        glowColor = glowColor,
+        glowAlpha = glowAlpha,
+    )
+
+    override fun update(node: TactileCapsuleNode) {
+        node.updateParams(
+            shape = shape,
+            pressScale = pressScale,
+            maxDragDp = maxDragDp,
+            glowColor = glowColor,
+            glowAlpha = glowAlpha,
+        )
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "sereneTactileCapsule"
+        properties["shape"] = shape
+        properties["pressScale"] = pressScale
+        properties["maxDragDp"] = maxDragDp
+        properties["glowColor"] = glowColor
+        properties["glowAlpha"] = glowAlpha
+    }
+}
+
+private class TactileCapsuleNode(
+    private var shape: Shape,
+    private var pressScale: Float,
+    private var maxDragDp: Float,
+    private var glowColor: Color,
+    private var glowAlpha: Float,
+) : DelegatingNode(),
+    LayoutModifierNode,
+    DrawModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private var pointerPos: Offset = Offset.Unspecified
+    private var widthPx: Float = 0f
+    private var isPressed: Boolean = false
+    private var reducedMotion: Boolean = false
+    private var maxDragPx: Float = 0f
+    private var falloffPx: Float = 1f
+
+    private val animTx = Animatable(0f)
+    private val animTy = Animatable(0f)
+    private val animSx = Animatable(1f)
+    private val animSy = Animatable(1f)
+    private val animGlow = Animatable(0f)
+
+    @Suppress("unused")
+    private val pointerInputNode = delegate(
+        SuspendingPointerInputModifierNode {
             awaitEachGesture {
-                val down = awaitFirstDown(
-                    requireUnconsumed = false,
-                    pass = PointerEventPass.Initial,
-                )
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                reducedMotion = readReducedMotionSetting(currentValueOf(LocalContext))
                 val startPos = down.position
-                touchPoint = startPos
+                pointerPos = startPos
+                isPressed = true
+                invalidatePlacement()
+
+                val glowJob: Job = coroutineScope.launch {
+                    animGlow.animateTo(glowAlpha, EffectsFastSpring)
+                }
+                var pressSxJob: Job? = null
+                var pressSyJob: Job? = null
+                var dragSnapJob: Job? = null
                 if (!reducedMotion) {
-                    scope.launch { glow.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 620f)) }
-                    scope.launch { scale.animateTo(pressScale, SereneMotion.TactilePress) }
+                    val t = computeTactileCapsuleTransform(
+                        pressed = true,
+                        dragDeltaX = 0f,
+                        dragDeltaY = 0f,
+                        widthPx = widthPx,
+                        pressScale = pressScale,
+                        maxDragPx = maxDragPx,
+                        dragFalloffPx = falloffPx,
+                    )
+                    pressSxJob = coroutineScope.launch { animSx.animateTo(t.scaleX, PressSpatialSpring) }
+                    pressSyJob = coroutineScope.launch { animSy.animateTo(t.scaleY, PressSpatialSpring) }
                 }
                 try {
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
-                        touchPoint = change.position
+                        pointerPos = change.position
+                        invalidateDraw()
                         if (!reducedMotion) {
-                            scope.launch {
-                                stretchOffset.snapTo(change.position - startPos)
+                            val d = change.position - startPos
+                            val t = computeTactileCapsuleTransform(
+                                pressed = true,
+                                dragDeltaX = d.x,
+                                dragDeltaY = d.y,
+                                widthPx = widthPx,
+                                pressScale = pressScale,
+                                maxDragPx = maxDragPx,
+                                dragFalloffPx = falloffPx,
+                            )
+                            pressSxJob?.cancel()
+                            pressSyJob?.cancel()
+                            dragSnapJob?.cancel()
+                            dragSnapJob = coroutineScope.launch {
+                                animTx.snapTo(t.translationX)
+                                animTy.snapTo(t.translationY)
+                                animSx.snapTo(t.scaleX)
+                                animSy.snapTo(t.scaleY)
                             }
                         }
                     }
                 } finally {
+                    isPressed = false
+                    invalidatePlacement()
+                    pressSxJob?.cancel()
+                    pressSyJob?.cancel()
+                    dragSnapJob?.cancel()
+                    glowJob.cancel()
+                    coroutineScope.launch { animGlow.animateTo(0f, EffectsFastSpring) }
                     if (!reducedMotion) {
-                        scope.launch { glow.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 340f)) }
-                        scope.launch { scale.animateTo(1f, SereneMotion.PressReturn) }
-                        scope.launch {
-                            stretchOffset.animateTo(
-                                Offset.Zero,
-                                spring(dampingRatio = 0.66f, stiffness = 390f),
-                            )
-                        }
+                        coroutineScope.launch { animTx.animateTo(0f, ReleaseSpatialSpring) }
+                        coroutineScope.launch { animTy.animateTo(0f, ReleaseSpatialSpring) }
+                        coroutineScope.launch { animSx.animateTo(1f, ReleaseSpatialSpring) }
+                        coroutineScope.launch { animSy.animateTo(1f, ReleaseSpatialSpring) }
                     }
                 }
             }
+        },
+    )
+
+    override fun onDetach() {
+        isPressed = false
+        pointerPos = Offset.Unspecified
+    }
+
+    fun updateParams(
+        shape: Shape,
+        pressScale: Float,
+        maxDragDp: Float,
+        glowColor: Color,
+        glowAlpha: Float,
+    ) {
+        val needsRedraw = this.glowColor != glowColor || this.glowAlpha != glowAlpha
+        val needsPlacement = this.shape != shape ||
+            this.pressScale != pressScale ||
+            this.maxDragDp != maxDragDp
+        this.shape = shape
+        this.pressScale = pressScale
+        this.maxDragDp = maxDragDp
+        this.glowColor = glowColor
+        this.glowAlpha = glowAlpha
+        if (isAttached) {
+            if (needsPlacement) invalidatePlacement()
+            if (needsRedraw) invalidateDraw()
         }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        maxDragPx = maxDragDp.dp.toPx()
+        falloffPx = 48.dp.toPx()
+        val placeable = measurable.measure(constraints)
+        widthPx = placeable.width.toFloat()
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(
+                x = 0,
+                y = 0,
+                zIndex = if (isPressed) 1f else 0f,
+            ) {
+                translationX = animTx.value
+                translationY = animTy.value
+                scaleX = animSx.value
+                scaleY = animSy.value
+                clip = true
+                this.shape = this@TactileCapsuleNode.shape
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        val g = animGlow.value
+        val p = pointerPos
+        if (g > 0.005f && p != Offset.Unspecified) {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val radius = (size.maxDimension * 0.78f).coerceAtLeast(64f)
+            drawOutline(
+                outline = outline,
+                brush = Brush.radialGradient(
+                    colors = listOf(glowColor.copy(alpha = g), Color.Transparent),
+                    center = p,
+                    radius = radius,
+                ),
+            )
+        }
+    }
 }

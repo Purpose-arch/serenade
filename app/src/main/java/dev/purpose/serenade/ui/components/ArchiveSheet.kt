@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.R
@@ -33,8 +34,11 @@ import dev.purpose.serenade.design.components.SereneInsetDivider
 import dev.purpose.serenade.design.components.SereneInsetGroupCard
 import dev.purpose.serenade.design.components.SereneInsetRow
 import dev.purpose.serenade.design.components.SereneIosNavBar
+import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneShapes
+import dev.purpose.serenade.design.theme.performSereneSegmentTick
 
 /**
  * Closed-tabs archive sheet in iOS 15 inset-grouped style.
@@ -48,6 +52,7 @@ fun ArchiveSheet(
     onClose: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
+    val view = LocalView.current
     val groupedBg = if (palette.isDark) palette.background else Color(0xFFF2F2F7)
     val listState = rememberLazyListState()
     val scrolled by remember {
@@ -74,10 +79,20 @@ fun ArchiveSheet(
                         style = MaterialTheme.typography.bodyLarge,
                         color = palette.danger,
                         modifier = Modifier
+                            .sereneTactileCapsule(
+                                shape = SereneShapes.Capsule,
+                                pressScale = 1.08f,
+                                maxDragDp = 6f,
+                                glowColor = palette.danger,
+                                glowAlpha = 0.16f,
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = onClearAll,
+                                onClick = {
+                                    view.performSereneSegmentTick()
+                                    onClearAll()
+                                },
                             )
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     )

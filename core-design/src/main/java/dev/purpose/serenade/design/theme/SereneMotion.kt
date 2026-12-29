@@ -47,21 +47,24 @@ object SereneMotion {
     const val BLOOM_SPAN_MS = 520
 
     // Living springs — omnibox & search (Wave Rise)
-    val SearchOpenSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 270f)
-    val SearchCloseSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 360f)
-    val SearchMorphSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 290f)
-    val SearchOpenOffsetSpring = spring<IntOffset>(dampingRatio = 0.82f, stiffness = 270f)
-    val SearchCloseOffsetSpring = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 360f)
+    val SearchOpenSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 280f)
+    val SearchCloseSpring = spring<Float>(dampingRatio = 0.90f, stiffness = 380f)
+    val SearchMorphSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 300f)
+    val SearchOpenOffsetSpring = spring<IntOffset>(dampingRatio = 0.82f, stiffness = 280f)
+    val SearchCloseOffsetSpring = spring<IntOffset>(dampingRatio = 0.90f, stiffness = 380f)
 
     // Tab stack (Deck Deal), Hero Zoom & iOS Parallax push/pop springs
-    val TabStackEnterSpring = spring<Float>(dampingRatio = 0.80f, stiffness = 260f)
-    val TabStackExitSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 340f)
-    val TabStackEnterOffsetSpring = spring<IntOffset>(dampingRatio = 0.80f, stiffness = 260f)
-    val TabStackExitOffsetSpring = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 340f)
-    val HeroZoomEnterSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 280f)
-    val SheetSlideSpring = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 310f)
-    val IosSheetEnterSpring = spring<IntOffset>(dampingRatio = 0.90f, stiffness = 300f)
-    val IosSheetExitSpring = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 340f)
+    val TabStackEnterSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 300f)
+    val TabStackExitSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 380f)
+    val TabStackEnterOffsetSpring = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 300f)
+    val TabStackExitOffsetSpring = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 380f)
+    val TabSwitchSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 320f)
+    val HeroZoomEnterSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 290f)
+    val SheetSlideSpring = spring<IntOffset>(dampingRatio = 0.90f, stiffness = 340f)
+    val IosSheetEnterSpring = spring<IntOffset>(dampingRatio = 0.90f, stiffness = 340f)
+    val IosSheetExitSpring = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 380f)
+    val IosSheetParallaxPushSpring = spring<Float>(dampingRatio = 0.90f, stiffness = 340f)
+    val IosSheetParallaxPopSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 380f)
 
     // Color & surface transitions
     val ColorTween = tween<Color>(durationMillis = OVERLAY_FADE_MS, easing = EaseOut)
@@ -71,9 +74,9 @@ object SereneMotion {
     val SpatialFast = spring<Float>(dampingRatio = 0.78f, stiffness = 380f)
     val PanelResize = spring<Float>(dampingRatio = 0.84f, stiffness = 310f)
     val SoftResize = spring<Float>(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = 300f)
-    val PressReturn = spring<Float>(dampingRatio = 0.72f, stiffness = 360f)
-    val TactilePress = spring<Float>(dampingRatio = 0.76f, stiffness = 420f)
-    val CardSwipeBack = spring<Float>(dampingRatio = 0.78f, stiffness = 290f)
+    val PressReturn = spring<Float>(dampingRatio = 0.74f, stiffness = 380f)
+    val TactilePress = spring<Float>(dampingRatio = 0.78f, stiffness = 440f)
+    val CardSwipeBack = spring<Float>(dampingRatio = 0.80f, stiffness = 320f)
 
     // Reusable overlay / sheet transitions
     fun <T> enterSpec(durationMillis: Int = TAB_SLIDE_MS) =

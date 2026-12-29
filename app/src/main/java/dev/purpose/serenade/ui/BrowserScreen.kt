@@ -9,20 +9,16 @@ import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -44,11 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.abs
 import kotlin.math.hypot
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -65,6 +62,7 @@ import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.SereneGlassToastHost
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.engine.AuthTabLauncher
 import dev.purpose.serenade.engine.HardenedWebSettings
 import dev.purpose.serenade.engine.SerenadeWebChromeClient
@@ -83,6 +81,8 @@ import dev.purpose.serenade.ui.components.HistorySheet
 import dev.purpose.serenade.ui.components.NewTabScreen
 import dev.purpose.serenade.ui.components.PrismMorphMenu
 import dev.purpose.serenade.ui.components.SettingsScreen
+import dev.purpose.serenade.ui.components.SheetNavigationHost
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -109,48 +109,134 @@ fun BrowserScreen(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val reducedMotion = rememberPrefersReducedMotion()
+    val screenWidthPx = with(density) {
+        LocalConfiguration.current.screenWidthDp.dp.toPx().coerceAtLeast(1f)
+    }
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     var barHeightPx by remember { mutableIntStateOf(0) }
-    var tabSlideDir by remember { mutableIntStateOf(0) }
-    var pendingHeroZoom by remember { mutableStateOf(false) }
-    var pendingIrisBloom by remember { mutableStateOf(false) }
-    val tabTransitionOffsetX = remember { Animatable(0f) }
+    val tabTransitionProgress = remember { Animatable(1f) }
+    var tabTransitionDir by remember { mutableIntStateOf(0) }
     val heroZoomProgress = remember { Animatable(1f) }
     val irisBloomProgress = remember { Animatable(1f) }
-    val tabSlideDistancePx = with(density) { 96.dp.toPx() }
+    val sheetParallaxProgress = remember { Animatable(0f) }
+    val archiveParallaxProgress = remember { Animatable(0f) }
+    val barDragX = remember { Animatable(0f) }
+    val barDragY = remember { Animatable(0f) }
+    val onBarDragPreview: (Float, Float) -> Unit = { dxFrac, dyFrac ->
+        if (!reducedMotion) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                barDragX.snapTo(dxFrac.coerceIn(-1.15f, 1.15f))
+                barDragY.snapTo(dyFrac.coerceIn(0f, 1.15f))
+            }
+        }
+    }
+    val onBarDragRelease: (Boolean) -> Unit = { committed ->
+        if (reducedMotion || committed) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                barDragX.snapTo(0f)
+                barDragY.snapTo(0f)
+            }
+        } else {
+            scope.launch {
+                barDragX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 360f))
+            }
+            scope.launch {
+                barDragY.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 360f))
+            }
+        }
+    }
+    val tabSlideDistancePx = with(density) { 108.dp.toPx() }
+    val verticalPeekPx = with(density) { 24.dp.toPx() }
     val activeTab = state.activeTab
     // Site dark mode automatically follows the app theme (Graphite = dark, Glass = light).
     val darkeningActive = palette.isDark
 
-    LaunchedEffect(activeTab.id) {
-        val dir = tabSlideDir
-        if (dir != 0) {
-            tabSlideDir = 0
-            tabTransitionOffsetX.snapTo(dir * tabSlideDistancePx)
-            tabTransitionOffsetX.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 340f),
+    val isMainSheetOpen = when (state.overlay) {
+        ActiveOverlay.BOOKMARKS,
+        ActiveOverlay.HISTORY,
+        ActiveOverlay.DOWNLOADS,
+        ActiveOverlay.SETTINGS,
+        ActiveOverlay.FLAGS,
+        -> true
+        else -> false
+    }
+    val isArchiveOpen = state.overlay == ActiveOverlay.ARCHIVE
+
+    // Drive underlying iOS parallax push/pop continuously in sync with sheet state
+    LaunchedEffect(isMainSheetOpen, reducedMotion) {
+        val target = if (isMainSheetOpen) 1f else 0f
+        if (reducedMotion) {
+            sheetParallaxProgress.snapTo(target)
+        } else {
+            sheetParallaxProgress.animateTo(
+                targetValue = target,
+                animationSpec = if (isMainSheetOpen) {
+                    SereneMotion.IosSheetParallaxPushSpring
+                } else {
+                    SereneMotion.IosSheetParallaxPopSpring
+                },
             )
         }
-        if (pendingHeroZoom) {
-            pendingHeroZoom = false
-            heroZoomProgress.snapTo(0f)
-            heroZoomProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = SereneMotion.HeroZoomEnterSpring,
+    }
+    LaunchedEffect(isArchiveOpen, reducedMotion) {
+        val target = if (isArchiveOpen) 1f else 0f
+        if (reducedMotion) {
+            archiveParallaxProgress.snapTo(target)
+        } else {
+            archiveParallaxProgress.animateTo(
+                targetValue = target,
+                animationSpec = if (isArchiveOpen) {
+                    SereneMotion.IosSheetParallaxPushSpring
+                } else {
+                    SereneMotion.IosSheetParallaxPopSpring
+                },
             )
         }
-        if (pendingIrisBloom) {
-            pendingIrisBloom = false
-            irisBloomProgress.snapTo(0f)
-            irisBloomProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = SereneMotion.BLOOM_SPAN_MS,
-                    easing = SereneMotion.BloomCurve,
-                ),
-            )
+    }
+
+    // Synchronous zero-flash helpers for tab switches (snap before state update)
+    val triggerCycleTab: (Int) -> Unit = { delta ->
+        if (!reducedMotion) {
+            tabTransitionDir = delta
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                tabTransitionProgress.snapTo(0f)
+                tabTransitionProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = SereneMotion.TabSwitchSpring,
+                )
+            }
         }
+        viewModel.cycleTab(delta)
+    }
+    val triggerSelectTab: (String) -> Unit = { id ->
+        if (!reducedMotion) {
+            tabTransitionDir = 0
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                heroZoomProgress.snapTo(0f)
+                heroZoomProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = SereneMotion.HeroZoomEnterSpring,
+                )
+            }
+        }
+        viewModel.selectTab(id)
+    }
+    val triggerNewTab: () -> Unit = {
+        if (!reducedMotion) {
+            tabTransitionDir = 0
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                irisBloomProgress.snapTo(0f)
+                irisBloomProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = SereneMotion.BLOOM_SPAN_MS,
+                        easing = SereneMotion.BloomCurve,
+                    ),
+                )
+            }
+        }
+        viewModel.openNewTab()
     }
 
     // Keep system status/nav bar icon polarity crisp on NewTab, Crash overlay, and every full-screen sheet
@@ -197,87 +283,127 @@ fun BrowserScreen(
             .fillMaxSize()
             .background(palette.background),
     ) {
-        if (activeTab.isNewTab) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithContent {
-                        val p = irisBloomProgress.value
-                        if (p >= 0.999f) {
-                            drawContent()
-                        } else {
-                            val origin = Offset(size.width * 0.85f, size.height * 0.92f)
-                            val maxR = hypot(size.width, size.height) * 1.15f
-                            val radius = (maxR * p).coerceAtLeast(1f)
-                            val path = Path().apply {
-                                addOval(Rect(center = origin, radius = radius))
-                            }
-                            clipPath(path) {
-                                this@drawWithContent.drawContent()
-                            }
-                            drawCircle(
-                                color = palette.accent.copy(alpha = (1f - p) * 0.34f),
-                                radius = radius,
-                                center = origin,
-                            )
-                        }
-                    },
-            ) {
-                NewTabScreen(
-                    isPrivate = activeTab.isPrivate,
-                    favorites = bookmarks,
-                    position = settings.addressBarPosition,
-                    onOpenFavorite = { url -> viewModel.navigateActive(url) },
-                    onRemoveFavorite = { url ->
-                        viewModel.removeBookmark(url, showFeedback = true)
-                    },
-                    onSearchClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
-                    onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
-                    onMenuAnchorPositioned = { rect -> menuAnchor = rect },
-                    onSwipeToTabs = { viewModel.setOverlay(ActiveOverlay.TABS) },
-                    onSwipeTab = { delta ->
-                        tabSlideDir = delta
-                        viewModel.cycleTab(delta)
-                    },
-                )
-            }
-        } else if (activeTab.isCrashed) {
-            CrashRecoveryOverlay(
-                onReload = { viewModel.navigateActive(activeTab.url) },
-            )
-        } else {
-            val isBarBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
-            val barInsetDp = with(density) { barHeightPx.toDp() }
-
-            // Fixed-slot Box layout: WebView stays in the exact same composition slot when switching
-            // TOP <-> BOTTOM, eliminating the blank/empty rectangle bug caused by Column reordering.
-            Box(modifier = Modifier.fillMaxSize()) {
+        // Underlying browser layer: receives iOS parallax push-back + subtle dim when a sheet is pushed
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val sp = sheetParallaxProgress.value
+                    translationX = -sp * screenWidthPx * 0.28f
+                }
+                .drawWithContent {
+                    drawContent()
+                    val sp = sheetParallaxProgress.value
+                    if (sp > 0.005f) {
+                        drawRect(color = Color.Black.copy(alpha = (sp * 0.26f).coerceIn(0f, 0.26f)))
+                    }
+                },
+        ) {
+            if (activeTab.isNewTab) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(
-                            if (isBarBottom) {
-                                Modifier
-                                    .statusBarsPadding()
-                                    .imePadding()
-                                    .padding(bottom = barInsetDp)
-                            } else {
-                                Modifier
-                                    .navigationBarsPadding()
-                                    .imePadding()
-                                    .padding(top = barInsetDp)
-                            },
-                        )
                         .graphicsLayer {
+                            val tp = tabTransitionProgress.value
                             val hz = heroZoomProgress.value
-                            translationX = tabTransitionOffsetX.value
-                            translationY = (1f - hz) * 24f * density.density
-                            val s = 0.84f + 0.16f * hz
+                            val dx = barDragX.value
+                            val dy = barDragY.value
+                            val invTp = 1f - tp
+                            val pullDir = if (settings.addressBarPosition == AddressBarPosition.TOP) 1f else -1f
+                            translationX = tabTransitionDir * tabSlideDistancePx * invTp + dx * screenWidthPx * 0.16f
+                            translationY = (1f - hz) * 26f * density.density + pullDir * dy * verticalPeekPx
+                            val dragScale = (1f - abs(dx) * 0.036f - dy * 0.032f).coerceIn(0.92f, 1f)
+                            val s = (0.96f + 0.04f * tp) * (0.88f + 0.12f * hz) * dragScale
                             scaleX = s
                             scaleY = s
-                            alpha = 0.65f + 0.35f * hz.coerceIn(0f, 1f)
+                            alpha = (0.60f + 0.40f * tp).coerceIn(0f, 1f) *
+                                (0.72f + 0.28f * hz).coerceIn(0f, 1f) *
+                                (1f - abs(dx) * 0.12f - dy * 0.06f).coerceIn(0.80f, 1f)
+                        }
+                        .drawWithContent {
+                            val p = irisBloomProgress.value
+                            if (p >= 0.999f) {
+                                drawContent()
+                            } else {
+                                val origin = Offset(size.width * 0.85f, size.height * 0.92f)
+                                val maxR = hypot(size.width, size.height) * 1.15f
+                                val radius = (maxR * p).coerceAtLeast(1f)
+                                val path = Path().apply {
+                                    addOval(Rect(center = origin, radius = radius))
+                                }
+                                clipPath(path) {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawCircle(
+                                    color = palette.accent.copy(alpha = (1f - p) * 0.28f),
+                                    radius = radius,
+                                    center = origin,
+                                )
+                            }
                         },
                 ) {
+                    NewTabScreen(
+                        isPrivate = activeTab.isPrivate,
+                        favorites = bookmarks,
+                        position = settings.addressBarPosition,
+                        onOpenFavorite = { url -> viewModel.navigateActive(url) },
+                        onRemoveFavorite = { url ->
+                            viewModel.removeBookmark(url, showFeedback = true)
+                        },
+                        onSearchClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
+                        onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
+                        onMenuAnchorPositioned = { rect -> menuAnchor = rect },
+                        onSwipeToTabs = { viewModel.setOverlay(ActiveOverlay.TABS) },
+                        onSwipeTab = triggerCycleTab,
+                        onDragPreview = onBarDragPreview,
+                        onDragRelease = onBarDragRelease,
+                    )
+                }
+            } else if (activeTab.isCrashed) {
+                CrashRecoveryOverlay(
+                    onReload = { viewModel.navigateActive(activeTab.url) },
+                )
+            } else {
+                val isBarBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
+                val barInsetDp = with(density) { barHeightPx.toDp() }
+
+                // Fixed-slot Box layout: WebView stays in the exact same composition slot when switching
+                // TOP <-> BOTTOM, eliminating the blank/empty rectangle bug caused by Column reordering.
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (isBarBottom) {
+                                    Modifier
+                                        .statusBarsPadding()
+                                        .imePadding()
+                                        .padding(bottom = barInsetDp)
+                                } else {
+                                    Modifier
+                                        .navigationBarsPadding()
+                                        .imePadding()
+                                        .padding(top = barInsetDp)
+                                },
+                            )
+                            .graphicsLayer {
+                                val tp = tabTransitionProgress.value
+                                val hz = heroZoomProgress.value
+                                val dx = barDragX.value
+                                val dy = barDragY.value
+                                val invTp = 1f - tp
+                                val pullDir = if (isBarBottom) -1f else 1f
+                                translationX = tabTransitionDir * tabSlideDistancePx * invTp + dx * screenWidthPx * 0.16f
+                                translationY = (1f - hz) * 26f * density.density + pullDir * dy * verticalPeekPx
+                                val dragScale = (1f - abs(dx) * 0.036f - dy * 0.032f).coerceIn(0.92f, 1f)
+                                val s = (0.96f + 0.04f * tp) * (0.88f + 0.12f * hz) * dragScale
+                                scaleX = s
+                                scaleY = s
+                                alpha = (0.60f + 0.40f * tp).coerceIn(0f, 1f) *
+                                    (0.72f + 0.28f * hz).coerceIn(0f, 1f) *
+                                    (1f - abs(dx) * 0.12f - dy * 0.06f).coerceIn(0.80f, 1f)
+                            },
+                    ) {
                     key(activeTab.id, activeTab.crashCount) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
@@ -435,10 +561,7 @@ fun BrowserScreen(
                         clipboard.setText(AnnotatedString(activeTab.url))
                         viewModel.showToast("скопировано")
                     },
-                    onSwipeTab = { delta ->
-                        tabSlideDir = delta
-                        viewModel.cycleTab(delta)
-                    },
+                    onSwipeTab = triggerCycleTab,
                     onSwipeToTabs = {
                         val wv = viewModel.webViewPool.getExisting(activeTab.id)
                         viewModel.captureThumbnail(activeTab.id, wv)
@@ -446,11 +569,14 @@ fun BrowserScreen(
                     },
                     onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
                     onMenuAnchorPositioned = { rect -> menuAnchor = rect },
+                    onDragPreview = onBarDragPreview,
+                    onDragRelease = onBarDragRelease,
                     modifier = Modifier
                         .align(if (isBarBottom) Alignment.BottomCenter else Alignment.TopCenter)
                         .onSizeChanged { size -> barHeightPx = size.height },
                 )
             }
+        }
         }
 
         // Animated iOS 15 context menu (`⋯`)
@@ -500,42 +626,58 @@ fun BrowserScreen(
             onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
         )
 
-        // Smooth vertical glide + fade transition for the Depth Stack Tab Switcher
+        // Smooth scale + vertical glide transition for the Depth Stack Tab Switcher
         AnimatedVisibility(
-            visible = state.overlay == ActiveOverlay.TABS,
-            enter = fadeIn(tween(220, easing = SereneMotion.EaseOutCubic)) +
-                slideInVertically(
-                    animationSpec = SereneMotion.TabStackEnterOffsetSpring,
-                    initialOffsetY = { (it * 0.14f).toInt() },
-                ),
-            exit = fadeOut(tween(180, easing = SereneMotion.EaseInCubic)) +
-                slideOutVertically(
-                    animationSpec = SereneMotion.TabStackExitOffsetSpring,
-                    targetOffsetY = { (it * 0.14f).toInt() },
-                ),
+            visible = state.overlay == ActiveOverlay.TABS || state.overlay == ActiveOverlay.ARCHIVE,
+            enter = if (reducedMotion) {
+                fadeIn(tween(100))
+            } else {
+                fadeIn(tween(220, easing = SereneMotion.EaseOutCubic)) +
+                    scaleIn(initialScale = 0.94f, animationSpec = SereneMotion.TabStackEnterSpring) +
+                    slideInVertically(
+                        animationSpec = SereneMotion.TabStackEnterOffsetSpring,
+                        initialOffsetY = { (it * 0.08f).toInt() },
+                    )
+            },
+            exit = if (reducedMotion) {
+                fadeOut(tween(80))
+            } else {
+                fadeOut(tween(180, easing = SereneMotion.EaseInCubic)) +
+                    scaleOut(targetScale = 1.04f, animationSpec = SereneMotion.TabStackExitSpring)
+            },
         ) {
-            DepthStackTabSwitcher(
-                tabs = state.tabs,
-                activeTabId = state.activeTabId,
-                closedCount = closedTabs.size,
-                thumbnailProvider = { id -> viewModel.getThumbnail(id) },
-                onSelectTab = { id ->
-                    pendingHeroZoom = true
-                    viewModel.selectTab(id)
-                },
-                onCloseTab = { id -> viewModel.closeTab(id) },
-                onToggleMute = { id -> viewModel.toggleAudioMute(id) },
-                onOpenArchive = { viewModel.setOverlay(ActiveOverlay.ARCHIVE) },
-                onTogglePrivate = { viewModel.togglePrivateTab() },
-                onNewTab = {
-                    pendingIrisBloom = true
-                    viewModel.openNewTab()
-                },
-                onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val ap = archiveParallaxProgress.value
+                        translationX = -ap * screenWidthPx * 0.28f
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        val ap = archiveParallaxProgress.value
+                        if (ap > 0.005f) {
+                            drawRect(color = Color.Black.copy(alpha = (ap * 0.26f).coerceIn(0f, 0.26f)))
+                        }
+                    },
+            ) {
+                DepthStackTabSwitcher(
+                    tabs = state.tabs,
+                    activeTabId = state.activeTabId,
+                    closedCount = closedTabs.size,
+                    thumbnailProvider = { id -> viewModel.getThumbnail(id) },
+                    onSelectTab = triggerSelectTab,
+                    onCloseTab = { id -> viewModel.closeTab(id) },
+                    onToggleMute = { id -> viewModel.toggleAudioMute(id) },
+                    onOpenArchive = { viewModel.setOverlay(ActiveOverlay.ARCHIVE) },
+                    onTogglePrivate = { viewModel.togglePrivateTab() },
+                    onNewTab = triggerNewTab,
+                    onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
+            }
         }
 
-        // Authentic iOS 15 navigation push/pop full-screen sheets (slide + fade, no collapsing scale)
+        // Authentic iOS navigation push/pop full-screen sheets (full 100% slide + edge shadow + parallax)
         val sheetOverlay = when (state.overlay) {
             ActiveOverlay.ARCHIVE,
             ActiveOverlay.BOOKMARKS,
@@ -546,146 +688,60 @@ fun BrowserScreen(
             -> state.overlay
             else -> null
         }
-        AnimatedContent(
-            targetState = sheetOverlay,
-            transitionSpec = {
-                when {
-                    // Pushing a sheet (NONE -> sheet, or SETTINGS -> FLAGS)
-                    initialState == null && targetState != null ||
-                        initialState == ActiveOverlay.SETTINGS && targetState == ActiveOverlay.FLAGS -> {
-                        val enter = slideInHorizontally(
-                            animationSpec = SereneMotion.IosSheetEnterSpring,
-                            initialOffsetX = { (it * 0.92f).toInt() },
-                        ) + fadeIn(tween(200, easing = SereneMotion.EaseOutCubic))
-                        val exit = slideOutHorizontally(
-                            animationSpec = SereneMotion.IosSheetExitSpring,
-                            targetOffsetX = { -(it * 0.22f).toInt() },
-                        ) + fadeOut(tween(200, easing = SereneMotion.EaseOutCubic))
-                        enter togetherWith exit
-                    }
-                    // Popping a sheet back (sheet -> NONE, or FLAGS -> SETTINGS)
-                    else -> {
-                        val enter = slideInHorizontally(
-                            animationSpec = SereneMotion.IosSheetEnterSpring,
-                            initialOffsetX = { -(it * 0.22f).toInt() },
-                        ) + fadeIn(tween(200, easing = SereneMotion.EaseOutCubic))
-                        val exit = slideOutHorizontally(
-                            animationSpec = SereneMotion.IosSheetExitSpring,
-                            targetOffsetX = { it },
-                        ) + fadeOut(tween(200, easing = SereneMotion.EaseInCubic))
-                        enter togetherWith exit
-                    }
-                }
-            },
-            label = "sheetOverlayTransition",
+        SheetNavigationHost(
+            sheetOverlay = sheetOverlay,
+            screenWidthPx = screenWidthPx,
+            reducedMotion = reducedMotion,
+            sheetParallax = sheetParallaxProgress,
+            archiveParallax = archiveParallaxProgress,
+            onNavigateBack = { target -> viewModel.setOverlay(target) },
         ) { overlay ->
-            if (overlay == null) return@AnimatedContent
-            val backTarget = when (overlay) {
-                ActiveOverlay.ARCHIVE -> ActiveOverlay.TABS
-                ActiveOverlay.FLAGS -> ActiveOverlay.SETTINGS
-                else -> ActiveOverlay.NONE
-            }
-            val scopeSwipe = rememberCoroutineScope()
-            val edgeWidthPx = with(density) { 28.dp.toPx() }
-            val screenWidthPx = with(density) {
-                LocalConfiguration.current.screenWidthDp.dp.toPx().coerceAtLeast(1f)
-            }
-            val dragX = remember(overlay) { Animatable(0f) }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(overlay, screenWidthPx) {
-                        var startedAtEdge = false
-                        detectHorizontalDragGestures(
-                            onDragStart = { start ->
-                                startedAtEdge = start.x <= edgeWidthPx
-                            },
-                            onDragCancel = {
-                                if (startedAtEdge) {
-                                    startedAtEdge = false
-                                    scopeSwipe.launch {
-                                        dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                if (!startedAtEdge) return@detectHorizontalDragGestures
-                                startedAtEdge = false
-                                val progress = dragX.value / screenWidthPx
-                                if (progress > 0.28f) {
-                                    scopeSwipe.launch {
-                                        dragX.animateTo(screenWidthPx, spring(dampingRatio = 0.92f, stiffness = 480f))
-                                        viewModel.setOverlay(backTarget)
-                                    }
-                                } else {
-                                    scopeSwipe.launch {
-                                        dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
-                                    }
-                                }
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                if (!startedAtEdge) return@detectHorizontalDragGestures
-                                change.consume()
-                                val next = (dragX.value + dragAmount).coerceIn(0f, screenWidthPx)
-                                scopeSwipe.launch { dragX.snapTo(next) }
-                            },
-                        )
-                    }
-                    .graphicsLayer {
-                        translationX = dragX.value
-                        shadowElevation = if (dragX.value > 1f) 20f * density.density else 0f
-                    },
-            ) {
-                when (overlay) {
-                    ActiveOverlay.ARCHIVE -> ArchiveSheet(
-                        items = closedTabs,
-                        onRestore = { entry -> viewModel.restoreClosedTab(entry) },
-                        onClearAll = { scope.launch { viewModel.repository.clearClosedTabs() } },
-                        onClose = { viewModel.setOverlay(ActiveOverlay.TABS) },
-                    )
-                    ActiveOverlay.BOOKMARKS -> BookmarksSheet(
-                        items = bookmarks,
-                        onOpenUrl = { u -> viewModel.navigateActive(u) },
-                        onDelete = { u -> viewModel.removeBookmark(u) },
-                        onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-                    )
-                    ActiveOverlay.HISTORY -> HistorySheet(
-                        items = history,
-                        onOpenUrl = { u -> viewModel.navigateActive(u) },
-                        onClearAll = { scope.launch { viewModel.repository.clearHistory() } },
-                        onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-                    )
-                    ActiveOverlay.DOWNLOADS -> DownloadsSheet(
-                        items = downloads,
-                        onDelete = { id -> scope.launch { viewModel.repository.deleteDownload(id) } },
-                        onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-                    )
-                    ActiveOverlay.SETTINGS -> SettingsScreen(
-                        settings = settings,
-                        filterLists = filterLists,
-                        userscripts = userscripts,
-                        onUpdateSettings = { t -> viewModel.updateSettings(t) },
-                        onToggleFilterList = { id, en -> scope.launch { viewModel.repository.setFilterListEnabled(id, en) } },
-                        onAddCustomFilterList = { url -> scope.launch { viewModel.repository.addCustomFilterList("", url) } },
-                        onRefreshFiltersNow = { FilterUpdateWorker.triggerNow(context) },
-                        onToggleUserscript = { id, en -> scope.launch { viewModel.repository.setUserscriptEnabled(id, en) } },
-                        onDeleteUserscript = { id -> scope.launch { viewModel.repository.deleteUserscript(id) } },
-                        onCheckUpdates = {
-                            viewModel.checkForUpdates(BuildConfig.GITHUB_REPO_SLUG, BuildConfig.VERSION_NAME)
-                        },
-                        onOpenFlags = { viewModel.setOverlay(ActiveOverlay.FLAGS) },
-                        onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
-                    )
-                    ActiveOverlay.FLAGS -> FlagsDebugScreen(
-                        settings = settings,
-                        liveWebViews = viewModel.webViewPool.liveCount(),
-                        adblockManager = viewModel.adblockManager,
-                        onUpdateSettings = { t -> viewModel.updateSettings(t) },
-                        onClose = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
-                    )
-                    else -> Unit
-                }
+            when (overlay) {
+                ActiveOverlay.ARCHIVE -> ArchiveSheet(
+                    items = closedTabs,
+                    onRestore = { entry -> viewModel.restoreClosedTab(entry) },
+                    onClearAll = { scope.launch { viewModel.repository.clearClosedTabs() } },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.TABS) },
+                )
+                ActiveOverlay.BOOKMARKS -> BookmarksSheet(
+                    items = bookmarks,
+                    onOpenUrl = { u -> viewModel.navigateActive(u) },
+                    onDelete = { u -> viewModel.removeBookmark(u) },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
+                ActiveOverlay.HISTORY -> HistorySheet(
+                    items = history,
+                    onOpenUrl = { u -> viewModel.navigateActive(u) },
+                    onClearAll = { scope.launch { viewModel.repository.clearHistory() } },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
+                ActiveOverlay.DOWNLOADS -> DownloadsSheet(
+                    items = downloads,
+                    onDelete = { id -> scope.launch { viewModel.repository.deleteDownload(id) } },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
+                ActiveOverlay.SETTINGS -> SettingsScreen(
+                    settings = settings,
+                    filterLists = filterLists,
+                    userscripts = userscripts,
+                    onUpdateSettings = { t -> viewModel.updateSettings(t) },
+                    onToggleFilterList = { id, en -> scope.launch { viewModel.repository.setFilterListEnabled(id, en) } },
+                    onAddCustomFilterList = { url -> scope.launch { viewModel.repository.addCustomFilterList("", url) } },
+                    onRefreshFiltersNow = { FilterUpdateWorker.triggerNow(context) },
+                    onToggleUserscript = { id, en -> scope.launch { viewModel.repository.setUserscriptEnabled(id, en) } },
+                    onDeleteUserscript = { id -> scope.launch { viewModel.repository.deleteUserscript(id) } },
+                    onCheckUpdates = { viewModel.checkForUpdates(BuildConfig.GITHUB_REPO_SLUG, BuildConfig.VERSION_NAME) },
+                    onOpenFlags = { viewModel.setOverlay(ActiveOverlay.FLAGS) },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                )
+                ActiveOverlay.FLAGS -> FlagsDebugScreen(
+                    settings = settings,
+                    liveWebViews = viewModel.webViewPool.liveCount(),
+                    adblockManager = viewModel.adblockManager,
+                    onUpdateSettings = { t -> viewModel.updateSettings(t) },
+                    onClose = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
+                )
+                else -> Unit
             }
         }
 
@@ -698,11 +754,7 @@ fun BrowserScreen(
             onClearSslError = { viewModel.setSslError(null) },
         )
 
-        val toastLiftBottom = if (activeTab.isNewTab || settings.addressBarPosition == AddressBarPosition.BOTTOM || state.overlay == ActiveOverlay.TABS) {
-            72.dp
-        } else {
-            0.dp
-        }
+        val toastLiftBottom = if (activeTab.isNewTab || settings.addressBarPosition == AddressBarPosition.BOTTOM || state.overlay == ActiveOverlay.TABS) 72.dp else 0.dp
         SereneGlassToastHost(
             toast = state.toast,
             onDismiss = { viewModel.dismissToast() },

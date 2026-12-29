@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.R
 import dev.purpose.serenade.data.repository.OmniboxSuggestion
+import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
@@ -64,8 +65,8 @@ import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.sereneGlass
 
 /**
- * Keyboard-anchored omnibox with smooth vertical glide & fade (no collapsing scale).
- * Paste & Go icon button lives directly inside the right side of the search bar.
+ * Keyboard-anchored omnibox with smooth vertical glide, gentle scale settle, and
+ * symmetrical grow-on-press clear / paste-and-go circular buttons.
  */
 @Composable
 fun BottomOmniboxSheet(
@@ -178,6 +179,9 @@ fun BottomOmniboxSheet(
                 .graphicsLayer {
                     val inv = 1f - p
                     translationY = inv * 52f * density
+                    val s = 0.965f + 0.035f * p
+                    scaleX = s
+                    scaleY = s
                     alpha = p.coerceIn(0f, 1f)
                 }
                 .clickable(
@@ -206,6 +210,7 @@ fun BottomOmniboxSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
+                                    view.performSereneSegmentTick()
                                     imeWasVisible = false
                                     focusManager.clearFocus(force = true)
                                     keyboardController?.hide()
@@ -298,10 +303,17 @@ fun BottomOmniboxSheet(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
+                            .sereneTactileCapsule(
+                                shape = SereneShapes.Capsule,
+                                pressScale = 1.18f,
+                                maxDragDp = 8f,
+                                glowAlpha = 0.24f,
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {
+                                    view.performSereneSegmentTick()
                                     field = TextFieldValue("")
                                     onQueryChanged("")
                                 },
@@ -320,6 +332,13 @@ fun BottomOmniboxSheet(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
+                            .sereneTactileCapsule(
+                                shape = SereneShapes.Capsule,
+                                pressScale = 1.18f,
+                                maxDragDp = 8f,
+                                glowColor = palette.accent,
+                                glowAlpha = 0.26f,
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
