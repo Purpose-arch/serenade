@@ -38,35 +38,55 @@ class SerenadeWebViewClient(
 
     @Volatile
     private var currentPageUrl: String = ""
+    private var lastInjectedUrl: String = ""
+    private var lastCosmeticUrl: String = ""
     private var lastUpgradedHttpUrl: String? = null
     private var lastSslOrigin: String? = null
-    private val dominantColorJs by lazy { EngineBootstrap.loadJsAsset(context, "dominant_color.js") }
-    private val spaObserverJs by lazy { EngineBootstrap.loadJsAsset(context, "spa_observer.js") }
-    private val blobHookJs by lazy { EngineBootstrap.loadJsAsset(context, "blob_download_hook.js") }
+    private var pendingSampleRunnable: Runnable? = null
+
+    private val combinedCoreJs: String by lazy {
+        val color = EngineBootstrap.loadJsAsset(context, "dominant_color.js")
+        val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
+        val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
+        buildString(color.length + spa.length + blob.length + 16) {
+            if (color.isNotBlank()) {
+                append(color)
+                append('\n')
+            }
+            if (spa.isNotBlank()) {
+                append(spa)
+                append('\n')
+            }
+            if (blob.isNotBlank()) {
+                append(blob)
+                append('\n')
+            }
+        }
+    }
 
     override fun shouldInterceptRequest(
         view: WebView,
         request: WebResourceRequest,
     ): WebResourceResponse? {
-        val reqUrl = request.url?.toString().orEmpty()
-        val reqHost = request.url?.host?.lowercase().orEmpty()
+        val uri = request.url ?: return null
+        val reqHost = uri.host?.lowercase().orEmpty()
         if (request.isForMainFrame && adblockManager.isPhishingDomain(reqHost)) {
             val html = "<html><body style='background:#000;color:#e5e7eb;font-family:sans-serif;padding:48px 24px;'>" +
                 "<h2 style='font-weight:500;'>заблокировано</h2>" +
                 "<p style='color:#9ca3af;'>домен найден в локальном списке фишинга</p></body></html>"
-            return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray()))
+            return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
         }
         // Never intercept non-GET requests (chat/API POST, PUT, PATCH, DELETE, OPTIONS).
-        val method = request.method?.uppercase().orEmpty()
-        if (method.isNotEmpty() && method != "GET" && method != "HEAD") {
+        val method = request.method
+        if (!method.isNullOrEmpty() && !method.equals("GET", ignoreCase = true) && !method.equals("HEAD", ignoreCase = true)) {
             return null
         }
 
-        // Never let adblock break Cloudflare Turnstile, hCaptcha, reCAPTCHA or OAuth.
-        if (HardenedWebSettings.isAuthOrChallengeUrl(reqUrl) || HardenedWebSettings.isAuthOrChallengeHost(reqHost)) {
+        // Fast-path reuse of parsed Uri (avoids Uri.parse overhead on every page resource).
+        if (HardenedWebSettings.isAuthOrChallengeUri(uri)) {
             return null
         }
-        return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { reqUrl })
+        return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { uri.toString() })
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -80,7 +100,7 @@ class SerenadeWebViewClient(
         }
 
         // External schemes (tg:, tel:, mailto:, geo:) -> gentle glass pill
-        if (scheme !in setOf("http", "https", "about", "data", "blob", "serenade")) {
+        if (scheme !in ALLOWED_INTERNAL_SCHEMES) {
             val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val appLabel = uri.scheme ?: "app"
             if (runCatching { intent.resolveActivity(context.packageManager) }.getOrNull() != null) {
@@ -114,7 +134,7 @@ class SerenadeWebViewClient(
             return true
         }
         val fallback = intent.getStringExtra("browser_fallback_url")
-        if (!fallback.isNullOrBlank()) {
+        if (!fallback.isNullOrBlank() && (fallback.startsWith("https://", ignoreCase = true) || fallback.startsWith("http://", ignoreCase = true))) {
             view.loadUrl(fallback)
         }
         return true
@@ -122,7 +142,17 @@ class SerenadeWebViewClient(
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         currentPageUrl = url
+        lastInjectedUrl = ""
+        lastCosmeticUrl = ""
         lastSslOrigin = null
+        // Clear stale HTTPS-upgrade fallback if navigating to a different host.
+        val pendingFallback = lastUpgradedHttpUrl
+        if (pendingFallback != null && SearchResolver.extractHost(pendingFallback) != SearchResolver.extractHost(url)) {
+            lastUpgradedHttpUrl = null
+        }
+        pendingSampleRunnable?.let { view.removeCallbacks(it) }
+        pendingSampleRunnable = null
+
         if (HardenedWebSettings.isAuthOrChallengeUrl(url)) {
             HardenedWebSettings.applyDarkening(view, false)
         }
@@ -138,41 +168,69 @@ class SerenadeWebViewClient(
 
     override fun onPageCommitVisible(view: WebView, url: String) {
         currentPageUrl = url
-        injectCoreScripts(view, url)
+        injectCoreScripts(view, url, isCommitVisible = true)
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
-        view.postDelayed({ sampleTopColor(view) }, 120L)
+        pendingSampleRunnable?.let { view.removeCallbacks(it) }
+        val r = Runnable {
+            pendingSampleRunnable = null
+            if (view.isAttachedToWindow) sampleEdgeColor(view)
+        }
+        pendingSampleRunnable = r
+        view.postDelayed(r, 120L)
     }
 
     override fun onPageFinished(view: WebView, url: String) {
         currentPageUrl = url
-        injectCoreScripts(view, url)
-        sampleTopColor(view)
+        if (url != "about:blank") {
+            injectCoreScripts(view, url, isCommitVisible = false)
+            sampleEdgeColor(view)
+        }
         if (HardenedWebSettings.isAuthOrChallengeUrl(url)) {
             runCatching { CookieManager.getInstance().flush() }
         }
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
-        onPageFinishedCallback(url, view.title.orEmpty())
+        if (url != "about:blank") {
+            onPageFinishedCallback(url, view.title.orEmpty())
+        }
     }
 
-    private fun injectCoreScripts(view: WebView, url: String) {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return
-        if (dominantColorJs.isNotBlank()) view.evaluateJavascript(dominantColorJs, null)
-        if (spaObserverJs.isNotBlank()) view.evaluateJavascript(spaObserverJs, null)
-        if (blobHookJs.isNotBlank()) view.evaluateJavascript(blobHookJs, null)
-
-        // Single cosmetic resources lookup (avoid double Rust bridge call)
-        if (!HardenedWebSettings.isAuthOrChallengeUrl(url)) {
-            val resources = adblockManager.getCosmeticResources(url)
-            if (resources.hideSelectors.isNotEmpty()) {
-                val css = resources.hideSelectors.joinToString(",") + "{display:none!important;}"
-                val quotedCss = JSONObject.quote(css)
-                view.evaluateJavascript(
-                    "(function(){var s=document.getElementById('__serenade_cosmetic');if(!s){s=document.createElement('style');s.id='__serenade_cosmetic';(document.head||document.documentElement).appendChild(s);}s.textContent=$quotedCss;})();",
-                    null,
-                )
+    private fun injectCoreScripts(view: WebView, url: String, isCommitVisible: Boolean) {
+        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return
+        // Single combined IPC call avoids 3x round-trip overhead per page load.
+        if (lastInjectedUrl != url) {
+            lastInjectedUrl = url
+            if (combinedCoreJs.isNotBlank()) {
+                view.evaluateJavascript(combinedCoreJs, null)
             }
-            if (resources.injectedScript.isNotBlank()) {
-                view.evaluateJavascript(resources.injectedScript, null)
+        } else if (!isCommitVisible) {
+            // On onPageFinished, only re-kick the lightweight viewport sync guard if SPA mounted late.
+            view.evaluateJavascript("if(window.__serenadeScheduleViewportSync)window.__serenadeScheduleViewportSync();", null)
+        }
+
+        // Single cosmetic resources lookup (cached by AdblockManager, skipped if already applied for URL).
+        if (lastCosmeticUrl != url && !HardenedWebSettings.isAuthOrChallengeUrl(url)) {
+            lastCosmeticUrl = url
+            val resources = adblockManager.getCosmeticResources(url)
+            if (resources.hideSelectors.isNotEmpty() || resources.injectedScript.isNotBlank()) {
+                val sb = StringBuilder()
+                if (resources.hideSelectors.isNotEmpty()) {
+                    val css = resources.hideSelectors
+                        .asSequence()
+                        .filter { it.isNotBlank() && !it.contains('{') && !it.contains('}') }
+                        .joinToString(",")
+                    if (css.isNotEmpty()) {
+                        val quotedCss = JSONObject.quote("$css{display:none!important;}")
+                        sb.append("(function(){var s=document.getElementById('__serenade_cosmetic');if(!s){s=document.createElement('style');s.id='__serenade_cosmetic';(document.head||document.documentElement).appendChild(s);}s.textContent=")
+                        sb.append(quotedCss)
+                        sb.append(";})();\n")
+                    }
+                }
+                if (resources.injectedScript.isNotBlank()) {
+                    sb.append(resources.injectedScript)
+                }
+                if (sb.isNotEmpty()) {
+                    view.evaluateJavascript(sb.toString(), null)
+                }
             }
         }
     }
@@ -180,6 +238,11 @@ class SerenadeWebViewClient(
     fun sampleTopColor(view: WebView) = sampleEdgeColor(view)
 
     fun sampleEdgeColor(view: WebView) {
+        if (!currentPageUrl.startsWith("http://", ignoreCase = true) &&
+            !currentPageUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            return
+        }
         val edge = if (isBarAtBottom()) "bottom" else "top"
         view.evaluateJavascript(
             "(function(){window.__serenadeBarEdge='$edge';return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
@@ -203,7 +266,9 @@ class SerenadeWebViewClient(
         if (!request.isForMainFrame) return
         val failedUrl = request.url?.toString().orEmpty()
         val fallback = lastUpgradedHttpUrl
-        if (fallback != null && failedUrl.startsWith("https://")) {
+        if (fallback != null && failedUrl.startsWith("https://", ignoreCase = true) &&
+            SearchResolver.extractHost(fallback) == SearchResolver.extractHost(failedUrl)
+        ) {
             lastUpgradedHttpUrl = null
             onHttpsUpgradeFailed(fallback)
         }
@@ -247,18 +312,22 @@ class SerenadeWebViewClient(
                 reason = reason,
                 onBack = {
                     lastSslOrigin = null
-                    handler.cancel()
-                    if (view.canGoBack()) view.goBack()
+                    runCatching {
+                        handler.cancel()
+                        if (view.isAttachedToWindow && view.canGoBack()) view.goBack()
+                    }
                 },
                 onProceedOnce = {
                     lastSslOrigin = null
-                    handler.proceed()
+                    runCatching { handler.proceed() }
                 },
             ),
         )
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        pendingSampleRunnable?.let { view.removeCallbacks(it) }
+        pendingSampleRunnable = null
         val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail.didCrash() else true
         Log.e(TAG, "Render process gone for tab=$tabId crashed=$crashed")
         onRenderCrash(tabId)
@@ -267,5 +336,6 @@ class SerenadeWebViewClient(
 
     companion object {
         private const val TAG = "serenade.wvc"
+        private val ALLOWED_INTERNAL_SCHEMES = setOf("http", "https", "about", "data", "blob", "serenade")
     }
 }

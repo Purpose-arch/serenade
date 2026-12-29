@@ -1,11 +1,11 @@
 package dev.purpose.serenade.engine
 
 import android.content.Context
+import android.util.LruCache
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.purpose.serenade.data.db.UserscriptEntity
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Injects GreasyFork-compatible `.user.js` scripts with mandatory `GM_addStyle`
@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 object UserscriptInjector {
     @Volatile
     private var cachedPolyfill: String? = null
-    private val compiledPatternCache = ConcurrentHashMap<String, Regex>()
+    private val compiledPatternCache = LruCache<String, Regex>(128)
 
     private fun getPolyfill(context: Context): String {
         cachedPolyfill?.let { return it }
@@ -44,13 +44,23 @@ object UserscriptInjector {
         scripts: List<UserscriptEntity>,
     ) {
         if (scripts.isEmpty()) return
+        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return
         val enabledScripts = scripts.filter { it.enabled && matches(url, it.matchPatterns) }
         if (enabledScripts.isEmpty()) return
         val polyfill = getPolyfill(context)
-        enabledScripts.forEach { script ->
-            val wrapped = "(function(){$polyfill\ntry{\n${script.source}\n}catch(e){console.warn('serenade userscript',e);}})();"
-            webView.evaluateJavascript(wrapped, null)
+        val combined = buildString {
+            if (polyfill.isNotBlank()) {
+                append("if(!window.__serenadeGmInstalled){")
+                append(polyfill)
+                append("}\n")
+            }
+            enabledScripts.forEach { script ->
+                append("(function(){try{\n")
+                append(script.source)
+                append("\n}catch(e){console.warn('serenade userscript',e);}})();\n")
+            }
         }
+        webView.evaluateJavascript(combined, null)
     }
 
     fun matches(url: String, rawPatterns: String): Boolean {
@@ -63,27 +73,48 @@ object UserscriptInjector {
                 listOf(pattern)
             }
             candidates.any { candidate ->
-                val regex = compiledPatternCache.getOrPut(candidate) {
-                    val expr = buildString {
-                        append("^")
-                        candidate.forEach { ch ->
-                            when (ch) {
-                                '*' -> append(".*")
-                                '?' -> append(".")
-                                '.', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|', '\\' -> {
-                                    append('\\')
-                                    append(ch)
-                                }
-                                else -> append(ch)
-                            }
-                        }
-                        append("$")
+                val regex = synchronized(compiledPatternCache) {
+                    compiledPatternCache.get(candidate) ?: buildPatternRegex(candidate).also {
+                        compiledPatternCache.put(candidate, it)
                     }
-                    runCatching { Regex(expr, RegexOption.IGNORE_CASE) }
-                        .getOrDefault(Regex("a^"))
                 }
                 regex.matches(url)
             }
         }
     }
+
+    private fun buildPatternRegex(candidate: String): Regex {
+        val expr = buildString(candidate.length + 16) {
+            append('^')
+            var prevStar = false
+            for (ch in candidate) {
+                when (ch) {
+                    '*' -> {
+                        if (!prevStar) {
+                            append(".*")
+                            prevStar = true
+                        }
+                    }
+                    '?' -> {
+                        append('.')
+                        prevStar = false
+                    }
+                    '.', '+', '(', ')', '[', ']', '{', '}', '^', '$', '|', '\\' -> {
+                        append('\\')
+                        append(ch)
+                        prevStar = false
+                    }
+                    else -> {
+                        append(ch)
+                        prevStar = false
+                    }
+                }
+            }
+            append('$')
+        }
+        return runCatching { Regex(expr, RegexOption.IGNORE_CASE) }
+            .getOrDefault(NEVER_MATCH_REGEX)
+    }
+
+    private val NEVER_MATCH_REGEX = Regex("a^")
 }

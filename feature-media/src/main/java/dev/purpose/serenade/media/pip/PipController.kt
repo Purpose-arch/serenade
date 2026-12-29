@@ -21,7 +21,7 @@ private data class PipPrepareResult(
  * Coordinates Android Picture-in-Picture with `rutube_pip_hook.js`:
  * 1. Invokes `__serenadePreparePip()` (strips `disablePictureInPicture`, promotes `<video>` top-layer)
  * 2. Clamps aspect ratio to Android's strict `[1:2.39 .. 2.39:1]` range
- * 3. Enters PiP mode
+ * 3. Enters PiP mode (guarding against finishing/destroyed Activity)
  * 4. Calls `__serenadeRestorePip()` on exit so DOM returns cleanly to original state.
  */
 object PipController {
@@ -40,6 +40,7 @@ object PipController {
         webView.evaluateJavascript(
             "typeof window.__serenadePreparePip==='function'?window.__serenadePreparePip():'{\"ok\":false}'",
         ) { raw ->
+            if (activity.isFinishing || activity.isDestroyed) return@evaluateJavascript
             val unescaped = raw
                 ?.trim()
                 ?.removeSurrounding("\"")

@@ -454,6 +454,7 @@ fun BrowserScreen(
                                         object {
                                             @JavascriptInterface
                                             fun postMessage(payload: String) {
+                                                if (payload.length > 65_536) return
                                                 runCatching {
                                                     val obj = JSONObject(payload)
                                                     when (obj.optString("type")) {
@@ -502,7 +503,7 @@ fun BrowserScreen(
                                             viewModel.showToast(
                                                 message = "сайт не поддерживает https",
                                                 actionLabel = "открыть http?",
-                                                onAction = { webView.loadUrl(httpUrl) },
+                                                onAction = { viewModel.webViewPool.getExisting(activeTab.id)?.loadUrl(httpUrl) },
                                             )
                                         },
                                         onExternalAppIntent = { label, intent ->
@@ -517,7 +518,7 @@ fun BrowserScreen(
                                     webView.webChromeClient = SerenadeWebChromeClient(
                                         onProgressChangedCallback = {},
                                         onTitleChangedCallback = { t ->
-                                            viewModel.onPageFinished(activeTab.id, webView.url ?: activeTab.url, t)
+                                            viewModel.onTitleChanged(activeTab.id, t)
                                         },
                                         onShowCustomViewCallback = onShowCustomView,
                                         onHideCustomViewCallback = onHideCustomView,

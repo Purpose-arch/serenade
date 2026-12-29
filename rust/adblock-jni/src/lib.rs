@@ -123,7 +123,15 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
         let _ = fs::create_dir_all(parent);
     }
     let tmp_path = format!("{out_path_str}.tmp");
-    if fs::write(&tmp_path, &bytes).is_err() {
+    let write_ok = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = fs::File::create(&tmp_path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if write_ok.is_err() {
+        let _ = fs::remove_file(&tmp_path);
         return JNI_FALSE;
     }
     if fs::rename(&tmp_path, target).is_err() {
@@ -143,12 +151,11 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     source_url: JString,
     request_type: JString,
 ) -> jstring {
-    CHECKED_COUNT.fetch_add(1, Ordering::Relaxed);
-
     let guard = ENGINE.load();
     let Some(engine) = guard.as_ref() else {
         return std::ptr::null_mut();
     };
+    CHECKED_COUNT.fetch_add(1, Ordering::Relaxed);
 
     let Some(url_str) = read_jstring(&mut env, &url) else {
         return std::ptr::null_mut();

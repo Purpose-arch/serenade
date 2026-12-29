@@ -142,6 +142,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        updateBackEnabled()
+    }
+
     override fun onDestroy() {
         val activeId = viewModel.uiState.value.activeTabId
         val isMedia = viewModel.uiState.value.activeTab.isAudioPlaying
@@ -163,7 +168,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showFullscreenVideo(view: View, callback: WebChromeClient.CustomViewCallback) {
         if (customVideoView != null) {
-            callback.onCustomViewHidden()
+            runCatching { callback.onCustomViewHidden() }
             return
         }
         customVideoView = view
@@ -175,21 +180,25 @@ class MainActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ),
         )
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        val controller = WindowInsetsControllerCompat(window, rootFrame)
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        runCatching {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val controller = WindowInsetsControllerCompat(window, rootFrame)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
         updateBackEnabled()
     }
 
     private fun hideFullscreenVideo() {
         val view = customVideoView ?: return
-        rootFrame.removeView(view)
+        runCatching { rootFrame.removeView(view) }
         customVideoView = null
-        customViewCallback?.onCustomViewHidden()
+        runCatching { customViewCallback?.onCustomViewHidden() }
         customViewCallback = null
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        WindowInsetsControllerCompat(window, rootFrame).show(WindowInsetsCompat.Type.systemBars())
+        runCatching {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            WindowInsetsControllerCompat(window, rootFrame).show(WindowInsetsCompat.Type.systemBars())
+        }
         updateBackEnabled()
     }
 

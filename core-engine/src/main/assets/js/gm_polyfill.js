@@ -1,5 +1,8 @@
 // Mandatory GM_* polyfill executed in WORLD_ISOLATED for GreasyFork userscripts.
 (function () {
+  if (window.__serenadeGmInstalled) return;
+  window.__serenadeGmInstalled = true;
+
   window.GM_addStyle = window.GM_addStyle || function (css) {
     const style = document.createElement('style');
     style.textContent = css;

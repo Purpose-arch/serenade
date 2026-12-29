@@ -34,9 +34,18 @@ class FilterUpdateWorker(
         if (lists.isEmpty()) return@withContext Result.success()
 
         val downloaded = mutableListOf<String>()
+        val pendingMeta = mutableListOf<Pair<Long, Int>>()
+        var combinedChars = 0L
+
         for (list in lists) {
             if (isStopped) return@withContext Result.retry()
-            if (!list.url.startsWith("https://") && !list.url.startsWith("http://")) continue
+            if (!list.url.startsWith("https://", ignoreCase = true) && !list.url.startsWith("http://", ignoreCase = true)) {
+                continue
+            }
+            if (combinedChars >= MAX_COMBINED_CHARS) {
+                Log.w(TAG, "Combined filter list budget reached; skipping ${list.name}")
+                break
+            }
             runCatching {
                 val req = Request.Builder()
                     .url(list.url)
@@ -50,14 +59,15 @@ class FilterUpdateWorker(
                         Log.w(TAG, "Skipping oversized filter list ${list.name}: $declaredLen bytes")
                         return@use
                     }
-                    val body: String? = responseBody.byteStream().bufferedReader().use { reader ->
+                    val remainingBudget = (MAX_COMBINED_CHARS - combinedChars).coerceAtMost(MAX_LIST_BYTES.toLong()).toInt()
+                    val body: String? = responseBody.byteStream().bufferedReader(Charsets.UTF_8).use { reader ->
                         val sb = StringBuilder()
                         val buf = CharArray(8192)
                         while (true) {
                             if (isStopped) return@use null
                             val n = reader.read(buf)
                             if (n <= 0) break
-                            if (sb.length + n > MAX_LIST_BYTES) {
+                            if (sb.length + n > remainingBudget) {
                                 Log.w(TAG, "Skipping oversized streamed filter list ${list.name}")
                                 return@use null
                             }
@@ -67,11 +77,12 @@ class FilterUpdateWorker(
                     }
                     if (!body.isNullOrBlank()) {
                         downloaded.add(body)
+                        combinedChars += body.length
                         val ruleCount = body.lineSequence().count { line ->
                             val t = line.trim()
                             t.isNotEmpty() && !t.startsWith("!") && !t.startsWith("[")
                         }
-                        repo.updateFilterListMeta(list.id, ruleCount)
+                        pendingMeta.add(list.id to ruleCount)
                     }
                 }
             }.onFailure { err ->
@@ -82,7 +93,11 @@ class FilterUpdateWorker(
         if (isStopped) return@withContext Result.retry()
         if (downloaded.isEmpty()) return@withContext Result.retry()
 
-        val snapshotFile = File(applicationContext.filesDir, "adblock/engine.dat")
+        val snapshotDir = File(applicationContext.filesDir, "adblock").apply { mkdirs() }
+        val snapshotFile = File(snapshotDir, "engine.dat")
+        val staleTmp = File(snapshotDir, "engine.dat.tmp")
+        if (staleTmp.exists()) runCatching { staleTmp.delete() }
+
         if (AdblockNativeBridge.isLibraryLoaded) {
             val ok = AdblockNativeBridge.nativeCompileAndSave(
                 rawLists = downloaded.toTypedArray(),
@@ -95,6 +110,10 @@ class FilterUpdateWorker(
             }
         }
 
+        // Persist rule counts only after snapshot compilation succeeds.
+        for ((listId, ruleCount) in pendingMeta) {
+            runCatching { repo.updateFilterListMeta(listId, ruleCount) }
+        }
         repo.prefs.update { it.copy(lastFilterUpdateAt = System.currentTimeMillis()) }
         Result.success()
     }
@@ -102,7 +121,8 @@ class FilterUpdateWorker(
     companion object {
         private const val TAG = "serenade.filters"
         private const val WORK_NAME = "serenade_filter_update"
-        private const val MAX_LIST_BYTES = 25 * 1024 * 1024
+        private const val MAX_LIST_BYTES = 20 * 1024 * 1024
+        private const val MAX_COMBINED_CHARS = 50L * 1024L * 1024L
 
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()

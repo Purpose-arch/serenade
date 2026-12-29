@@ -15,7 +15,7 @@ import java.util.concurrent.Executors
 /**
  * Capped thumbnail cache for `DepthStackTabSwitcher`.
  * - In-memory LRU (`RGB_565`, maxWidth = 720px)
- * - Disk WebP cache (quality 75) on a single background executor so 25+ tabs never OOM or spawn thread storms.
+ * - Atomic disk WebP cache (quality 75) on a single background executor so 25+ tabs never OOM or spawn thread storms.
  */
 class ThumbnailCache(context: Context) {
     private val diskDir = File(context.applicationContext.cacheDir, "tab_thumbs").apply {
@@ -25,31 +25,42 @@ class ThumbnailCache(context: Context) {
 
     private val maxKb = (Runtime.getRuntime().maxMemory() / 1024L / 10L).toInt().coerceIn(4096, 24576)
     private val memoryCache = object : LruCache<String, Bitmap>(maxKb) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            if (value.isRecycled) 0 else value.byteCount / 1024
     }
 
     fun get(tabId: String): Bitmap? {
-        memoryCache.get(tabId)?.let { return it }
+        memoryCache.get(tabId)?.let { cached ->
+            if (!cached.isRecycled) return cached
+            memoryCache.remove(tabId)
+        }
         val file = thumbFile(tabId)
-        if (!file.exists()) return null
+        if (!file.exists() || file.length() == 0L) return null
         return runCatching {
             val opts = BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            BitmapFactory.decodeFile(file.absolutePath, opts)?.also {
-                memoryCache.put(tabId, it)
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, opts)
+            if (decoded == null) {
+                runCatching { file.delete() }
+                null
+            } else {
+                memoryCache.put(tabId, decoded)
+                decoded
             }
+        }.onFailure {
+            runCatching { file.delete() }
         }.getOrNull()
     }
 
     fun captureFromWebView(tabId: String, webView: WebView): Bitmap? {
         val w = webView.width
         val h = webView.height
-        if (w <= 0 || h <= 0 || webView.visibility != View.VISIBLE) return null
+        if (w <= 0 || h <= 0 || webView.visibility != View.VISIBLE || !webView.isAttachedToWindow) return null
         return runCatching {
             val scale = (MAX_WIDTH_PX.toFloat() / w.toFloat()).coerceAtMost(1f)
-            val tw = (w * scale).toInt().coerceAtLeast(1)
-            val th = (h * scale).toInt().coerceAtLeast(1)
+            val tw = (w * scale).toInt().coerceIn(1, MAX_WIDTH_PX)
+            val th = (h * scale).toInt().coerceIn(1, MAX_HEIGHT_PX)
             val bitmap = Bitmap.createBitmap(tw, th, Bitmap.Config.RGB_565)
             val canvas = Canvas(bitmap)
             canvas.scale(scale, scale)
@@ -75,16 +86,18 @@ class ThumbnailCache(context: Context) {
     }
 
     private fun thumbFile(tabId: String): File {
-        val safeKey = tabId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val safeKey = tabId.replace(SAFE_KEY_REGEX, "_")
         return File(diskDir, "$safeKey.webp")
     }
 
     private fun saveToDiskAsync(tabId: String, bitmap: Bitmap) {
-        val file = thumbFile(tabId)
+        val target = thumbFile(tabId)
+        val tmp = File(diskDir, "${target.name}.tmp")
         if (diskExecutor.isShutdown) return
         diskExecutor.execute {
+            if (bitmap.isRecycled) return@execute
             runCatching {
-                FileOutputStream(file).use { out ->
+                FileOutputStream(tmp).use { out ->
                     val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         Bitmap.CompressFormat.WEBP_LOSSY
                     } else {
@@ -92,12 +105,21 @@ class ThumbnailCache(context: Context) {
                         Bitmap.CompressFormat.WEBP
                     }
                     bitmap.compress(format, 75, out)
+                    out.flush()
                 }
+                if (!tmp.renameTo(target)) {
+                    target.delete()
+                    tmp.renameTo(target)
+                }
+            }.onFailure {
+                runCatching { tmp.delete() }
             }
         }
     }
 
     companion object {
         private const val MAX_WIDTH_PX = 720
+        private const val MAX_HEIGHT_PX = 1600
+        private val SAFE_KEY_REGEX = Regex("[^a-zA-Z0-9._-]")
     }
 }

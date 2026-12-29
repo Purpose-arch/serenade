@@ -14,6 +14,8 @@ import dev.purpose.serenade.data.prefs.BrowserPreferences
 import dev.purpose.serenade.data.prefs.BrowserSettings
 import dev.purpose.serenade.data.search.SearchResolver
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class OmniboxSuggestion(
     val url: String,
@@ -34,8 +36,8 @@ class BrowserRepository(context: Context) {
     val filterLists: Flow<List<FilterListEntity>> = db.filterListDao().observeAll()
     val downloads: Flow<List<DownloadEntity>> = db.downloadDao().observeAll()
 
-    suspend fun ensureDefaultFilterLists() {
-        if (db.filterListDao().count() > 0) return
+    suspend fun ensureDefaultFilterLists() = filterInitMutex.withLock {
+        if (db.filterListDao().count() > 0) return@withLock
         val defaults = listOf(
             FilterListEntity(
                 name = "easylist",
@@ -72,7 +74,9 @@ class BrowserRepository(context: Context) {
     }
 
     suspend fun recordVisit(url: String, title: String) {
-        if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) return
+        if (url.isBlank() || (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true))) {
+            return
+        }
         val host = SearchResolver.extractDisplayDomain(url)
         val existing = db.historyDao().findByUrl(url)
         db.historyDao().insert(
@@ -90,22 +94,27 @@ class BrowserRepository(context: Context) {
     suspend fun searchSuggestions(query: String): List<OmniboxSuggestion> {
         val q = query.trim()
         if (q.length < 2) return emptyList()
-        val ftsQuery = q.split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
-            .joinToString(" ") { "\"${it.replace("\"", "")}\"*" }
+        val ftsTokens = q.split(WHITESPACE_REGEX)
+            .map { it.replace(FTS_STRIP_REGEX, "") }
+            .filter { it.isNotEmpty() }
         val bookmarkHits = db.bookmarkDao().search(q, 5).map {
             OmniboxSuggestion(url = it.url, title = it.title, isBookmark = true)
         }
-        val historyHits = runCatching { db.historyDao().searchFts(ftsQuery, 8) }
-            .getOrDefault(emptyList())
-            .map { OmniboxSuggestion(url = it.url, title = it.title, isBookmark = false) }
+        val historyHits = if (ftsTokens.isNotEmpty()) {
+            val ftsQuery = ftsTokens.joinToString(" ") { "\"$it\"*" }
+            runCatching { db.historyDao().searchFts(ftsQuery, 8) }
+                .getOrDefault(emptyList())
+                .map { OmniboxSuggestion(url = it.url, title = it.title, isBookmark = false) }
+        } else {
+            emptyList()
+        }
         return (bookmarkHits + historyHits).distinctBy { it.url }.take(10)
     }
 
     suspend fun clearHistory() = db.historyDao().clearAll()
 
     suspend fun toggleBookmark(url: String, title: String): Boolean {
-        if (url.isBlank() || url.startsWith("serenade://")) return false
+        if (url.isBlank() || url.startsWith("serenade://", ignoreCase = true)) return false
         return if (db.bookmarkDao().isBookmarked(url)) {
             db.bookmarkDao().deleteByUrl(url)
             false
@@ -128,10 +137,13 @@ class BrowserRepository(context: Context) {
         db.bookmarkDao().deleteByUrl(url)
     }
 
-    suspend fun isBookmarked(url: String): Boolean = db.bookmarkDao().isBookmarked(url)
+    suspend fun isBookmarked(url: String): Boolean =
+        if (url.isBlank() || url.startsWith("serenade://", ignoreCase = true)) false else db.bookmarkDao().isBookmarked(url)
 
     suspend fun archiveClosedTab(url: String, title: String): Long {
-        if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) return 0L
+        if (url.isBlank() || (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true))) {
+            return 0L
+        }
         return db.closedTabDao().insert(
             ClosedTabEntity(
                 url = url,
@@ -179,10 +191,14 @@ class BrowserRepository(context: Context) {
     suspend fun getEnabledFilterLists(): List<FilterListEntity> = db.filterListDao().getEnabled()
 
     suspend fun addCustomFilterList(name: String, url: String) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
+            return
+        }
         db.filterListDao().upsert(
             FilterListEntity(
-                name = name.ifBlank { url.substringAfterLast('/') }.lowercase(),
-                url = url.trim(),
+                name = name.ifBlank { trimmed.substringAfterLast('/') }.lowercase(),
+                url = trimmed,
                 isCustom = true,
                 enabled = true,
             ),
@@ -217,4 +233,10 @@ class BrowserRepository(context: Context) {
     ) = db.downloadDao().updateProgress(id, downloaded, total, status, localUri)
 
     suspend fun deleteDownload(id: Long) = db.downloadDao().deleteById(id)
+
+    companion object {
+        private val filterInitMutex = Mutex()
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val FTS_STRIP_REGEX = Regex("[^\\p{L}\\p{N}_.-]")
+    }
 }

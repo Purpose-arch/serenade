@@ -42,7 +42,11 @@ object DownloadOpener {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             return runCatching {
-                context.startActivity(Intent.createChooser(fallback, fileName ?: "open"))
+                val chooser = Intent.createChooser(fallback, fileName ?: "open").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(chooser)
                 true
             }.getOrDefault(false)
         }

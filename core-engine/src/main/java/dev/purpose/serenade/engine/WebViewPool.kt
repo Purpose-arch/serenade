@@ -6,7 +6,9 @@ import android.content.MutableContextWrapper
 import android.os.Bundle
 import android.util.Log
 import android.view.ViewGroup
+import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -55,15 +57,19 @@ class WebViewPool(
 
     fun attachToActivity(tabId: String, activity: Activity) {
         val entry = pool[tabId] ?: return
-        entry.wrapper.baseContext = activity
-        entry.webView.onResume()
+        if (entry.wrapper.baseContext !== activity) {
+            entry.wrapper.baseContext = activity
+        }
+        runCatching { entry.webView.onResume() }
     }
 
     fun detachFromActivity(tabId: String, keepAliveForMedia: Boolean) {
         val entry = pool[tabId] ?: return
-        entry.wrapper.baseContext = appContext
+        if (entry.wrapper.baseContext !== appContext) {
+            entry.wrapper.baseContext = appContext
+        }
         if (!keepAliveForMedia) {
-            entry.webView.onPause()
+            runCatching { entry.webView.onPause() }
         }
     }
 
@@ -77,16 +83,16 @@ class WebViewPool(
             val (id, entry) = iterator.next()
             if (id == activeTabId || id in protectTabIds) continue
             val bundle = Bundle()
+            var stateSaved = false
             runCatching {
-                entry.webView.saveState(bundle)
-                (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
-                entry.wrapper.baseContext = appContext
-                entry.webView.stopLoading()
-                entry.webView.destroy()
+                stateSaved = entry.webView.saveState(bundle) != null
             }.onFailure { err ->
-                Log.w(TAG, "Error hibernating tab $id: ${err.message}")
+                Log.w(TAG, "Error saving state for tab $id: ${err.message}")
             }
-            saved[id] = bundle
+            destroyWebViewSafely(entry)
+            if (stateSaved && !bundle.isEmpty) {
+                saved[id] = bundle
+            }
             iterator.remove()
         }
         return saved
@@ -95,16 +101,26 @@ class WebViewPool(
     fun destroyTab(tabId: String, isPrivate: Boolean) {
         val entry = pool.remove(tabId)
         if (entry != null) {
-            runCatching {
-                (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
-                entry.wrapper.baseContext = appContext
-                entry.webView.stopLoading()
-                entry.webView.loadUrl("about:blank")
-                entry.webView.destroy()
-            }
+            destroyWebViewSafely(entry)
         }
         if (isPrivate) {
             wipePrivateProfile()
+        }
+    }
+
+    private fun destroyWebViewSafely(entry: Entry) {
+        runCatching {
+            (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
+            entry.wrapper.baseContext = appContext
+            entry.webView.stopLoading()
+            entry.webView.setDownloadListener(null)
+            entry.webView.removeJavascriptInterface("SerenadeBlobBridge")
+            entry.webView.removeJavascriptInterface("SerenadePageBridge")
+            entry.webView.webChromeClient = WebChromeClient()
+            entry.webView.webViewClient = WebViewClient()
+            entry.webView.destroy()
+        }.onFailure { err ->
+            Log.w(TAG, "Error destroying WebView: ${err.message}")
         }
     }
 

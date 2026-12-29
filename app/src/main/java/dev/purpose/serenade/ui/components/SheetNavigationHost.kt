@@ -147,9 +147,9 @@ fun SheetNavigationHost(
                             if (!startedAtEdge) return@detectHorizontalDragGestures
                             change.consume()
                             val next = (dragX.value + dragAmount).coerceIn(0f, screenWidthPx)
-                            scopeSwipe.launch { dragX.snapTo(next) }
+                            scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { dragX.snapTo(next) }
                             if (overlay != ActiveOverlay.FLAGS) {
-                                scopeSwipe.launch { parallaxAnim.snapTo(1f - (next / screenWidthPx)) }
+                                scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { parallaxAnim.snapTo(1f - (next / screenWidthPx)) }
                             }
                         },
                     )

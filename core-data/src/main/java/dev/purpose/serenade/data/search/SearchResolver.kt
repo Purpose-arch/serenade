@@ -17,6 +17,7 @@ object SearchResolver {
     private const val GOOGLE_SEARCH = "https://www.google.com/search?q=%s&udm=14"
     private const val YOUTUBE_SEARCH = "https://www.youtube.com/results?search_query=%s"
     private const val GITHUB_SEARCH = "https://github.com/search?q=%s"
+    private val WHITESPACE_REGEX = Regex("\\s+")
 
     fun resolve(rawInput: String, appLanguage: String = "ru", httpsOnly: Boolean = true): String {
         val trimmed = rawInput.trim()
@@ -25,7 +26,7 @@ object SearchResolver {
 
         // Built-in bangs
         if (trimmed.startsWith("!")) {
-            val parts = trimmed.split(Regex("\\s+"), limit = 2)
+            val parts = trimmed.split(WHITESPACE_REGEX, limit = 2)
             val bang = parts[0].lowercase()
             val query = parts.getOrNull(1).orEmpty().trim()
             if (query.isNotEmpty()) {
@@ -48,16 +49,22 @@ object SearchResolver {
         if (trimmed.startsWith("http://", ignoreCase = true)) {
             return if (httpsOnly) maybeUpgradeHttps(trimmed) else trimmed
         }
+        if (trimmed.equals("about:blank", ignoreCase = true)) return "about:blank"
 
         // Hostname / IP heuristic
-        val hasSpaces = trimmed.contains(' ')
+        val hasSpaces = trimmed.any { it.isWhitespace() }
+        val hostPart = trimmed.substringBefore('/').substringBefore('?').substringBefore('#')
+        val hostOnly = if (hostPart.startsWith("[")) {
+            hostPart.substringBefore(']') + "]"
+        } else {
+            hostPart.substringBefore(':')
+        }
         val looksLikeHost = !hasSpaces && (
             trimmed.startsWith("localhost", ignoreCase = true) ||
-                isIpAddress(trimmed.substringBefore('/').substringBefore(':')) ||
-                (trimmed.contains('.') && !trimmed.startsWith('.') && !trimmed.endsWith('.'))
+                isIpAddress(hostOnly) ||
+                (hostOnly.contains('.') && !hostOnly.startsWith('.') && !hostOnly.endsWith('.'))
             )
         if (looksLikeHost) {
-            val hostOnly = trimmed.substringBefore('/').substringBefore(':')
             val scheme = if (!httpsOnly || isLocalOrLanHost(hostOnly)) "http://" else "https://"
             return scheme + trimmed
         }
@@ -72,9 +79,22 @@ object SearchResolver {
         return "https://" + url.substring(7)
     }
 
-    fun extractHost(url: String): String? = runCatching {
-        URI(url).host?.lowercase()?.removePrefix("www.")
-    }.getOrNull()
+    fun extractHost(url: String): String? {
+        val parsed = runCatching { URI(url).host }.getOrNull()
+        if (!parsed.isNullOrBlank()) {
+            return parsed.lowercase().removePrefix("www.")
+        }
+        // Fallback for URLs with unencoded characters where URI() throws.
+        val afterScheme = url.substringAfter("://", "")
+        if (afterScheme.isEmpty()) return null
+        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        val rawHost = if (authority.startsWith("[")) {
+            authority.substringBefore(']') + "]"
+        } else {
+            authority.substringBefore(':')
+        }
+        return rawHost.takeIf { it.isNotBlank() }?.lowercase()?.removePrefix("www.")
+    }
 
     fun extractDisplayDomain(url: String): String {
         if (url == NEW_TAB_URL || url.isBlank()) return ""
@@ -84,15 +104,19 @@ object SearchResolver {
 
     fun isLocalOrLanHost(host: String): Boolean {
         val h = host.lowercase().removeSurrounding("[", "]")
-        if (h == "localhost" || h == "127.0.0.1" || h == "::1" || h.endsWith(".local")) return true
+        if (h == "localhost" || h == "127.0.0.1" || h == "0.0.0.0" || h == "::1" || h.endsWith(".local")) return true
+        // IPv6 link-local (fe80::/10) and unique local addresses (fc00::/7)
+        if (h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) {
+            if (h.contains(':')) return true
+        }
         val octets = h.split('.')
         if (octets.size == 4) {
             val a = octets[0].toIntOrNull() ?: return false
             val b = octets[1].toIntOrNull() ?: return false
-            if (a == 10) return true
+            if (a == 10 || a == 127 || a == 0) return true
             if (a == 192 && b == 168) return true
+            if (a == 169 && b == 254) return true
             if (a == 172 && b in 16..31) return true
-            if (a == 127) return true
         }
         return false
     }

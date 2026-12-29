@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.work.CoroutineWorker
@@ -22,7 +23,7 @@ import okhttp3.Request
 
 /**
  * Custom OkHttp + WorkManager background downloader persisting files into Downloads/MediaStore
- * and updating progress inside Room 3.0.
+ * and updating progress inside Room 3.0 with throttled DB writes and 64KB streaming buffer.
  */
 class DownloadWorker(
     appContext: Context,
@@ -31,46 +32,52 @@ class DownloadWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val url = inputData.getString(KEY_URL) ?: return@withContext Result.failure()
+        val downloadId = inputData.getLong(KEY_DOWNLOAD_ID, -1L)
+        val repo = BrowserRepository(applicationContext)
+
+        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) {
+            if (downloadId >= 0) runCatching { repo.updateDownload(downloadId, 0, -1, "failed") }
+            return@withContext Result.failure()
+        }
+
         val rawName = inputData.getString(KEY_FILE_NAME) ?: "download.bin"
         val fileName = sanitizeFileName(rawName)
         val mimeType = inputData.getString(KEY_MIME_TYPE)?.ifBlank { null } ?: "application/octet-stream"
-        val downloadId = inputData.getLong(KEY_DOWNLOAD_ID, -1L)
         val userAgent = inputData.getString(KEY_USER_AGENT)
 
-        val repo = BrowserRepository(applicationContext)
         val reqBuilder = Request.Builder().url(url)
         if (!userAgent.isNullOrBlank()) reqBuilder.header("User-Agent", userAgent)
 
         return@withContext runCatching {
             sharedClient.newCall(reqBuilder.build()).execute().use { response ->
                 if (!response.isSuccessful) {
-                    if (downloadId >= 0) repo.updateDownload(downloadId, 0, -1, "failed")
+                    if (downloadId >= 0) runCatching { repo.updateDownload(downloadId, 0, -1, "failed") }
                     return@use Result.failure()
                 }
                 val body = response.body ?: return@use Result.failure()
                 val total = body.contentLength()
                 val (savedUri, downloadedBytes) = saveStream(fileName, mimeType, body.byteStream()) { bytes ->
                     if (downloadId >= 0) {
-                        repo.updateDownload(downloadId, bytes, total, "downloading")
+                        runCatching { repo.updateDownload(downloadId, bytes, total, "downloading") }
                     }
                 }
                 if (isStopped) {
-                    if (downloadId >= 0) repo.updateDownload(downloadId, downloadedBytes, total, "cancelled")
+                    if (downloadId >= 0) runCatching { repo.updateDownload(downloadId, downloadedBytes, total, "cancelled") }
                     return@use Result.failure()
                 }
                 if (savedUri == null) {
-                    if (downloadId >= 0) repo.updateDownload(downloadId, 0, -1, "failed")
+                    if (downloadId >= 0) runCatching { repo.updateDownload(downloadId, 0, -1, "failed") }
                     return@use Result.failure()
                 }
                 if (downloadId >= 0) {
                     val finalTotal = if (total > 0) total else downloadedBytes
-                    repo.updateDownload(downloadId, downloadedBytes, finalTotal, "completed", savedUri)
+                    runCatching { repo.updateDownload(downloadId, downloadedBytes, finalTotal, "completed", savedUri) }
                 }
                 Result.success()
             }
         }.onFailure { err ->
             Log.e(TAG, "Download failed for $url: ${err.message}")
-            if (downloadId >= 0) repo.updateDownload(downloadId, 0, -1, "failed")
+            if (downloadId >= 0) runCatching { repo.updateDownload(downloadId, 0, -1, "failed") }
         }.getOrDefault(Result.failure())
     }
 
@@ -80,9 +87,10 @@ class DownloadWorker(
         input: java.io.InputStream,
         onProgress: suspend (Long) -> Unit,
     ): Pair<String?, Long> {
-        val buffer = ByteArray(16 * 1024)
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
         var totalRead = 0L
-        var lastEmit = 0L
+        var lastEmitBytes = 0L
+        var lastEmitTimeMs = SystemClock.elapsedRealtime()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -106,8 +114,10 @@ class DownloadWorker(
                         if (read <= 0) break
                         stream.write(buffer, 0, read)
                         totalRead += read
-                        if (totalRead - lastEmit > 128 * 1024L) {
-                            lastEmit = totalRead
+                        val now = SystemClock.elapsedRealtime()
+                        if (totalRead - lastEmitBytes >= PROGRESS_STEP_BYTES && now - lastEmitTimeMs >= PROGRESS_STEP_MS) {
+                            lastEmitBytes = totalRead
+                            lastEmitTimeMs = now
                             onProgress(totalRead)
                         }
                     }
@@ -124,7 +134,7 @@ class DownloadWorker(
         } else {
             val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             dir.mkdirs()
-            val file = File(dir, fileName)
+            val file = uniqueLegacyFile(dir, fileName)
             return try {
                 FileOutputStream(file).use { out ->
                     while (true) {
@@ -136,8 +146,10 @@ class DownloadWorker(
                         if (read <= 0) break
                         out.write(buffer, 0, read)
                         totalRead += read
-                        if (totalRead - lastEmit > 128 * 1024L) {
-                            lastEmit = totalRead
+                        val now = SystemClock.elapsedRealtime()
+                        if (totalRead - lastEmitBytes >= PROGRESS_STEP_BYTES && now - lastEmitTimeMs >= PROGRESS_STEP_MS) {
+                            lastEmitBytes = totalRead
+                            lastEmitTimeMs = now
                             onProgress(totalRead)
                         }
                     }
@@ -150,11 +162,36 @@ class DownloadWorker(
         }
     }
 
-    private fun sanitizeFileName(raw: String): String =
-        raw.replace(Regex("[/\\\\:*?\"<>|\\u0000]"), "_").replace("..", "_").trim().ifBlank { "download.bin" }
+    private fun uniqueLegacyFile(dir: File, fileName: String): File {
+        var candidate = File(dir, fileName)
+        if (!candidate.exists()) return candidate
+        val base = fileName.substringBeforeLast('.')
+        val ext = if (fileName.contains('.')) "." + fileName.substringAfterLast('.') else ""
+        var index = 1
+        while (candidate.exists() && index < 1000) {
+            candidate = File(dir, "$base ($index)$ext")
+            index++
+        }
+        return candidate
+    }
+
+    private fun sanitizeFileName(raw: String): String {
+        val cleaned = raw.replace(INVALID_FILE_CHARS_REGEX, "_").replace("..", "_").trim()
+        if (cleaned.isBlank()) return "download.bin"
+        if (cleaned.length <= MAX_FILE_NAME_LENGTH) return cleaned
+        val ext = if (cleaned.contains('.')) "." + cleaned.substringAfterLast('.').take(16) else ""
+        val baseMax = (MAX_FILE_NAME_LENGTH - ext.length).coerceAtLeast(1)
+        return cleaned.substringBeforeLast('.').take(baseMax) + ext
+    }
 
     companion object {
         private const val TAG = "serenade.download"
+        private const val STREAM_BUFFER_BYTES = 64 * 1024
+        private const val PROGRESS_STEP_BYTES = 512L * 1024L
+        private const val PROGRESS_STEP_MS = 400L
+        private const val MAX_FILE_NAME_LENGTH = 120
+        private val INVALID_FILE_CHARS_REGEX = Regex("[/\\\\:*?\"<>|\\u0000]")
+
         const val KEY_URL = "url"
         const val KEY_FILE_NAME = "file_name"
         const val KEY_MIME_TYPE = "mime_type"

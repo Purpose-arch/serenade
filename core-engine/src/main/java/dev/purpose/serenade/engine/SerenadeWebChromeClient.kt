@@ -11,7 +11,9 @@ import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 
 class SerenadeWebChromeClient(
     private val onProgressChangedCallback: (progress: Int) -> Unit,
@@ -27,9 +29,11 @@ class SerenadeWebChromeClient(
     private val onOpenNewTabUrl: (url: String) -> Unit,
 ) : WebChromeClient() {
 
-    private fun extractOrigin(url: String): String =
-        runCatching { Uri.parse(url).host?.takeIf { it.isNotBlank() } }.getOrNull()
-            ?: url.substringAfter("://").substringBefore('/')
+    private fun extractOrigin(url: String?): String {
+        if (url.isNullOrBlank()) return ""
+        return runCatching { Uri.parse(url).host?.takeIf { it.isNotBlank() } }.getOrNull()
+            ?: url.substringAfter("://", "").substringBefore('/')
+    }
 
     override fun onProgressChanged(view: WebView, newProgress: Int) {
         onProgressChangedCallback(newProgress)
@@ -66,8 +70,13 @@ class SerenadeWebChromeClient(
     ): Boolean = onShowFileChooserCallback(filePathCallback, fileChooserParams)
 
     override fun onPermissionRequest(request: PermissionRequest) {
-        val origin = request.origin?.host ?: request.origin?.toString().orEmpty()
-        val labels = request.resources.map {
+        val resources = request.resources ?: run {
+            runCatching { request.deny() }
+            return
+        }
+        val origin = request.origin?.host?.takeIf { it.isNotBlank() }
+            ?: request.origin?.toString().orEmpty()
+        val labels = resources.map {
             when (it) {
                 PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "камеру"
                 PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "микрофон"
@@ -80,8 +89,8 @@ class SerenadeWebChromeClient(
             PendingPermissionPrompt(
                 origin = origin,
                 message = "$origin запрашивает доступ: $labels",
-                onAllow = { request.grant(request.resources) },
-                onDeny = { request.deny() },
+                onAllow = { runCatching { request.grant(resources) } },
+                onDeny = { runCatching { request.deny() } },
             ),
         )
     }
@@ -94,8 +103,8 @@ class SerenadeWebChromeClient(
             PendingPermissionPrompt(
                 origin = origin,
                 message = "$origin запрашивает геолокацию",
-                onAllow = { callback.invoke(origin, true, false) },
-                onDeny = { callback.invoke(origin, false, false) },
+                onAllow = { runCatching { callback.invoke(origin, true, false) } },
+                onDeny = { runCatching { callback.invoke(origin, false, false) } },
             ),
         )
     }
@@ -110,7 +119,7 @@ class SerenadeWebChromeClient(
             PendingJsDialog.Alert(
                 origin = extractOrigin(url),
                 message = message,
-                onDismiss = { result.confirm() },
+                onDismiss = { runCatching { result.confirm() } },
             ),
         )
         return true
@@ -126,7 +135,7 @@ class SerenadeWebChromeClient(
             PendingJsDialog.Confirm(
                 origin = extractOrigin(url),
                 message = message,
-                onResult = { ok -> if (ok) result.confirm() else result.cancel() },
+                onResult = { ok -> runCatching { if (ok) result.confirm() else result.cancel() } },
             ),
         )
         return true
@@ -145,7 +154,9 @@ class SerenadeWebChromeClient(
                 message = message,
                 defaultValue = defaultValue,
                 onResult = { value ->
-                    if (value != null) result.confirm(value) else result.cancel()
+                    runCatching {
+                        if (value != null) result.confirm(value) else result.cancel()
+                    }
                 },
             ),
         )
@@ -158,47 +169,52 @@ class SerenadeWebChromeClient(
         isUserGesture: Boolean,
         resultMsg: Message,
     ): Boolean {
+        // Block unsolicited popup spam from background scripts.
+        if (!isUserGesture) return false
+
         val hit = view.hitTestResult.extra
-        if (!hit.isNullOrBlank()) {
+        if (!hit.isNullOrBlank() && (hit.startsWith("https://", ignoreCase = true) || hit.startsWith("http://", ignoreCase = true))) {
             onOpenNewTabUrl(hit)
             return false
         }
+
+        val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
         val temp = WebView(view.context.applicationContext)
         var handled = false
+        val cleanupTemp: () -> Unit = {
+            runCatching {
+                temp.stopLoading()
+                temp.webViewClient = WebViewClient()
+                temp.destroy()
+            }
+        }
         val destroyLater = Runnable {
             if (!handled) {
                 handled = true
-                runCatching {
-                    temp.stopLoading()
-                    temp.destroy()
-                }
+                cleanupTemp()
             }
         }
-        temp.postDelayed(destroyLater, 8_000L)
-        temp.webViewClient = object : android.webkit.WebViewClient() {
-            override fun shouldOverrideUrlLoading(v: WebView, req: android.webkit.WebResourceRequest): Boolean {
-                if (!handled) {
+        temp.postDelayed(destroyLater, 6_000L)
+        temp.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
+                val targetUrl = req.url?.toString().orEmpty()
+                if (!handled && (targetUrl.startsWith("https://", ignoreCase = true) || targetUrl.startsWith("http://", ignoreCase = true))) {
                     handled = true
                     temp.removeCallbacks(destroyLater)
-                    onOpenNewTabUrl(req.url.toString())
-                    temp.post { runCatching { temp.stopLoading(); temp.destroy() } }
+                    onOpenNewTabUrl(targetUrl)
+                    temp.post(cleanupTemp)
                 }
                 return true
             }
 
             override fun onPageStarted(v: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                if (!handled && (url.startsWith("http://") || url.startsWith("https://"))) {
+                if (!handled && (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))) {
                     handled = true
                     temp.removeCallbacks(destroyLater)
                     onOpenNewTabUrl(url)
-                    temp.post { runCatching { temp.stopLoading(); temp.destroy() } }
+                    temp.post(cleanupTemp)
                 }
             }
-        }
-        val transport = resultMsg.obj as? WebView.WebViewTransport ?: run {
-            temp.removeCallbacks(destroyLater)
-            runCatching { temp.destroy() }
-            return false
         }
         transport.webView = temp
         resultMsg.sendToTarget()

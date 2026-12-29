@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.Log
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.util.concurrent.ConcurrentHashMap
 
 data class EngineCapabilitySnapshot(
     val webViewVersion: String,
@@ -21,9 +22,18 @@ data class EngineCapabilitySnapshot(
 
 object EngineBootstrap {
     private const val TAG = "serenade.engine"
+    private val jsAssetCache = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var cachedCapabilities: EngineCapabilitySnapshot? = null
 
     fun warmUp(context: Context) {
         val appContext = context.applicationContext
+        // Pre-warm core JS assets on the caller thread/background so first page load hits RAM cache.
+        loadJsAsset(appContext, "dominant_color.js")
+        loadJsAsset(appContext, "spa_observer.js")
+        loadJsAsset(appContext, "blob_download_hook.js")
+
         val startupSupported = runCatching {
             WebViewFeature.isStartupFeatureSupported(
                 appContext,
@@ -43,6 +53,7 @@ object EngineBootstrap {
     }
 
     fun inspectCapabilities(context: Context): EngineCapabilitySnapshot {
+        cachedCapabilities?.let { return it }
         val appContext = context.applicationContext
         val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull()
         val startupAsync = runCatching {
@@ -62,12 +73,19 @@ object EngineBootstrap {
             audioMute = WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO),
             bfCache = WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE),
             startupAsync = startupAsync,
-        )
+        ).also { cachedCapabilities = it }
     }
 
-    fun loadJsAsset(context: Context, name: String): String = runCatching {
-        context.assets.open("js/$name").bufferedReader().use { it.readText() }
-    }.onFailure { err ->
-        Log.e(TAG, "Failed reading asset js/$name: ${err.message}")
-    }.getOrDefault("")
+    fun loadJsAsset(context: Context, name: String): String {
+        jsAssetCache[name]?.let { return it }
+        val loaded = runCatching {
+            context.applicationContext.assets.open("js/$name").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.onFailure { err ->
+            Log.e(TAG, "Failed reading asset js/$name: ${err.message}")
+        }.getOrDefault("")
+        if (loaded.isNotEmpty()) {
+            jsAssetCache.putIfAbsent(name, loaded)
+        }
+        return loaded
+    }
 }

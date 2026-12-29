@@ -180,7 +180,7 @@ fun DepthStackTabSwitcher(
                         if (lockHorizontal == true && activeDragTabId != null) {
                             accX += drag.x
                             draggingCardId = activeDragTabId
-                            scope.launch { dragOffsetAnim.snapTo(accX) }
+                            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { dragOffsetAnim.snapTo(accX) }
                             change.consume()
                         } else if (lockHorizontal == false) {
                             val maxIdx = (tabs.size - 1).coerceAtLeast(0).toFloat()
@@ -246,7 +246,7 @@ fun DepthStackTabSwitcher(
             val reducedMotion = rememberPrefersReducedMotion()
             tabs.forEachIndexed { index, tab ->
                 key(tab.id) {
-                    val thumb = remember(tab.id) { thumbnailProvider(tab.id) }
+                    val thumb = remember(tab.id, tab.url) { thumbnailProvider(tab.id) }
                     val cardInteraction = remember(tab.id) { MutableInteractionSource() }
                     val cardReveal = remember(tab.id) { Animatable(if (reducedMotion) 1f else 0f) }
                     LaunchedEffect(tab.id, reducedMotion) {

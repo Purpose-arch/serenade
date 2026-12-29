@@ -2,8 +2,10 @@ package dev.purpose.serenade.adblock
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.net.Uri
 import android.util.Base64
 import android.util.Log
+import android.util.LruCache
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import androidx.webkit.ServiceWorkerClientCompat
@@ -38,9 +40,16 @@ class AdblockManager(context: Context) {
     private val initialized = AtomicBoolean(false)
     private val json = Json { ignoreUnknownKeys = true }
     private val debugLog = (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    private val cosmeticCache = LruCache<String, CosmeticResources>(64)
 
     @Volatile
     var enabled: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                if (!value) cosmeticCache.evictAll()
+            }
+        }
 
     private val localPhishingDomains: Set<String> = setOf(
         "phishing-check.invalid",
@@ -51,6 +60,11 @@ class AdblockManager(context: Context) {
 
     fun snapshotPath(): String = snapshotFile.absolutePath
 
+    fun invalidateCaches() {
+        cosmeticCache.evictAll()
+    }
+
+    @Synchronized
     fun initialize(): Boolean {
         if (initialized.get()) return true
         if (!AdblockNativeBridge.isLibraryLoaded) return false
@@ -63,7 +77,10 @@ class AdblockManager(context: Context) {
         } else {
             false
         }
-        if (ok) initialized.set(true)
+        if (ok) {
+            cosmeticCache.evictAll()
+            initialized.set(true)
+        }
         return ok
     }
 
@@ -89,38 +106,47 @@ class AdblockManager(context: Context) {
     }
 
     fun isPhishingDomain(host: String?): Boolean {
-        val h = host?.lowercase() ?: return false
+        if (host.isNullOrEmpty()) return false
+        val h = host.lowercase()
         return localPhishingDomains.any { h == it || h.endsWith(".$it") }
     }
 
     fun intercept(request: WebResourceRequest, sourceUrl: String): WebResourceResponse? {
-        if (!enabled || !AdblockNativeBridge.isLibraryLoaded) return null
+        if (!enabled || !initialized.get() || !AdblockNativeBridge.isLibraryLoaded) return null
         val url = request.url?.toString() ?: return null
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        if (!isHttpUrl(url)) return null
 
         // Never block non-GET requests (POST/PUT/PATCH/DELETE/OPTIONS) — returning a synthetic
-        // 204 without CORS headers breaks SPA chat/API fetches (e.g. Janitor AI, streaming APIs).
-        val method = request.method?.uppercase().orEmpty()
-        if (method.isNotEmpty() && method != "GET" && method != "HEAD") return null
+        // 204 without CORS headers breaks SPA chat/API fetches and streaming APIs.
+        val method = request.method
+        if (!method.isNullOrEmpty() && !method.equals("GET", ignoreCase = true) && !method.equals("HEAD", ignoreCase = true)) {
+            return null
+        }
 
+        val headers = request.requestHeaders ?: emptyMap()
         val type = RequestTypeMapper.resolve(
             url = url,
             isForMainFrame = request.isForMainFrame,
-            headers = request.requestHeaders ?: emptyMap(),
+            headers = headers,
         )
 
         // Never block XHR/fetch inside Service Workers without a Referer/source URL.
         if (sourceUrl.isBlank() && (type == "xmlhttprequest" || type == "other")) return null
 
-        val verdict = AdblockNativeBridge.nativeShouldBlock(
-            url = url,
-            sourceUrl = sourceUrl,
-            requestType = type,
-        ) ?: return null
+        val verdict = try {
+            AdblockNativeBridge.nativeShouldBlock(
+                url = url,
+                sourceUrl = sourceUrl,
+                requestType = type,
+            )
+        } catch (err: Throwable) {
+            Log.w(TAG, "nativeShouldBlock failed: ${err.message}")
+            null
+        } ?: return null
 
         if (debugLog) {
             val kind = if (verdict.startsWith("data:")) "REDIRECT" else "BLOCK"
-            Log.w(TAG, "$kind type=$type method=${method.ifBlank { "GET" }} url=$url source=$sourceUrl")
+            Log.w(TAG, "$kind type=$type method=${method?.ifBlank { "GET" } ?: "GET"} url=$url source=$sourceUrl")
         }
 
         return when {
@@ -132,9 +158,10 @@ class AdblockManager(context: Context) {
                     runCatching { Base64.decode(rawData, Base64.DEFAULT) }
                         .getOrDefault(emptyBytes)
                 } else {
-                    rawData.toByteArray()
+                    runCatching { Uri.decode(rawData) }.getOrDefault(rawData)
+                        .toByteArray(Charsets.UTF_8)
                 }
-                WebResourceResponse(mime, "utf-8", 200, "OK", emptyMap(), ByteArrayInputStream(payload))
+                WebResourceResponse(mime, "utf-8", 200, "OK", REDIRECT_HEADERS, ByteArrayInputStream(payload))
             }
             type == "script" -> {
                 WebResourceResponse(
@@ -142,7 +169,7 @@ class AdblockManager(context: Context) {
                     "utf-8",
                     200,
                     "OK",
-                    emptyMap(),
+                    SCRIPT_STUB_HEADERS,
                     ByteArrayInputStream(emptyBytes),
                 )
             }
@@ -152,7 +179,7 @@ class AdblockManager(context: Context) {
                     "utf-8",
                     204,
                     "No Content",
-                    emptyMap(),
+                    NO_CONTENT_HEADERS,
                     ByteArrayInputStream(emptyBytes),
                 )
             }
@@ -160,15 +187,25 @@ class AdblockManager(context: Context) {
     }
 
     fun getCosmeticResources(url: String): CosmeticResources {
-        if (!enabled || !AdblockNativeBridge.isLibraryLoaded) return CosmeticResources()
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return CosmeticResources()
-        val raw = AdblockNativeBridge.nativeCosmeticResources(url) ?: return CosmeticResources()
+        if (!enabled || !initialized.get() || !AdblockNativeBridge.isLibraryLoaded) return CosmeticResources()
+        if (!isHttpUrl(url)) return CosmeticResources()
+        val cacheKey = url.substringBefore('#')
+        cosmeticCache.get(cacheKey)?.let { return it }
+
+        val raw = try {
+            AdblockNativeBridge.nativeCosmeticResources(cacheKey)
+        } catch (err: Throwable) {
+            Log.w(TAG, "nativeCosmeticResources failed: ${err.message}")
+            null
+        } ?: return CosmeticResources()
+
         val parsed = runCatching { json.decodeFromString<CosmeticResources>(raw) }
             .getOrDefault(CosmeticResources())
+        cosmeticCache.put(cacheKey, parsed)
         if (debugLog && (parsed.hideSelectors.isNotEmpty() || parsed.injectedScript.isNotBlank())) {
             Log.i(
                 TAG,
-                "COSMETIC url=$url selectors=${parsed.hideSelectors.size} generichide=${parsed.generichide} scriptLen=${parsed.injectedScript.length}",
+                "COSMETIC url=$cacheKey selectors=${parsed.hideSelectors.size} generichide=${parsed.generichide} scriptLen=${parsed.injectedScript.length}",
             )
         }
         return parsed
@@ -177,18 +214,37 @@ class AdblockManager(context: Context) {
     fun buildCosmeticCss(url: String): String {
         val resources = getCosmeticResources(url)
         if (resources.hideSelectors.isEmpty()) return ""
-        return resources.hideSelectors.joinToString(separator = ",") + "{display:none!important;}"
+        return resources.hideSelectors
+            .asSequence()
+            .filter { it.isNotBlank() && !it.contains('{') && !it.contains('}') }
+            .joinToString(separator = ",")
+            .let { if (it.isEmpty()) "" else "$it{display:none!important;}" }
     }
 
     fun getEngineStatsJson(): String {
         if (!AdblockNativeBridge.isLibraryLoaded) {
             return """{"loaded":false,"checked":0,"blocked":0}"""
         }
-        return AdblockNativeBridge.nativeEngineStats()
+        return runCatching { AdblockNativeBridge.nativeEngineStats() }
+            .getOrNull()
             ?: """{"loaded":false,"checked":0,"blocked":0}"""
     }
 
+    private fun isHttpUrl(url: String): Boolean =
+        url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+
     companion object {
         private const val TAG = "serenade.adblock"
+        private val SCRIPT_STUB_HEADERS = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "public, max-age=3600",
+        )
+        private val NO_CONTENT_HEADERS = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "no-store",
+        )
+        private val REDIRECT_HEADERS = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+        )
     }
 }

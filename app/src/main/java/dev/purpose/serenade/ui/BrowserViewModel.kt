@@ -121,6 +121,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private val knownCompletedDownloadIds = mutableSetOf<Long>()
     private var downloadsInitialized = false
+    private var suggestionsJob: kotlinx.coroutines.Job? = null
 
     init {
         EngineBootstrap.warmUp(application)
@@ -361,22 +362,39 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateSuggestions(query: String) {
-        if (!settings.value.suggestionsEnabled) {
-            _uiState.update { it.copy(suggestions = emptyList()) }
+        suggestionsJob?.cancel()
+        if (!settings.value.suggestionsEnabled || query.trim().length < 2) {
+            if (_uiState.value.suggestions.isNotEmpty()) {
+                _uiState.update { it.copy(suggestions = emptyList()) }
+            }
             return
         }
-        viewModelScope.launch {
+        suggestionsJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(80L)
             val results = repository.searchSuggestions(query)
             _uiState.update { it.copy(suggestions = results) }
         }
     }
 
     fun onPageStarted(tabId: String, url: String) {
+        val prev = _uiState.value.tabs.firstOrNull { it.id == tabId }
+        if (prev != null && prev.url == url && prev.isLoading && !prev.isCrashed) return
         updateTab(tabId) { it.copy(url = url, isLoading = true, isCrashed = false) }
         refreshBookmarkState()
     }
 
+    fun onTitleChanged(tabId: String, title: String) {
+        val cleaned = title.trim()
+        if (cleaned.isEmpty()) return
+        val prev = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+        if (prev.title == cleaned) return
+        updateTab(tabId) { it.copy(title = cleaned) }
+    }
+
     fun onPageFinished(tabId: String, url: String, title: String) {
+        val prev = _uiState.value.tabs.firstOrNull { it.id == tabId }
+        val nextTitle = title.ifBlank { prev?.title.orEmpty() }
+        if (prev != null && prev.url == url && prev.title == nextTitle && !prev.isLoading) return
         updateTab(tabId) {
             it.copy(
                 url = url,
@@ -385,7 +403,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId }
-        val isHttp = url.startsWith("http://") || url.startsWith("https://")
+        val isHttp = url.startsWith("http://", ignoreCase = true) ||
+            url.startsWith("https://", ignoreCase = true)
         if (tab != null && !tab.isPrivate && !tab.isNewTab && isHttp) {
             viewModelScope.launch { repository.recordVisit(url, title.ifBlank { tab.title }) }
         }
@@ -394,6 +413,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onSpaRoute(tabId: String, url: String, colorHex: String) {
         if (url.isBlank()) return
+        val prev = _uiState.value.tabs.firstOrNull { it.id == tabId }
+        val nextColor = if (colorHex.startsWith("#") && colorHex.length == 7) colorHex else prev?.dominantColorHex.orEmpty()
+        if (prev != null && prev.url == url && prev.dominantColorHex == nextColor) return
         updateTab(tabId) {
             it.copy(
                 url = url,
@@ -408,15 +430,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun saveBlobDownload(fileName: String, mimeType: String, dataUrl: String) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val savedUri = dev.purpose.serenade.media.download.BlobDownloadSaver.saveDataUrl(
+            val saved = dev.purpose.serenade.media.download.BlobDownloadSaver.saveDataUrl(
                 context = getApplication(),
                 fileName = fileName,
                 mimeType = mimeType,
                 dataUrl = dataUrl,
             )
-            if (savedUri != null) {
+            if (saved != null) {
+                val (savedUri, byteCount) = saved
                 val id = repository.recordDownload(dataUrl.take(128), fileName, mimeType)
-                repository.updateDownload(id, 0, 0, "completed", savedUri)
+                repository.updateDownload(id, byteCount, byteCount, "completed", savedUri)
             } else {
                 showToast("ошибка сохранения: $fileName")
             }
@@ -424,10 +447,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onDominantColor(tabId: String, hexColor: String) {
+        val prev = _uiState.value.tabs.firstOrNull { it.id == tabId }
+        if (prev != null && prev.dominantColorHex == hexColor) return
         updateTab(tabId) { it.copy(dominantColorHex = hexColor) }
     }
 
     fun onHistoryState(tabId: String, canBack: Boolean, canForward: Boolean) {
+        val prev = _uiState.value.tabs.firstOrNull { it.id == tabId }
+        if (prev != null && prev.canGoBack == canBack && prev.canGoForward == canForward) return
         updateTab(tabId) { it.copy(canGoBack = canBack, canGoForward = canForward) }
     }
 
@@ -586,7 +613,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val url = _uiState.value.activeTab.url
         viewModelScope.launch {
             val bookmarked = repository.isBookmarked(url)
-            _uiState.update { it.copy(isCurrentBookmarked = bookmarked) }
+            if (_uiState.value.activeTab.url == url) {
+                _uiState.update {
+                    if (it.isCurrentBookmarked == bookmarked) it else it.copy(isCurrentBookmarked = bookmarked)
+                }
+            }
         }
     }
 
@@ -608,7 +639,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private fun updateTab(tabId: String, transform: (BrowserTab) -> BrowserTab) {
         _uiState.update { state ->
-            state.copy(tabs = state.tabs.map { if (it.id == tabId) transform(it) else it })
+            var changed = false
+            val nextTabs = state.tabs.map { tab ->
+                if (tab.id == tabId) {
+                    val updated = transform(tab)
+                    if (updated !== tab) changed = true
+                    updated
+                } else {
+                    tab
+                }
+            }
+            if (changed) state.copy(tabs = nextTabs) else state
         }
     }
 

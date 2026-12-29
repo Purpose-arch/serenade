@@ -149,7 +149,7 @@ fun SereneGlassToastHost(
                                 val next = dragOffsetY.value + dragAmount
                                 val damped = if (next < 0f) next * 0.18f else next
                                 change.consume()
-                                scope.launch { dragOffsetY.snapTo(damped) }
+                                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
                             },
                         )
                     }

@@ -45,22 +45,28 @@ sealed interface UpdateCheckResult {
 }
 
 /**
- * GitHub Releases auto-updater: checks latest release, downloads arm64 APK, and opens installer.
+ * GitHub Releases auto-updater: checks latest release, downloads arm64 APK atomically, and opens installer.
  */
 object GitHubUpdateChecker {
     private const val TAG = "serenade.update"
     private val json = Json { ignoreUnknownKeys = true }
+    private val SAFE_TAG_REGEX = Regex("[^a-zA-Z0-9._-]")
 
-    private val baseClient: OkHttpClient by lazy {
+    private val metaClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .followRedirects(true)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
-    private fun httpClient(timeoutSeconds: Long = 15): OkHttpClient = baseClient.newBuilder()
-        .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
-        .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
-        .build()
+    private val downloadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
 
     suspend fun checkLatest(
         currentVersion: String,
@@ -76,7 +82,7 @@ object GitHubUpdateChecker {
                 .header("User-Agent", "serenade-android/$currentVersion")
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .build()
-            httpClient().newCall(req).execute().use { resp ->
+            metaClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     val reason = when (resp.code) {
                         403 -> "превышен лимит запросов"
@@ -113,21 +119,30 @@ object GitHubUpdateChecker {
         runCatching {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
-            val safeTag = tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val safeTag = tagName.replace(SAFE_TAG_REGEX, "_")
+            val tmpTarget = File(dir, "serenade-$safeTag.apk.tmp")
             val target = File(dir, "serenade-$safeTag.apk")
             val req = Request.Builder()
                 .url(downloadUrl)
                 .header("Accept", "application/octet-stream")
                 .header("User-Agent", "serenade-android/$currentVersion")
                 .build()
-            httpClient(timeoutSeconds = 60).newCall(req).execute().use { resp ->
+            downloadClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body ?: return@use null
                 body.byteStream().use { input ->
-                    target.outputStream().use { output ->
-                        input.copyTo(output)
+                    tmpTarget.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
                     }
                 }
+            }
+            if (!tmpTarget.exists() || tmpTarget.length() <= 0L) {
+                tmpTarget.delete()
+                return@runCatching null
+            }
+            if (!tmpTarget.renameTo(target)) {
+                target.delete()
+                if (!tmpTarget.renameTo(target)) return@runCatching null
             }
             target.takeIf { it.exists() && it.length() > 0L }
         }.onFailure { err ->

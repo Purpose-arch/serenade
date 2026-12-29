@@ -17,6 +17,20 @@
 
   function parseColor(str) {
     if (!str || str === 'transparent' || str === 'rgba(0, 0, 0, 0)') return null;
+    // Fast-path for standard computed rgb()/rgba() strings without touching 2D canvas.
+    if (str.charCodeAt(0) === 114 /* 'r' */) {
+      var m = str.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/);
+      if (m) {
+        var a = m[4] === undefined ? 1 : +m[4];
+        if (a < 0.72) return null;
+        return { r: +m[1], g: +m[2], b: +m[3], a: a };
+      }
+    } else if (str.charCodeAt(0) === 35 /* '#' */ && str.length === 7) {
+      var nHex = parseInt(str.slice(1), 16);
+      if (!isNaN(nHex)) {
+        return { r: (nHex >> 16) & 255, g: (nHex >> 8) & 255, b: nHex & 255, a: 1 };
+      }
+    }
     var ctx = getCtx();
     if (!ctx) return null;
     ctx.fillStyle = '#000000';
@@ -26,11 +40,11 @@
       var n = parseInt(norm.slice(1), 16);
       return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
     }
-    var m = norm.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-    if (!m) return null;
-    var a = m[4] === undefined ? 1 : +m[4];
-    if (a < 0.72) return null;
-    return { r: +m[1], g: +m[2], b: +m[3], a: a };
+    var m2 = norm.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+    if (!m2) return null;
+    var a2 = m2[4] === undefined ? 1 : +m2[4];
+    if (a2 < 0.72) return null;
+    return { r: +m2[1], g: +m2[2], b: +m2[3], a: a2 };
   }
 
   function toHex(r, g, b) {
@@ -39,10 +53,16 @@
     }).join('');
   }
 
-  function samplePointColor(x, y) {
+  function samplePointColor(x, y, bgCache) {
     var el = document.elementFromPoint(x, y);
     while (el) {
-      var bg = parseColor(getComputedStyle(el).backgroundColor);
+      var bg;
+      if (bgCache.has(el)) {
+        bg = bgCache.get(el);
+      } else {
+        bg = parseColor(getComputedStyle(el).backgroundColor);
+        bgCache.set(el, bg);
+      }
       if (bg) return bg;
       el = el.parentElement;
     }
@@ -54,17 +74,18 @@
     var w = window.innerWidth || document.documentElement.clientWidth || 0;
     if (h <= 0 || w <= 0) return null;
 
-    // Sample the nearest 5% strip of the viewport adjacent to the bar.
+    // Sample the nearest 5% strip of the viewport adjacent to the bar (15 cached probes).
     var yRatios = edge === 'bottom'
       ? [0.955, 0.970, 0.985]
       : [0.015, 0.030, 0.045];
 
+    var bgCache = new Map();
     var buckets = new Map();
     for (var yi = 0; yi < yRatios.length; yi++) {
       var y = Math.floor(h * yRatios[yi]);
-      for (var xi = 1; xi <= 9; xi++) {
-        var x = Math.floor((w * xi) / 10);
-        var c = samplePointColor(x, y);
+      for (var xi = 1; xi <= 5; xi++) {
+        var x = Math.floor((w * xi) / 6);
+        var c = samplePointColor(x, y, bgCache);
         if (!c) continue;
         // Quantize softly (step 4) so gradients/anti-aliasing merge into the dominant tone.
         var qr = Math.round(c.r / 4) * 4;

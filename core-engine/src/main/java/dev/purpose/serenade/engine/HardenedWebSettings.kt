@@ -1,6 +1,7 @@
 package dev.purpose.serenade.engine
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.webkit.CookieManager
@@ -15,6 +16,9 @@ import androidx.webkit.WebViewFeature
  * Google Safe Browsing (replaced by local phishing list in `core-adblock`).
  */
 object HardenedWebSettings {
+    @Volatile
+    private var cachedMobileUserAgent: String? = null
+
     @SuppressLint("SetJavaScriptEnabled")
     fun apply(
         webView: WebView,
@@ -45,6 +49,9 @@ object HardenedWebSettings {
         settings.textZoom = 100
         settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
         settings.cacheMode = WebSettings.LOAD_DEFAULT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            settings.offscreenPreRaster = true
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             settings.safeBrowsingEnabled = false
@@ -66,7 +73,7 @@ object HardenedWebSettings {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             webView.isForceDarkAllowed = false
         }
-        // On Android 13+, prefer ALGORITHMIC_DARKENING alone to avoid FORCE_DARK conflicts on dark sites with light iframes (e.g. Turnstile).
+        // On Android 13+, prefer ALGORITHMIC_DARKENING alone to avoid FORCE_DARK conflicts on dark sites with light iframes.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
         ) {
@@ -97,6 +104,17 @@ object HardenedWebSettings {
         }
     }
 
+    private fun resolveMobileUserAgent(context: Context): String {
+        cachedMobileUserAgent?.let { return it }
+        val defaultUa = WebSettings.getDefaultUserAgent(context.applicationContext)
+        return defaultUa
+            .replace("; wv)", ")")
+            .replace("; wv;", ";")
+            .replace(" wv ", " ")
+            .replace(VERSION_UA_REGEX, "")
+            .also { cachedMobileUserAgent = it }
+    }
+
     fun applyDesktopMode(webView: WebView, desktopMode: Boolean) {
         val settings = webView.settings
         if (desktopMode) {
@@ -104,46 +122,65 @@ object HardenedWebSettings {
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
         } else {
-            val defaultUa = WebSettings.getDefaultUserAgent(webView.context)
-            settings.userAgentString = defaultUa
-                .replace("; wv)", ")")
-                .replace("; wv;", ";")
-                .replace(" wv ", " ")
-                .replace(Regex("\\sVersion/\\d+\\.\\d+"), "")
+            settings.userAgentString = resolveMobileUserAgent(webView.context)
         }
     }
 
-    fun isAuthOrChallengeUrl(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    /**
+     * Fast-path overload that reuses an already-parsed [Uri] (zero `Uri.parse` allocation
+     * on hot `shouldInterceptRequest` calls).
+     */
+    fun isAuthOrChallengeUri(uri: Uri?): Boolean {
+        if (uri == null) return false
         val host = uri.host?.lowercase().orEmpty()
-        if (isAuthOrChallengeHost(host)) return true
+        if (isAuthOrChallengeHostLower(host)) return true
         val path = uri.path?.lowercase().orEmpty()
+        if (path.isEmpty()) return false
         if ((host == "google.com" || host.endsWith(".google.com")) &&
             (path.startsWith("/recaptcha") || path.startsWith("/o/oauth2") || path.startsWith("/signin"))
         ) {
             return true
         }
-        if (path.contains("cdn-cgi/challenge-platform") || path.contains("turnstile")) {
-            return true
+        return path.contains("cdn-cgi/challenge-platform") || path.contains("turnstile")
+    }
+
+    fun isAuthOrChallengeUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        // Fast bail-out for the majority of regular asset URLs that cannot match auth/challenge rules.
+        if (!url.contains("google", ignoreCase = true) &&
+            !url.contains("cloudflare", ignoreCase = true) &&
+            !url.contains("captcha", ignoreCase = true) &&
+            !url.contains("turnstile", ignoreCase = true) &&
+            !url.contains("cdn-cgi/challenge-platform", ignoreCase = true) &&
+            !url.contains("arkoselabs", ignoreCase = true) &&
+            !url.contains("appleid.apple.com", ignoreCase = true) &&
+            !url.contains("gstatic.com", ignoreCase = true) &&
+            !url.contains("googleusercontent.com", ignoreCase = true)
+        ) {
+            return false
         }
-        return false
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        return isAuthOrChallengeUri(uri)
     }
 
     fun isChallengeHost(host: String): Boolean {
+        if (host.isBlank()) return false
         val lower = host.lowercase()
-        if (lower.isBlank()) return false
         return CHALLENGE_SUFFIXES.any { suffix ->
             lower == suffix || lower.endsWith(".$suffix")
         }
     }
 
     fun isAuthOrChallengeHost(host: String): Boolean {
-        val lower = host.lowercase()
-        if (lower.isBlank()) return false
-        if (isChallengeHost(lower)) return true
-        // Match regional Google Accounts redirects (e.g. accounts.google.ru/accounts/SetSID).
-        if (GOOGLE_ACCOUNTS_REGEX.matches(lower)) return true
+        if (host.isBlank()) return false
+        return isAuthOrChallengeHostLower(host.lowercase())
+    }
+
+    private fun isAuthOrChallengeHostLower(lower: String): Boolean {
+        if (lower.isEmpty()) return false
+        if (CHALLENGE_SUFFIXES.any { lower == it || lower.endsWith(".$it") }) return true
+        // Fast check before running regex for regional Google Accounts redirects.
+        if (lower.startsWith("accounts.google.") && GOOGLE_ACCOUNTS_REGEX.matches(lower)) return true
         return AUTH_SUFFIXES.any { suffix ->
             lower == suffix || lower.endsWith(".$suffix")
         }
@@ -152,9 +189,10 @@ object HardenedWebSettings {
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+    private val VERSION_UA_REGEX = Regex("\\sVersion/\\d+\\.\\d+")
     private val GOOGLE_ACCOUNTS_REGEX = Regex("^accounts\\.google\\.[a-z.]+$")
 
-    private val CHALLENGE_SUFFIXES = listOf(
+    private val CHALLENGE_SUFFIXES = arrayOf(
         "challenges.cloudflare.com",
         "turnstile.cloudflare.com",
         "static.cloudflareinsights.com",
@@ -164,7 +202,7 @@ object HardenedWebSettings {
         "funcaptcha.com",
     )
 
-    private val AUTH_SUFFIXES = listOf(
+    private val AUTH_SUFFIXES = arrayOf(
         "accounts.google.com",
         "apis.google.com",
         "oauth2.googleapis.com",

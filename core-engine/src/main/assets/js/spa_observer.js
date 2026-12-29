@@ -1,5 +1,5 @@
 // Lightweight SPA soft-navigation, WebView 159 viewport-height guard, and debounced edge-color observer.
-// Avoids subtree MutationObserver so streaming React/chat SPAs (e.g. Janitor AI) stay fast.
+// Avoids subtree MutationObserver and caches stylesheet scans so SPAs stay fast.
 (function () {
   if (window.__serenadeSpaInstalled) {
     if (typeof window.__serenadeScheduleViewportSync === 'function') {
@@ -16,6 +16,8 @@
   var vhTimers = [];
   var lastHref = location.href;
   var lastEdgeColor = '';
+  var lastSheetFingerprint = '';
+  var lastSyncedVh = 0;
   var resizeObserver = null;
 
   function isStretchValue(v) {
@@ -44,6 +46,12 @@
     if (!html || !body) return false;
     var htmlH = html.getBoundingClientRect().height;
     var bodyH = body.getBoundingClientRect().height;
+    if (htmlH >= 1 && bodyH >= 1) {
+      var quickRoot = document.getElementById('root') || document.getElementById('__next') || document.getElementById('app');
+      if (!quickRoot || quickRoot.getBoundingClientRect().height >= 1) {
+        return false;
+      }
+    }
     var htmlCs = getComputedStyle(html);
     var bodyCs = getComputedStyle(body);
 
@@ -61,10 +69,38 @@
     return htmlH < 1 && bodyH < 1 && (isStretchValue(bodyCs.minHeight) || isStretchValue(bodyCs.height));
   }
 
+  function computeSheetFingerprint() {
+    try {
+      var sheets = document.styleSheets;
+      var parts = [sheets.length];
+      for (var i = 0; i < sheets.length; i++) {
+        try {
+          var rules = sheets[i].cssRules;
+          parts.push(rules ? rules.length : 0);
+        } catch (_) {
+          parts.push(-1);
+        }
+      }
+      return parts.join(':');
+    } catch (_) {
+      return '';
+    }
+  }
+
   // Collect exact selectors from same-origin stylesheets that use `stretch` or `-webkit-fill-available`
   // so Chromium WebView 159+ collapse is patched universally at the CSS root cause without touching
   // unrelated layout elements on healthy websites.
   function patchStretchStylesheets(vh) {
+    var fp = computeSheetFingerprint();
+    var existing = document.getElementById(VH_STYLE_ID);
+    if (fp && fp === lastSheetFingerprint) {
+      if (existing && lastSyncedVh !== vh) {
+        document.documentElement.style.setProperty('--serenade-vh', vh + 'px');
+      }
+      return false;
+    }
+    lastSheetFingerprint = fp;
+
     var selectors = [];
     var seen = {};
     function scanRules(rules) {
@@ -105,7 +141,6 @@
 
     if (selectors.length === 0) return false;
     document.documentElement.style.setProperty('--serenade-vh', vh + 'px');
-    var existing = document.getElementById(VH_STYLE_ID);
     var cssText = selectors.join('\n');
     if (!existing) {
       var style = document.createElement('style');
@@ -148,7 +183,7 @@
 
       var rect = scroller.getBoundingClientRect();
       var alreadyFixed = scroller.getAttribute('data-serenade-vh-fixed') === '1';
-      if (alreadyFixed || rect.height < 60) {
+      if ((alreadyFixed && lastSyncedVh !== vh) || rect.height < 60) {
         var topPos = Math.max(0, Math.round(rect.top));
         var avail = Math.max(280, vh - (topPos > 0 && topPos < vh - 120 ? topPos : 0));
         var px = avail + 'px';
@@ -177,13 +212,13 @@
 
     // 2. Universal structural collapse rescue (no hostnames):
     //    Runs ONLY when the root/app document itself is collapsed (scrollHeight < 80% of viewport)
-    //    or when `VH_STYLE_ID` is already active. Walks only non-empty content wrappers with
-    //    real child DOM / scrollable overflow so empty top placeholders on healthy sites are untouched.
+    //    or when `VH_STYLE_ID` is already active.
     var docScrollH = Math.max(
       document.documentElement ? document.documentElement.scrollHeight : 0,
       document.body ? document.body.scrollHeight : 0
     );
-    var pageLooksCollapsed = docScrollH < vh * 0.8 || !!document.getElementById(VH_STYLE_ID);
+    var hasGuardStyle = !!document.getElementById(VH_STYLE_ID);
+    var pageLooksCollapsed = docScrollH < vh * 0.8 || hasGuardStyle;
     if (!pageLooksCollapsed) return touched;
 
     var root = getAppRoot();
@@ -219,9 +254,9 @@
       var alreadyFixedEl = el.getAttribute('data-serenade-vh-fixed') === '1';
       var isCollapsedWrapper = er.height < 1 && er.width >= minWidth &&
         el.children.length > 0 &&
-        (!!document.getElementById(VH_STYLE_ID) || isScrollable || hasFlexGrow || el.hasAttribute('data-testid'));
+        (hasGuardStyle || isScrollable || hasFlexGrow || el.hasAttribute('data-testid'));
 
-      if (alreadyFixedEl || isCollapsedWrapper) {
+      if ((alreadyFixedEl && lastSyncedVh !== vh) || isCollapsedWrapper) {
         var topOff = Math.max(0, Math.round(er.top));
         var hPx = Math.max(280, vh - (topOff > 0 && topOff < vh - 120 ? topOff : 0)) + 'px';
         el.style.setProperty('height', hPx, 'important');
@@ -245,6 +280,7 @@
   // Chromium WebView 159+ can collapse `min-height: stretch` (-webkit-fill-available) to 0px,
   // starving virtualized scrollers across SPAs. Universal no-op on healthy pages.
   function syncViewportHeight() {
+    if (document.hidden) return;
     var vh = viewportHeightPx();
     if (vh <= 0) return;
 
@@ -261,11 +297,12 @@
         (document.head || document.documentElement).appendChild(style);
         attachResizeObserver();
       }
-    } else if (existing) {
+    } else if (existing && lastSyncedVh !== vh) {
       document.documentElement.style.setProperty('--serenade-vh', vh + 'px');
     }
 
     var shellFixed = rescueCollapsedScrollersAndShell(vh);
+    lastSyncedVh = vh;
     if (cssPatched || shellFixed || (rootCollapsed && !existing)) {
       try {
         window.dispatchEvent(new Event('resize'));
@@ -278,18 +315,22 @@
     try {
       resizeObserver = new ResizeObserver(function () {
         if (resizeTimer) clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(syncViewportHeight, 120);
+        resizeTimer = setTimeout(syncViewportHeight, 140);
       });
       resizeObserver.observe(document.body);
     } catch (_) {}
   }
 
-  function scheduleViewportSync() {
+  function clearScheduledTimers() {
     for (var i = 0; i < vhTimers.length; i++) clearTimeout(vhTimers[i]);
     vhTimers = [];
+  }
+
+  function scheduleViewportSync() {
+    clearScheduledTimers();
     syncViewportHeight();
     // Extended delays cover slow Cloudflare Turnstile handoffs + late React SPA mounts.
-    var delays = [250, 900, 2000, 3800, 6500];
+    var delays = [300, 1000, 2200, 4200, 6800];
     for (var j = 0; j < delays.length; j++) {
       vhTimers.push(setTimeout(syncViewportHeight, delays[j]));
     }
@@ -329,8 +370,10 @@
   }
 
   function notifyScrollColor() {
+    if (document.hidden) return;
     if (scrollTimer) clearTimeout(scrollTimer);
     scrollTimer = setTimeout(function () {
+      if (document.hidden) return;
       try {
         var color = sampleEdge();
         if (color && color !== lastEdgeColor) {
@@ -343,7 +386,7 @@
           }
         }
       } catch (_) {}
-    }, 260);
+    }, 320);
   }
 
   var focusTimers = [];
@@ -359,6 +402,7 @@
   }
 
   function ensureFocusedInputVisible() {
+    if (document.hidden) return;
     var el = document.activeElement;
     if (!isEditableElement(el)) return;
     try {
@@ -385,32 +429,42 @@
   }
 
   function handleResize() {
+    if (document.hidden) return;
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
       syncViewportHeight();
       ensureFocusedInputVisible();
       notifyScrollColor();
-    }, 80);
+    }, 100);
   }
 
   var origPush = history.pushState;
   var origReplace = history.replaceState;
-  history.pushState = function () {
-    var r = origPush.apply(this, arguments);
-    if (location.href !== lastHref) notifyRoute();
-    return r;
-  };
-  history.replaceState = function () {
-    var r = origReplace.apply(this, arguments);
-    if (location.href !== lastHref) notifyRoute();
-    return r;
-  };
+  if (typeof origPush === 'function') {
+    history.pushState = function () {
+      var r = origPush.apply(this, arguments);
+      if (location.href !== lastHref) notifyRoute();
+      return r;
+    };
+  }
+  if (typeof origReplace === 'function') {
+    history.replaceState = function () {
+      var r = origReplace.apply(this, arguments);
+      if (location.href !== lastHref) notifyRoute();
+      return r;
+    };
+  }
   window.addEventListener('popstate', notifyRoute);
   window.addEventListener('hashchange', notifyRoute);
   window.addEventListener('load', scheduleViewportSync);
   window.addEventListener('pageshow', scheduleViewportSync);
+  window.addEventListener('pagehide', clearScheduledTimers);
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) scheduleViewportSync();
+    if (document.hidden) {
+      clearScheduledTimers();
+    } else {
+      scheduleViewportSync();
+    }
   });
   window.addEventListener('scroll', notifyScrollColor, { passive: true });
   window.addEventListener('resize', handleResize, { passive: true });

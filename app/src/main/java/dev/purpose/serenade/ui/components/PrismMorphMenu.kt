@@ -206,7 +206,7 @@ fun PrismMorphMenu(
                             val next = (dragOffsetY.value + dragAmount).coerceAtLeast(-24f)
                             val damped = if (next < 0f) next * 0.22f else next
                             change.consume()
-                            scope.launch { dragOffsetY.snapTo(damped) }
+                            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
                         },
                     )
                 }
