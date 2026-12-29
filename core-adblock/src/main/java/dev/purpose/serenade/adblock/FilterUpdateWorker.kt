@@ -101,6 +101,16 @@ class FilterUpdateWorker(
 
         val resourcesJson = loadResourcesJson(snapshotDir)
 
+        val hasCustomLists = lists.any { it.isCustom }
+        val totalDownloadedRules = pendingMeta.sumOf { it.second }
+        if (!hasCustomLists && totalDownloadedRules < MIN_REPLACE_RULES) {
+            Log.i(
+                TAG,
+                "Keeping richer bundled engine.dat (downloaded only $totalDownloadedRules rules across ${downloaded.size} default lists)",
+            )
+            return@withContext Result.success()
+        }
+
         if (AdblockNativeBridge.isLibraryLoaded) {
             val ok = AdblockNativeBridge.nativeCompileAndSave(
                 rawLists = downloaded.toTypedArray(),
@@ -137,6 +147,8 @@ class FilterUpdateWorker(
         private const val WORK_NAME = "serenade_filter_update"
         private const val MAX_LIST_BYTES = 20 * 1024 * 1024
         private const val MAX_COMBINED_CHARS = 50L * 1024L * 1024L
+        // Bundled engine.dat ships 15 lists (~466k rules); don't downgrade it with the smaller 5-list sync.
+        private const val MIN_REPLACE_RULES = 300_000
 
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()

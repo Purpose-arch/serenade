@@ -13,8 +13,6 @@ import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.IOException
-import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.SerialName
@@ -34,15 +32,6 @@ private data class BundleMeta(
     @SerialName("resources_sha256") val resourcesSha256: String = "",
 )
 
-/**
- * Throws IOException on read so Chromium aborts blocked subresources (ERR_FAILED),
- * causing fetch(..., { mode: 'no-cors' }), <script>, <img>, and XHR to reject cleanly
- * just like Brave/uBlock Origin's ERR_BLOCKED_BY_CLIENT.
- */
-private class BlockedInputStream : InputStream() {
-    override fun read(): Int = throw IOException("ERR_BLOCKED_BY_CLIENT")
-    override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("ERR_BLOCKED_BY_CLIENT")
-}
 
 /**
  * 100% silent 4-layer adblocker powered by `brave/adblock-rust`:
@@ -194,13 +183,21 @@ class AdblockManager(context: Context) {
     }
 
     private fun tryInitSnapshot(): Boolean {
-        if (!snapshotFile.exists() || snapshotFile.length() == 0L) return false
+        if (!snapshotFile.exists() || snapshotFile.length() == 0L) {
+            Log.w(TAG, "Snapshot missing or empty: ${snapshotFile.absolutePath}")
+            return false
+        }
         val resourcesJson = readResourcesJson()
-        return runCatching {
+        val ok = runCatching {
             AdblockNativeBridge.nativeInitFromSnapshot(snapshotFile.absolutePath, resourcesJson)
         }.onFailure { err ->
             Log.e(TAG, "Failed to init snapshot: ${err.message}")
         }.getOrDefault(false)
+        Log.i(
+            TAG,
+            "Init snapshot ok=$ok engineBytes=${snapshotFile.length()} resourcesBytes=${resourcesJson?.length ?: 0}",
+        )
+        return ok
     }
 
     fun installServiceWorkerInterceptor() {
@@ -312,6 +309,16 @@ class AdblockManager(context: Context) {
                 }
                 WebResourceResponse(mime, "utf-8", 200, "OK", REDIRECT_HEADERS, ByteArrayInputStream(payload))
             }
+            type == "script" -> {
+                WebResourceResponse(
+                    "application/javascript",
+                    "utf-8",
+                    200,
+                    "OK",
+                    SCRIPT_STUB_HEADERS,
+                    ByteArrayInputStream(emptyBytes),
+                )
+            }
             type == "main_frame" -> {
                 WebResourceResponse(
                     "text/plain",
@@ -326,10 +333,10 @@ class AdblockManager(context: Context) {
                 WebResourceResponse(
                     "text/plain",
                     "utf-8",
-                    403,
-                    "Forbidden",
-                    BLOCKED_HEADERS,
-                    BlockedInputStream(),
+                    204,
+                    "No Content",
+                    NO_CONTENT_HEADERS,
+                    ByteArrayInputStream(emptyBytes),
                 )
             }
         }
@@ -405,6 +412,14 @@ class AdblockManager(context: Context) {
                 ?.takeIf { it.isNotBlank() }
         }
 
+        private val SCRIPT_STUB_HEADERS = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "public, max-age=3600",
+        )
+        private val NO_CONTENT_HEADERS = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "no-store",
+        )
         private val BLOCKED_HEADERS = mapOf(
             "Cache-Control" to "no-store",
         )

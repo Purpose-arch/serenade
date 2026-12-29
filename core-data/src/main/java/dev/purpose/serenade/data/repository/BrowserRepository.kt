@@ -53,7 +53,7 @@ class BrowserRepository(context: Context) {
             ),
             FilterListEntity(
                 name = "adguard russian / ru adlist",
-                url = "https://" + "easylist-downloads.adblockplus.org/advblock.txt",
+                url = "https://" + "easylist-downloads.adblockplus.org/ruadlist.txt",
                 isCustom = false,
                 enabled = true,
             ),
