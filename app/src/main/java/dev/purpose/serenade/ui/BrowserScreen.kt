@@ -45,12 +45,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.abs
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -105,7 +106,6 @@ fun BrowserScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val activity = context as? Activity
-    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val reducedMotion = rememberPrefersReducedMotion()
@@ -342,7 +342,8 @@ fun BrowserScreen(
                     onBarClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
                     onBarLongClick = {
                         if (!activeTab.isNewTab) {
-                            clipboard.setText(AnnotatedString(activeTab.url))
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("url", activeTab.url))
                             viewModel.showToast("скопировано")
                         }
                     },

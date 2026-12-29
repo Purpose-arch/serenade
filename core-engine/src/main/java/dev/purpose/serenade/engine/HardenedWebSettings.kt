@@ -30,6 +30,7 @@ object HardenedWebSettings {
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
+        @Suppress("DEPRECATION")
         settings.databaseEnabled = true
         settings.allowFileAccess = false
         settings.allowContentAccess = false

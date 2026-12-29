@@ -43,7 +43,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -84,7 +86,7 @@ fun BottomOmniboxSheet(
     val reducedMotion = rememberPrefersReducedMotion()
     val densityObj = LocalDensity.current
     val density = densityObj.density
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
@@ -105,7 +107,12 @@ fun BottomOmniboxSheet(
         )
     }
     val clipText = remember(visible) {
-        if (visible) clipboard.getText()?.text?.trim().orEmpty() else ""
+        if (!visible) {
+            ""
+        } else {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+        }
     }
 
     val dismissNow = {
