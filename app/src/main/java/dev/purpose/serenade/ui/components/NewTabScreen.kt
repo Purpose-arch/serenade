@@ -86,6 +86,7 @@ fun NewTabScreen(
     onSwipeToTabs: () -> Unit,
     onSwipeTab: (delta: Int) -> Unit,
     modifier: Modifier = Modifier,
+    canvasModifier: Modifier = Modifier,
     onDragPreview: (dxFraction: Float, dyFraction: Float) -> Unit = { _, _ -> },
     onDragRelease: (committed: Boolean) -> Unit = {},
 ) {
@@ -170,6 +171,7 @@ fun NewTabScreen(
                 columns = GridCells.Fixed(4),
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(canvasModifier)
                     .statusBarsPadding()
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
@@ -398,6 +400,7 @@ fun NewTabScreen(
                             pressScale = 1.12f,
                             maxDragDp = 16f,
                             glowAlpha = 0.28f,
+                            consumeDrag = true,
                         )
                         .sereneGlass(
                             shape = SereneShapes.Capsule,

@@ -226,13 +226,10 @@ fun BrowserScreen(
         if (!reducedMotion) {
             tabTransitionDir = 0
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                irisBloomProgress.snapTo(0f)
-                irisBloomProgress.animateTo(
+                heroZoomProgress.snapTo(0f)
+                heroZoomProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = SereneMotion.BLOOM_SPAN_MS,
-                        easing = SereneMotion.BloomCurve,
-                    ),
+                    animationSpec = SereneMotion.HeroZoomEnterSpring,
                 )
             }
         }
@@ -306,46 +303,31 @@ fun BrowserScreen(
                         .graphicsLayer {
                             val tp = tabTransitionProgress.value
                             val hz = heroZoomProgress.value
-                            val dx = barDragX.value
-                            val dy = barDragY.value
                             val invTp = 1f - tp
-                            val pullDir = if (settings.addressBarPosition == AddressBarPosition.TOP) 1f else -1f
-                            translationX = tabTransitionDir * tabSlideDistancePx * invTp + dx * screenWidthPx * 0.16f
-                            translationY = (1f - hz) * 26f * density.density + pullDir * dy * verticalPeekPx
-                            val dragScale = (1f - abs(dx) * 0.036f - dy * 0.032f).coerceIn(0.92f, 1f)
-                            val s = (0.96f + 0.04f * tp) * (0.88f + 0.12f * hz) * dragScale
+                            translationX = tabTransitionDir * tabSlideDistancePx * invTp
+                            translationY = (1f - hz) * 30f * density.density
+                            val s = (0.96f + 0.04f * tp) * (0.90f + 0.10f * hz)
                             scaleX = s
                             scaleY = s
                             alpha = (0.60f + 0.40f * tp).coerceIn(0f, 1f) *
-                                (0.72f + 0.28f * hz).coerceIn(0f, 1f) *
-                                (1f - abs(dx) * 0.12f - dy * 0.06f).coerceIn(0.80f, 1f)
-                        }
-                        .drawWithContent {
-                            val p = irisBloomProgress.value
-                            if (p >= 0.999f) {
-                                drawContent()
-                            } else {
-                                val origin = Offset(size.width * 0.85f, size.height * 0.92f)
-                                val maxR = hypot(size.width, size.height) * 1.15f
-                                val radius = (maxR * p).coerceAtLeast(1f)
-                                val path = Path().apply {
-                                    addOval(Rect(center = origin, radius = radius))
-                                }
-                                clipPath(path) {
-                                    this@drawWithContent.drawContent()
-                                }
-                                drawCircle(
-                                    color = palette.accent.copy(alpha = (1f - p) * 0.28f),
-                                    radius = radius,
-                                    center = origin,
-                                )
-                            }
+                                (0.28f + 0.72f * hz).coerceIn(0f, 1f)
                         },
                 ) {
                     NewTabScreen(
                         isPrivate = activeTab.isPrivate,
                         favorites = bookmarks,
                         position = settings.addressBarPosition,
+                        canvasModifier = Modifier.graphicsLayer {
+                            val dx = barDragX.value
+                            val dy = barDragY.value
+                            val pullDir = if (settings.addressBarPosition == AddressBarPosition.TOP) 1f else -1f
+                            translationX = dx * screenWidthPx * 0.16f
+                            translationY = pullDir * dy * verticalPeekPx
+                            val dragScale = (1f - abs(dx) * 0.036f - dy * 0.032f).coerceIn(0.92f, 1f)
+                            scaleX = dragScale
+                            scaleY = dragScale
+                            alpha = (1f - abs(dx) * 0.12f - dy * 0.06f).coerceIn(0.80f, 1f)
+                        },
                         onOpenFavorite = { url -> viewModel.navigateActive(url) },
                         onRemoveFavorite = { url ->
                             viewModel.removeBookmark(url, showFeedback = true)

@@ -374,6 +374,7 @@ fun AdaptiveAddressBar(
                         pressScale = 1.12f,
                         maxDragDp = 16f,
                         glowAlpha = 0.28f,
+                        consumeDrag = true,
                     )
                     .sereneGlass(
                         shape = SereneShapes.Capsule,

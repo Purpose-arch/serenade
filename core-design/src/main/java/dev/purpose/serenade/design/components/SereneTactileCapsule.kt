@@ -94,6 +94,8 @@ internal fun computeTactileCapsuleTransform(
 /**
  * Zero-recomposition tactile liquid-glass capsule modifier backed by [Modifier.Node].
  * Uses [PointerEventPass.Initial] so `clickable`, haptics, and accessibility continue working.
+ * Set [consumeDrag] = true on standalone playful controls (like the `⋯` button) so dragging
+ * them never leaks into a parent container's swipe/drag gesture.
  */
 fun Modifier.sereneTactileCapsule(
     enabled: Boolean = true,
@@ -102,6 +104,7 @@ fun Modifier.sereneTactileCapsule(
     maxDragDp: Float = 9f,
     glowColor: Color = Color.White,
     glowAlpha: Float = 0.24f,
+    consumeDrag: Boolean = false,
 ): Modifier {
     if (!enabled) return this
     return this then TactileCapsuleElement(
@@ -110,6 +113,7 @@ fun Modifier.sereneTactileCapsule(
         maxDragDp = maxDragDp,
         glowColor = glowColor,
         glowAlpha = glowAlpha,
+        consumeDrag = consumeDrag,
     )
 }
 
@@ -119,6 +123,7 @@ private data class TactileCapsuleElement(
     val maxDragDp: Float,
     val glowColor: Color,
     val glowAlpha: Float,
+    val consumeDrag: Boolean,
 ) : ModifierNodeElement<TactileCapsuleNode>() {
     override fun create(): TactileCapsuleNode = TactileCapsuleNode(
         shape = shape,
@@ -126,6 +131,7 @@ private data class TactileCapsuleElement(
         maxDragDp = maxDragDp,
         glowColor = glowColor,
         glowAlpha = glowAlpha,
+        consumeDrag = consumeDrag,
     )
 
     override fun update(node: TactileCapsuleNode) {
@@ -135,6 +141,7 @@ private data class TactileCapsuleElement(
             maxDragDp = maxDragDp,
             glowColor = glowColor,
             glowAlpha = glowAlpha,
+            consumeDrag = consumeDrag,
         )
     }
 
@@ -145,6 +152,7 @@ private data class TactileCapsuleElement(
         properties["maxDragDp"] = maxDragDp
         properties["glowColor"] = glowColor
         properties["glowAlpha"] = glowAlpha
+        properties["consumeDrag"] = consumeDrag
     }
 }
 
@@ -154,6 +162,7 @@ private class TactileCapsuleNode(
     private var maxDragDp: Float,
     private var glowColor: Color,
     private var glowAlpha: Float,
+    private var consumeDrag: Boolean,
 ) : DelegatingNode(),
     LayoutModifierNode,
     DrawModifierNode,
@@ -203,14 +212,23 @@ private class TactileCapsuleNode(
                     pressSyJob = coroutineScope.launch { animSy.animateTo(t.scaleY, PressSpatialSpring) }
                 }
                 try {
+                    var dragSlopPassed = false
                     while (true) {
                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
                         pointerPos = change.position
                         invalidateDraw()
+                        val d = change.position - startPos
+                        if (consumeDrag) {
+                            if (!dragSlopPassed && hypot(d.x, d.y) > 8f) {
+                                dragSlopPassed = true
+                            }
+                            if (dragSlopPassed) {
+                                change.consume()
+                            }
+                        }
                         if (!reducedMotion) {
-                            val d = change.position - startPos
                             val t = computeTactileCapsuleTransform(
                                 pressed = true,
                                 dragDeltaX = d.x,
@@ -261,16 +279,19 @@ private class TactileCapsuleNode(
         maxDragDp: Float,
         glowColor: Color,
         glowAlpha: Float,
+        consumeDrag: Boolean,
     ) {
         val needsRedraw = this.glowColor != glowColor || this.glowAlpha != glowAlpha
         val needsPlacement = this.shape != shape ||
             this.pressScale != pressScale ||
-            this.maxDragDp != maxDragDp
+            this.maxDragDp != maxDragDp ||
+            this.consumeDrag != consumeDrag
         this.shape = shape
         this.pressScale = pressScale
         this.maxDragDp = maxDragDp
         this.glowColor = glowColor
         this.glowAlpha = glowAlpha
+        this.consumeDrag = consumeDrag
         if (isAttached) {
             if (needsPlacement) invalidatePlacement()
             if (needsRedraw) invalidateDraw()
