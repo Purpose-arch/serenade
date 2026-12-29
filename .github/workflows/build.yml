@@ -50,9 +50,9 @@ jobs:
       - name: Build adblock-jni (arm64-v8a, 16 KB aligned)
         working-directory: rust/adblock-jni
         run: |
-          cargo ndk --lib -t arm64-v8a --platform 24 \
+          cargo ndk -t arm64-v8a --platform 24 \
             -o ../../core-adblock/src/main/jniLibs \
-            build --release
+            build --lib --release
 
       - name: Verify 16 KB ELF alignment on libadblock_jni.so
         run: python3 scripts/check_16kb_alignment.py core-adblock/src/main/jniLibs/arm64-v8a/libadblock_jni.so
