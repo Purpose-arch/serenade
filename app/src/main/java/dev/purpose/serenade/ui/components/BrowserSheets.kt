@@ -233,6 +233,7 @@ fun HistorySheet(
 @Composable
 fun DownloadsSheet(
     items: List<DownloadEntity>,
+    onOpen: (DownloadEntity) -> Unit,
     onDelete: (Long) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -256,14 +257,16 @@ fun DownloadsSheet(
                 SereneInsetGroupCard {
                     items.forEachIndexed { index, item ->
                         if (index > 0) SereneInsetDivider()
-                        val sizeInfo = if (item.totalBytes > 0) {
-                            "${item.downloadedBytes / 1024} / ${item.totalBytes / 1024} kb · ${item.status}"
-                        } else {
-                            item.status
-                        }
+                        val canOpen = item.status == "completed" && !item.localUri.isNullOrBlank()
+                        val sizeInfo = formatDownloadSubtitle(item)
                         SereneInsetRow(
                             title = item.fileName,
                             subtitle = sizeInfo,
+                            onClick = if (canOpen) {
+                                { onOpen(item) }
+                            } else {
+                                null
+                            },
                             trailing = {
                                 Box(
                                     modifier = Modifier
@@ -300,4 +303,21 @@ fun DownloadsSheet(
             item { Spacer(Modifier.height(24.dp)) }
         }
     }
+}
+
+private fun formatDownloadSubtitle(item: DownloadEntity): String {
+    val bytesPart = when {
+        item.totalBytes > 0 && item.status == "downloading" ->
+            "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
+        item.totalBytes > 0 -> formatBytes(item.totalBytes)
+        item.downloadedBytes > 0 -> formatBytes(item.downloadedBytes)
+        else -> null
+    }
+    return if (bytesPart != null) "$bytesPart · ${item.status}" else item.status
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format("%.1f mb", bytes / (1024f * 1024f))
+    bytes >= 1024L -> "${bytes / 1024L} kb"
+    else -> "$bytes b"
 }

@@ -2,6 +2,7 @@ package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,8 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +43,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.R
 import dev.purpose.serenade.design.components.sereneTactileCapsule
@@ -57,16 +55,18 @@ import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.launch
 
 private val SheetTopShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-private val TileShape = RoundedCornerShape(16.dp)
-private val PillActionShape = RoundedCornerShape(14.dp)
+private val MenuItemShape = RoundedCornerShape(18.dp)
+private val MenuRowHeight = 56.dp
+private val MenuIconSize = 22.dp
+private val MenuItemGap = 10.dp
 
 /**
- * Full-width symmetric bottom menu sheet rising smoothly from the bottom (~25–30% of screen height).
+ * Full-width symmetric bottom menu sheet rising smoothly from the bottom.
  *
- * - Smooth living spring enter/exit from the bottom edge (zero corner morphing).
+ * - Icon-only controls with zero text labels and zero nested double backgrounds.
+ * - Identical row height (56.dp), corner radius (18.dp), spacing (10.dp), and icon size (22.dp).
  * - Interactive drag-to-dismiss gesture synced with scrim opacity.
- * - Balanced symmetric rows: 4 library tiles, 3 page action pills (when on a page), 4 nav controls.
- * - All labels lowercase, zero archive entry (archive lives strictly inside DepthStackTabSwitcher).
+ * - Zero archive entry (archive lives strictly inside DepthStackTabSwitcher).
  */
 @Composable
 fun PrismMorphMenu(
@@ -131,21 +131,19 @@ fun PrismMorphMenu(
 
     if (!isRendered) return
 
-    val sheetFill = if (palette.isDark) Color(0xF519191E) else Color(0xF7F5F5F8)
-    val tileFill = if (palette.isDark) Color(0xFF25252B) else Color(0xFFFFFFFF)
-    val tileBadgeFill = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.055f)
-    val tileRimTop = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.07f)
-    val tileRimBottom = if (palette.isDark) Color.White.copy(alpha = 0.04f) else Color.Black.copy(alpha = 0.04f)
-    val navBarFill = if (palette.isDark) Color(0xFF232329) else Color(0xFFFFFFFF)
+    val sheetFill = if (palette.isDark) Color(0xF5141418) else Color(0xF7F2F2F6)
+    val tileFill = if (palette.isDark) Color(0xFF232329) else Color(0xFFFFFFFF)
+    val tileRimTop = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
+    val tileRimBottom = if (palette.isDark) Color.White.copy(alpha = 0.03f) else Color.Black.copy(alpha = 0.03f)
     val hairlineColor = if (palette.isDark) {
-        Color.White.copy(alpha = 0.10f)
+        Color.White.copy(alpha = 0.09f)
     } else {
-        Color.Black.copy(alpha = 0.08f)
+        Color.Black.copy(alpha = 0.07f)
     }
     val grabberColor = if (palette.isDark) {
-        Color.White.copy(alpha = 0.26f)
+        Color.White.copy(alpha = 0.24f)
     } else {
-        Color.Black.copy(alpha = 0.20f)
+        Color.Black.copy(alpha = 0.18f)
     }
     val adaptiveGlow = if (palette.isDark) Color.White else Color.Black
 
@@ -184,7 +182,7 @@ fun PrismMorphMenu(
                     rimTop = palette.rimTop,
                     rimBottom = Color.Transparent,
                     rimWidth = 0.8.dp,
-                    specularTopAlpha = 0.10f,
+                    specularTopAlpha = 0.08f,
                 )
                 .pointerInput(sheetHeightPx) {
                     detectVerticalDragGestures(
@@ -224,12 +222,12 @@ fun PrismMorphMenu(
             // Centered grabber pill
             Box(
                 modifier = Modifier
-                    .width(38.dp)
+                    .width(36.dp)
                     .height(4.dp)
                     .clip(SereneShapes.Capsule)
                     .background(grabberColor),
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             Column(
                 modifier = Modifier
@@ -239,51 +237,47 @@ fun PrismMorphMenu(
                         translationY = inv * 24f
                         alpha = (0.35f + 0.65f * progress.value).coerceIn(0f, 1f)
                     },
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(MenuItemGap),
             ) {
-                // Row 1: 4 symmetrical frosted glass library tiles with circular icon badges
+                // Row 1: 4 symmetrical icon-only library buttons (single clean background)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(MenuItemGap),
                 ) {
-                    SheetGridTile(
-                        label = stringResource(R.string.tabs),
+                    SheetIconTile(
                         icon = SerenadeIcons.Copy,
+                        contentDescription = stringResource(R.string.tabs),
                         fillColor = tileFill,
-                        badgeFill = tileBadgeFill,
                         rimTop = tileRimTop,
                         rimBottom = tileRimBottom,
                         glowColor = adaptiveGlow,
                         modifier = Modifier.weight(1f),
                         onClick = onOpenTabs,
                     )
-                    SheetGridTile(
-                        label = stringResource(R.string.bookmarks),
+                    SheetIconTile(
                         icon = SerenadeIcons.Bookmark,
+                        contentDescription = stringResource(R.string.bookmarks),
                         fillColor = tileFill,
-                        badgeFill = tileBadgeFill,
                         rimTop = tileRimTop,
                         rimBottom = tileRimBottom,
                         glowColor = adaptiveGlow,
                         modifier = Modifier.weight(1f),
                         onClick = onOpenBookmarks,
                     )
-                    SheetGridTile(
-                        label = stringResource(R.string.history),
+                    SheetIconTile(
                         icon = SerenadeIcons.History,
+                        contentDescription = stringResource(R.string.history),
                         fillColor = tileFill,
-                        badgeFill = tileBadgeFill,
                         rimTop = tileRimTop,
                         rimBottom = tileRimBottom,
                         glowColor = adaptiveGlow,
                         modifier = Modifier.weight(1f),
                         onClick = onOpenHistory,
                     )
-                    SheetGridTile(
-                        label = stringResource(R.string.downloads),
+                    SheetIconTile(
                         icon = SerenadeIcons.Downloads,
+                        contentDescription = stringResource(R.string.downloads),
                         fillColor = tileFill,
-                        badgeFill = tileBadgeFill,
                         rimTop = tileRimTop,
                         rimBottom = tileRimBottom,
                         glowColor = adaptiveGlow,
@@ -292,17 +286,17 @@ fun PrismMorphMenu(
                     )
                 }
 
-                // Row 2: 3 symmetrical page action pills (only on a webpage)
+                // Row 2: 3 symmetrical icon-only page action buttons (only on a webpage)
                 if (!isNewTab) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(MenuItemGap),
                     ) {
-                        SheetActionPill(
-                            label = stringResource(
+                        SheetIconTile(
+                            icon = if (isBookmarked) SerenadeIcons.BookmarkFilled else SerenadeIcons.Bookmark,
+                            contentDescription = stringResource(
                                 if (isBookmarked) R.string.remove_from_bookmarks else R.string.add_to_bookmarks,
                             ),
-                            icon = if (isBookmarked) SerenadeIcons.BookmarkFilled else SerenadeIcons.Bookmark,
                             active = isBookmarked,
                             fillColor = tileFill,
                             rimTop = tileRimTop,
@@ -314,9 +308,9 @@ fun PrismMorphMenu(
                                 onDismiss()
                             },
                         )
-                        SheetActionPill(
-                            label = stringResource(R.string.desktop_site),
+                        SheetIconTile(
                             icon = SerenadeIcons.Desktop,
+                            contentDescription = stringResource(R.string.desktop_site),
                             active = isDesktopMode,
                             fillColor = tileFill,
                             rimTop = tileRimTop,
@@ -328,10 +322,9 @@ fun PrismMorphMenu(
                                 onDismiss()
                             },
                         )
-                        SheetActionPill(
-                            label = stringResource(R.string.share),
+                        SheetIconTile(
                             icon = SerenadeIcons.Share,
-                            active = false,
+                            contentDescription = stringResource(R.string.share),
                             fillColor = tileFill,
                             rimTop = tileRimTop,
                             rimBottom = tileRimBottom,
@@ -345,23 +338,24 @@ fun PrismMorphMenu(
                     }
                 }
 
-                // Row 3: 4 symmetrical navigation controls inside a floating glass capsule
+                // Row 3: 4 symmetrical navigation controls matching exact height & corner radius
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(MenuRowHeight)
                         .sereneGlass(
-                            shape = SereneShapes.Capsule,
-                            fillColor = navBarFill,
+                            shape = MenuItemShape,
+                            fillColor = tileFill,
                             rimTop = tileRimTop,
                             rimBottom = tileRimBottom,
                             rimWidth = 0.65.dp,
-                            specularTopAlpha = 0.06f,
+                            specularTopAlpha = 0.05f,
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     SheetNavButton(
                         icon = SerenadeIcons.Back,
+                        contentDescription = stringResource(R.string.back),
                         enabled = canGoBack,
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -373,6 +367,7 @@ fun PrismMorphMenu(
                     SheetHairlineDivider(hairlineColor)
                     SheetNavButton(
                         icon = SerenadeIcons.Forward,
+                        contentDescription = "forward",
                         enabled = canGoForward,
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -384,6 +379,7 @@ fun PrismMorphMenu(
                     SheetHairlineDivider(hairlineColor)
                     SheetNavButton(
                         icon = SerenadeIcons.Reload,
+                        contentDescription = stringResource(R.string.reload),
                         enabled = !isNewTab,
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -395,6 +391,7 @@ fun PrismMorphMenu(
                     SheetHairlineDivider(hairlineColor)
                     SheetNavButton(
                         icon = SerenadeIcons.Settings,
+                        contentDescription = stringResource(R.string.settings),
                         enabled = true,
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -409,97 +406,36 @@ fun PrismMorphMenu(
 }
 
 @Composable
-private fun SheetGridTile(
-    label: String,
+private fun SheetIconTile(
     icon: ImageVector,
-    fillColor: Color,
-    badgeFill: Color,
-    rimTop: Color,
-    rimBottom: Color,
-    glowColor: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val palette = LocalSerenePalette.current
-    val view = LocalView.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(18.dp)
-
-    Column(
-        modifier = modifier
-            .height(82.dp)
-            .sereneTactileCapsule(shape = shape, pressScale = 1.05f, maxDragDp = 6f, glowColor = glowColor, glowAlpha = 0.18f)
-            .sereneGlass(
-                shape = shape,
-                fillColor = fillColor,
-                rimTop = rimTop,
-                rimBottom = rimBottom,
-                rimWidth = 0.65.dp,
-                specularTopAlpha = 0.06f,
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = {
-                    view.performSereneSegmentTick()
-                    onClick()
-                },
-            )
-            .padding(horizontal = 6.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(SereneShapes.Capsule)
-                .background(badgeFill),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = palette.textPrimary,
-                modifier = Modifier.size(19.dp),
-            )
-        }
-        Spacer(Modifier.height(7.dp))
-        Text(
-            text = label.lowercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textPrimary.copy(alpha = 0.88f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun SheetActionPill(
-    label: String,
-    icon: ImageVector,
-    active: Boolean,
+    contentDescription: String,
     fillColor: Color,
     rimTop: Color,
     rimBottom: Color,
     glowColor: Color,
     modifier: Modifier = Modifier,
+    active: Boolean = false,
     onClick: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
-    val bg = if (active) palette.accent.copy(alpha = 0.18f) else fillColor
+    val bg = if (active) palette.accent.copy(alpha = 0.16f) else fillColor
     val effectiveRimTop = if (active) palette.accent.copy(alpha = 0.42f) else rimTop
     val tint = if (active) palette.accent else palette.textPrimary
-    val shape = RoundedCornerShape(16.dp)
 
-    Column(
+    Box(
         modifier = modifier
-            .height(64.dp)
-            .sereneTactileCapsule(shape = shape, pressScale = 1.04f, maxDragDp = 6f, glowColor = glowColor, glowAlpha = 0.18f)
+            .height(MenuRowHeight)
+            .sereneTactileCapsule(
+                shape = MenuItemShape,
+                pressScale = 1.05f,
+                maxDragDp = 6f,
+                glowColor = glowColor,
+                glowAlpha = 0.16f,
+            )
             .sereneGlass(
-                shape = shape,
+                shape = MenuItemShape,
                 fillColor = bg,
                 rimTop = effectiveRimTop,
                 rimBottom = rimBottom,
@@ -513,24 +449,14 @@ private fun SheetActionPill(
                     view.performSereneSegmentTick()
                     onClick()
                 },
-            )
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = label.lowercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (active) tint else palette.textPrimary.copy(alpha = 0.80f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.size(MenuIconSize),
         )
     }
 }
@@ -538,6 +464,7 @@ private fun SheetActionPill(
 @Composable
 private fun SheetNavButton(
     icon: ImageVector,
+    contentDescription: String,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -546,8 +473,8 @@ private fun SheetNavButton(
     val reducedMotion = rememberPrefersReducedMotion()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val iconScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (pressed && enabled && !reducedMotion) 1.22f else 1f,
+    val iconScale by animateFloatAsState(
+        targetValue = if (pressed && enabled && !reducedMotion) 1.20f else 1f,
         animationSpec = if (pressed) {
             spring(dampingRatio = 0.72f, stiffness = 560f)
         } else {
@@ -555,16 +482,10 @@ private fun SheetNavButton(
         },
         label = "navIconScale",
     )
-    val highlight = if (pressed && enabled) {
-        if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-    } else {
-        Color.Transparent
-    }
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .background(highlight)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.30f }
+            .graphicsLayer { alpha = if (enabled) 1f else 0.28f }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -575,10 +496,10 @@ private fun SheetNavButton(
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = contentDescription,
             tint = palette.textPrimary,
             modifier = Modifier
-                .size(20.dp)
+                .size(MenuIconSize)
                 .graphicsLayer {
                     scaleX = iconScale
                     scaleY = iconScale
@@ -592,7 +513,7 @@ private fun SheetHairlineDivider(color: Color) {
     Box(
         modifier = Modifier
             .width(0.5.dp)
-            .height(22.dp)
+            .height(20.dp)
             .background(color),
     )
 }

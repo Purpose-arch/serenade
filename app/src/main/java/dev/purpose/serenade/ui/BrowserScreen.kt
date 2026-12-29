@@ -729,6 +729,9 @@ fun BrowserScreen(
                 )
                 ActiveOverlay.DOWNLOADS -> DownloadsSheet(
                     items = downloads,
+                    onOpen = { item ->
+                        viewModel.openDownload(item.localUri, item.mimeType, item.fileName)
+                    },
                     onDelete = { id -> scope.launch { viewModel.repository.deleteDownload(id) } },
                     onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
                 )

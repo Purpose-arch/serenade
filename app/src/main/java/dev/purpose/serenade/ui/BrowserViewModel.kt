@@ -27,6 +27,8 @@ import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError
 import dev.purpose.serenade.engine.ThumbnailCache
 import dev.purpose.serenade.engine.WebViewPool
+import dev.purpose.serenade.R
+import dev.purpose.serenade.media.download.DownloadOpener
 import dev.purpose.serenade.media.download.DownloadWorker
 import dev.purpose.serenade.media.update.GitHubUpdateChecker
 import dev.purpose.serenade.media.update.UpdateCheckResult
@@ -117,6 +119,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
+    private val knownCompletedDownloadIds = mutableSetOf<Long>()
+    private var downloadsInitialized = false
+
     init {
         EngineBootstrap.warmUp(application)
         adblockManager.installServiceWorkerInterceptor()
@@ -128,6 +133,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             settings.collect { s ->
                 adblockManager.enabled = s.adblockEnabled
+            }
+        }
+        viewModelScope.launch {
+            repository.downloads.collect { list ->
+                if (!downloadsInitialized) {
+                    list.filter { it.status == "completed" }.forEach { knownCompletedDownloadIds.add(it.id) }
+                    downloadsInitialized = true
+                    return@collect
+                }
+                val newlyCompleted = list.filter {
+                    it.status == "completed" && !it.localUri.isNullOrBlank() && knownCompletedDownloadIds.add(it.id)
+                }
+                val latest = newlyCompleted.firstOrNull() ?: return@collect
+                val openLabel = getApplication<Application>().getString(R.string.open)
+                val openAction = {
+                    openDownload(latest.localUri, latest.mimeType, latest.fileName)
+                }
+                showToast(
+                    message = latest.fileName,
+                    actionLabel = openLabel,
+                    onAction = openAction,
+                    onTap = openAction,
+                )
             }
         }
     }
@@ -388,7 +416,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             if (savedUri != null) {
                 val id = repository.recordDownload(dataUrl.take(128), fileName, mimeType)
                 repository.updateDownload(id, 0, 0, "completed", savedUri)
-                showToast("сохранено: $fileName")
             } else {
                 showToast("ошибка сохранения: $fileName")
             }
@@ -444,6 +471,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openDownload(localUri: String?, mimeType: String?, fileName: String?) {
+        val opened = DownloadOpener.open(getApplication(), localUri, mimeType, fileName)
+        if (!opened) {
+            showToast("не удалось открыть файл")
+        }
+    }
+
     fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
         viewModelScope.launch {
             val before = settings.value
@@ -469,6 +503,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         message: String,
         actionLabel: String? = null,
         onAction: (() -> Unit)? = null,
+        onTap: (() -> Unit)? = null,
     ) {
         _uiState.update {
             it.copy(
@@ -477,6 +512,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     message = message.lowercase(),
                     actionLabel = actionLabel?.lowercase(),
                     onAction = onAction,
+                    onTap = onTap,
                 ),
             )
         }

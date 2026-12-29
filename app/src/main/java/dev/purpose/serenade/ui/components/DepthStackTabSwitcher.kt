@@ -266,7 +266,7 @@ fun DepthStackTabSwitcher(
                     val isInteractive by remember(index, tabs.size) {
                         derivedStateOf {
                             val d = scrollSpring.value - index
-                            if (d >= 0f) d <= 4.2f else (-d) <= 1.2f
+                            if (d >= 0f) d <= 4.2f else (-d) <= 3.2f
                         }
                     }
                     val cardZ by remember(index) {
@@ -281,36 +281,43 @@ fun DepthStackTabSwitcher(
                         modifier = Modifier
                             .zIndex(cardZ)
                             .fillMaxWidth()
-                            .height(380.dp)
+                            .height(330.dp)
                             .graphicsLayer {
                                 val d = scrollSpring.value - index
                                 val rv = cardReveal.value
                                 val dealOffsetY = (1f - rv) * 44f * density
-                                // Anchor near the bottom edge so cards sit on an archive rack floor.
-                                // Active card (d == 0) is perfectly flat straight-on (0°).
-                                // Receding cards (d > 0) tilt backward (+rotationX) into 3D perspective.
-                                transformOrigin = TransformOrigin(0.5f, 0.86f)
-                                cameraDistance = 12f * density
-                                val focal = 5.0f
-                                val depthStep = 0.62f
+                                // Center pivot gives balanced 3D trapezoid foreshortening.
+                                // Focal card (d == 0) is perfectly flat straight-on (0°).
+                                // Cards behind/above (d > 0) recede up the archive rack with monotonic
+                                // perspective scale and +rotationX tilt; cards ahead/below (d < 0)
+                                // stay visibly fanned out peeking beneath the focal card.
+                                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                cameraDistance = 10f * density
+                                val focal = 4.5f
+                                val depthStep = 0.55f
                                 if (d >= 0f) {
                                     val zDepth = d * depthStep
                                     val perspScale = focal / (focal + zDepth)
                                     val s = perspScale * (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
-                                    val maxRisePx = 560f * density
-                                    translationY = -maxRisePx * (1f - perspScale) + dealOffsetY
-                                    rotationX = (d * 11f).coerceIn(0f, 36f)
-                                    alpha = if (d > 4.5f) (1f - (d - 4.5f) * 1.1f).coerceIn(0f, 1f) else 1f
+                                    val risePx = (d * 86f * density) * (focal / (focal + d * 0.22f))
+                                    translationY = -risePx + dealOffsetY
+                                    rotationX = 38f * (d / (d + 0.75f))
+                                    alpha = if (d > 3.5f) (1f - (d - 3.5f) * 0.55f).coerceIn(0f, 1f) else 1f
                                 } else {
                                     val a = -d
                                     val s = (0.96f + 0.04f * rv)
                                     scaleX = s
                                     scaleY = s
-                                    translationY = a * 290f * density + dealOffsetY
-                                    rotationX = 0f
-                                    alpha = (1f - (a - 0.15f) * 1.05f).coerceIn(0f, 1f)
+                                    val stepDp = if (a <= 1f) {
+                                        a * 268f
+                                    } else {
+                                        268f + (a - 1f) * 64f * (4.0f / (4.0f + (a - 1f) * 0.55f))
+                                    }
+                                    translationY = stepDp * density + dealOffsetY
+                                    rotationX = -18f * (a / (a + 0.65f))
+                                    alpha = if (a > 2.6f) (1f - (a - 2.6f) * 0.85f).coerceIn(0f, 1f) else 1f
                                 }
 
                                 if (isDraggingThis) {
@@ -332,7 +339,7 @@ fun DepthStackTabSwitcher(
                             .drawWithContent {
                                 drawContent()
                                 val d = scrollSpring.value - index
-                                val dimAlpha = if (d > 0f) (d * 0.12f).coerceIn(0f, 0.52f) else 0f
+                                val dimAlpha = if (d > 0f) (d * 0.14f).coerceIn(0f, 0.52f) else 0f
                                 if (dimAlpha > 0.005f) {
                                     drawRect(color = Color.Black.copy(alpha = dimAlpha))
                                 }
