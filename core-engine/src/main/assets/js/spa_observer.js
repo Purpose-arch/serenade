@@ -203,8 +203,12 @@
       ) continue;
 
       var cs = getComputedStyle(el);
+      var bf = (cs.backdropFilter || cs.webkitBackdropFilter || '').toLowerCase();
+      var hasBlurFilter = bf && bf !== 'none';
       if (
         cs.display === 'none' || cs.visibility === 'hidden' ||
+        cs.position === 'fixed' || cs.position === 'absolute' ||
+        cs.pointerEvents === 'none' || hasBlurFilter ||
         cs.maxHeight === '0px' || el.getAttribute('aria-hidden') === 'true' ||
         parseFloat(cs.opacity) === 0
       ) continue;
@@ -215,7 +219,7 @@
       var alreadyFixedEl = el.getAttribute('data-serenade-vh-fixed') === '1';
       var isCollapsedWrapper = er.height < 1 && er.width >= minWidth &&
         el.children.length > 0 &&
-        (!!document.getElementById(VH_STYLE_ID) || isScrollable || hasFlexGrow || el.hasAttribute('data-testid'));
+        (isScrollable || hasFlexGrow || el.hasAttribute('data-testid'));
 
       if (alreadyFixedEl || isCollapsedWrapper) {
         var topOff = Math.max(0, Math.round(er.top));
