@@ -174,10 +174,51 @@
     }, 260);
   }
 
+  // Universal smooth input lift: ensure focused inputs stay visible above the Android keyboard
+  // on any website (including SPAs, custom scroll containers, and bottom composers).
+  var focusTimers = [];
+  function isEditableElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var tag = el.tagName;
+    if (tag === 'TEXTAREA') return true;
+    if (tag === 'INPUT') {
+      var t = (el.getAttribute('type') || 'text').toLowerCase();
+      return t !== 'checkbox' && t !== 'radio' && t !== 'button' && t !== 'submit' && t !== 'reset' && t !== 'file' && t !== 'range' && t !== 'color' && t !== 'hidden';
+    }
+    return el.isContentEditable || el.getAttribute('role') === 'textbox';
+  }
+
+  function ensureFocusedInputVisible() {
+    var el = document.activeElement;
+    if (!isEditableElement(el)) return;
+    try {
+      var vv = window.visualViewport;
+      var vh = vv ? vv.height : window.innerHeight;
+      var topOffset = vv ? vv.offsetTop : 0;
+      var rect = el.getBoundingClientRect();
+      var safeBottom = topOffset + vh - 24;
+      var safeTop = topOffset + 16;
+      if (rect.bottom > safeBottom || rect.top < safeTop) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      }
+    } catch (_) {
+      try { el.scrollIntoView(false); } catch (__) {}
+    }
+  }
+
+  function scheduleInputReveal() {
+    for (var i = 0; i < focusTimers.length; i++) clearTimeout(focusTimers[i]);
+    focusTimers = [
+      setTimeout(ensureFocusedInputVisible, 120),
+      setTimeout(ensureFocusedInputVisible, 340),
+    ];
+  }
+
   function handleResize() {
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
       if (document.getElementById(VH_STYLE_ID)) syncViewportHeight();
+      ensureFocusedInputVisible();
       notifyScrollColor();
     }, 80);
   }
@@ -198,6 +239,9 @@
   window.addEventListener('hashchange', notifyRoute);
   window.addEventListener('scroll', notifyScrollColor, { passive: true });
   window.addEventListener('resize', handleResize, { passive: true });
+  document.addEventListener('focusin', function (e) {
+    if (isEditableElement(e.target)) scheduleInputReveal();
+  }, true);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', handleResize, { passive: true });
   }

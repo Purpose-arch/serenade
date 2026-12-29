@@ -283,19 +283,25 @@ object SerenadeIcons {
         }
     }
 
-    /** clock.arrow.circlepath — clean monoline history clock with counter-clockwise arrow. */
+    /** clock.arrow.circlepath — crisp monoline history clock with counter-clockwise arrow. */
     val History: ImageVector by lazy {
         symbol("history") {
+            // Circular arc leaving open upper-left entry for arrowhead
             stroke(width = 1.75f) {
-                moveTo(4.2f, 12.0f)
-                arcTo(7.8f, 7.8f, 0f, true, true, 6.5f, 17.5f)
-                moveTo(4.2f, 12.0f)
-                lineTo(4.2f, 7.8f)
-                moveTo(4.2f, 12.0f)
-                lineTo(8.3f, 12.0f)
-                moveTo(12.0f, 7.6f)
+                moveTo(5.15f, 8.6f)
+                arcTo(7.7f, 7.7f, 0f, true, true, 4.9f, 15.1f)
+            }
+            // Counter-clockwise arrowhead angled along the upper-left tangent
+            stroke(width = 1.75f) {
+                moveTo(4.3f, 5.1f)
+                lineTo(4.8f, 8.9f)
+                lineTo(8.5f, 8.2f)
+            }
+            // Clock hands (12:00 -> ~12:20)
+            stroke(width = 1.75f) {
+                moveTo(12.0f, 7.7f)
                 lineTo(12.0f, 12.1f)
-                lineTo(15.2f, 14.0f)
+                lineTo(15.0f, 13.8f)
             }
         }
     }
@@ -316,47 +322,48 @@ object SerenadeIcons {
         }
     }
 
-    /** gearshape — crisp centered monoline settings gear on 24x24 grid. */
+    /** gearshape — optically centered rounded SF-style settings gear on 24x24 grid. */
     val Settings: ImageVector by lazy {
         symbol("settings") {
             stroke(width = 1.75f) {
-                moveTo(12.0f, 9.0f)
-                arcTo(3.0f, 3.0f, 0f, true, true, 11.99f, 9.0f)
+                moveTo(12.0f, 8.85f)
+                arcTo(3.15f, 3.15f, 0f, true, true, 11.99f, 8.85f)
                 close()
             }
             stroke(width = 1.75f) {
-                moveTo(10.6f, 3.4f)
-                lineTo(13.4f, 3.4f)
-                lineTo(13.9f, 5.7f)
-                lineTo(15.5f, 6.4f)
-                lineTo(17.5f, 5.1f)
-                lineTo(19.5f, 7.1f)
-                lineTo(18.2f, 9.1f)
-                lineTo(18.9f, 10.7f)
-                lineTo(21.2f, 11.2f)
-                lineTo(21.2f, 14.0f)
-                lineTo(18.9f, 14.5f)
-                lineTo(18.2f, 16.1f)
-                lineTo(19.5f, 18.1f)
-                lineTo(17.5f, 20.1f)
-                lineTo(15.5f, 18.8f)
-                lineTo(13.9f, 19.5f)
-                lineTo(13.4f, 21.8f)
-                lineTo(10.6f, 21.8f)
-                lineTo(10.1f, 19.5f)
-                lineTo(8.5f, 18.8f)
-                lineTo(6.5f, 20.1f)
-                lineTo(4.5f, 18.1f)
-                lineTo(5.8f, 16.1f)
-                lineTo(5.1f, 14.5f)
-                lineTo(2.8f, 14.0f)
-                lineTo(2.8f, 11.2f)
-                lineTo(5.1f, 10.7f)
-                lineTo(5.8f, 9.1f)
-                lineTo(4.5f, 7.1f)
-                lineTo(6.5f, 5.1f)
-                lineTo(8.5f, 6.4f)
-                lineTo(10.1f, 5.7f)
+                // Smooth 8-tooth symmetric gear centered exactly at (12, 12)
+                moveTo(10.55f, 3.25f)
+                quadTo(12.0f, 2.9f, 13.45f, 3.25f)
+                lineTo(13.95f, 5.45f)
+                quadTo(14.9f, 5.75f, 15.7f, 6.2f)
+                lineTo(17.6f, 5.0f)
+                quadTo(18.75f, 5.75f, 19.55f, 6.95f)
+                lineTo(18.35f, 8.85f)
+                quadTo(18.8f, 9.65f, 19.1f, 10.6f)
+                lineTo(21.25f, 11.05f)
+                quadTo(21.55f, 12.5f, 21.25f, 13.95f)
+                lineTo(19.1f, 14.4f)
+                quadTo(18.8f, 15.35f, 18.35f, 16.15f)
+                lineTo(19.55f, 18.05f)
+                quadTo(18.75f, 19.25f, 17.6f, 20.0f)
+                lineTo(15.7f, 18.8f)
+                quadTo(14.9f, 19.25f, 13.95f, 19.55f)
+                lineTo(13.45f, 21.75f)
+                quadTo(12.0f, 22.1f, 10.55f, 21.75f)
+                lineTo(10.05f, 19.55f)
+                quadTo(9.1f, 19.25f, 8.3f, 18.8f)
+                lineTo(6.4f, 20.0f)
+                quadTo(5.25f, 19.25f, 4.45f, 18.05f)
+                lineTo(5.65f, 16.15f)
+                quadTo(5.2f, 15.35f, 4.9f, 14.4f)
+                lineTo(2.75f, 13.95f)
+                quadTo(2.45f, 12.5f, 2.75f, 11.05f)
+                lineTo(4.9f, 10.6f)
+                quadTo(5.2f, 9.65f, 5.65f, 8.85f)
+                lineTo(4.45f, 6.95f)
+                quadTo(5.25f, 5.75f, 6.4f, 5.0f)
+                lineTo(8.3f, 6.2f)
+                quadTo(9.1f, 5.75f, 10.05f, 5.45f)
                 close()
             }
         }

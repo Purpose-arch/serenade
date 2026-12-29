@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -134,10 +135,22 @@ fun DepthStackTabSwitcher(
         }
     }
 
+    val backdropBrush = remember(palette.isDark) {
+        if (palette.isDark) {
+            Brush.verticalGradient(
+                listOf(Color(0xFF1F1F26), Color(0xFF14141A), Color(0xFF1A1822)),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(Color(0xFF2D2D36), Color(0xFF1E1E25), Color(0xFF262430)),
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (palette.isDark) Color.Black else Color(0xFF1C1C1E))
+            .background(backdropBrush)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -226,6 +239,15 @@ fun DepthStackTabSwitcher(
             tabs.forEachIndexed { index, tab ->
                 val thumb = remember(tab.id) { thumbnailProvider(tab.id) }
                 val cardInteraction = remember(tab.id) { MutableInteractionSource() }
+                val cardReveal = remember(tab.id) { Animatable(0f) }
+                LaunchedEffect(tab.id) {
+                    val reverseIdx = ((tabs.size - 1) - index).coerceIn(0, 6)
+                    kotlinx.coroutines.delay(reverseIdx * 55L)
+                    cardReveal.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 270f),
+                    )
+                }
                 val cardDist = scrollSpring.value - index
                 val isInteractive = if (cardDist >= 0f) {
                     (1f - cardDist * 0.17f) > 0.15f
@@ -244,34 +266,33 @@ fun DepthStackTabSwitcher(
                         .height(380.dp)
                         .graphicsLayer {
                             val d = scrollSpring.value - index
-                            val velocityTilt = (scrollSpring.velocity * 0.9f).coerceIn(-4.5f, 4.5f)
-                            // Living 3D top-hinge vertical depth stack with velocity-reactive tilt
+                            val rv = cardReveal.value
+                            val dealOffsetY = (1f - rv) * 140f * density
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
-                            cameraDistance = 13f * density
+                            cameraDistance = 16f * density
                             if (d >= 0f) {
-                                translationY = -d.pow(0.86f) * 66f * density
-                                val s = (1f - d * 0.055f).coerceAtLeast(0.75f)
+                                translationY = -d.pow(0.84f) * 62f * density + dealOffsetY
+                                val s = (1f - d * 0.05f).coerceAtLeast(0.76f) * (0.94f + 0.06f * rv)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = (-(d * 6.2f) + velocityTilt).coerceIn(-15f, 10f)
-                                alpha = (1f - d * 0.17f).coerceIn(0.24f, 1f)
+                                rotationX = (-(d * 4.5f)).coerceIn(-12f, 0f)
+                                alpha = (1f - d * 0.16f).coerceIn(0.28f, 1f) * rv.coerceIn(0f, 1f)
                             } else {
                                 val a = -d
-                                translationY = a * 248f * density
-                                val s = (1f + a * 0.025f).coerceAtMost(1.04f)
+                                translationY = a * 232f * density + dealOffsetY
+                                val s = (1f + a * 0.02f).coerceAtMost(1.03f) * (0.94f + 0.06f * rv)
                                 scaleX = s
                                 scaleY = s
-                                rotationX = (-(a * 7.2f) + velocityTilt).coerceIn(-15f, 10f)
-                                alpha = (1f - a * 0.72f).coerceIn(0f, 1f)
+                                rotationX = (-(a * 5.2f)).coerceIn(-12f, 0f)
+                                alpha = (1f - a * 0.72f).coerceIn(0f, 1f) * rv.coerceIn(0f, 1f)
                             }
 
                             if (draggingCardId == tab.id) {
                                 val ox = dragOffsetAnim.value
                                 translationX = ox
-                                rotationZ = (ox * 0.032f).coerceIn(-9f, 9f)
+                                rotationZ = (ox * 0.028f).coerceIn(-8f, 8f)
                                 alpha *= (1f - abs(ox) / widthPx).coerceIn(0f, 1f)
                             }
-                            shadowElevation = 22f * density
                             shape = SereneShapes.Outer
                             clip = true
                         }
@@ -356,7 +377,7 @@ fun DepthStackTabSwitcher(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black),
+                                .background(Color(0xFF202026)),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (thumb != null) {
@@ -379,7 +400,7 @@ fun DepthStackTabSwitcher(
             }
         }
 
-        // Bottom dock: [Archive + count] · [Private toggle] · [Circular icon-only + button (NO text!)]
+        // Bottom dock: [Archive + count] ... [Private toggle] [+ button]
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -423,48 +444,53 @@ fun DepthStackTabSwitcher(
                 )
             }
 
-            // Private tab toggle
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.06f)
-                    .sereneGlass(
-                        shape = SereneShapes.Capsule,
-                        fillColor = palette.surfaceElevated.copy(alpha = 0.9f),
-                        rimTop = Color.White.copy(alpha = 0.25f),
-                        rimBottom = Color.White.copy(alpha = 0.08f),
-                    )
-                    .clickable(onClick = onTogglePrivate),
-                contentAlignment = Alignment.Center,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = SerenadeIcons.PrivateTab,
-                    contentDescription = stringResource(R.string.private_tab),
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+                // Private tab toggle
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.06f)
+                        .sereneGlass(
+                            shape = SereneShapes.Capsule,
+                            fillColor = palette.surfaceElevated.copy(alpha = 0.9f),
+                            rimTop = Color.White.copy(alpha = 0.25f),
+                            rimBottom = Color.White.copy(alpha = 0.08f),
+                        )
+                        .clickable(onClick = onTogglePrivate),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SerenadeIcons.PrivateTab,
+                        contentDescription = stringResource(R.string.private_tab),
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
 
-            // Icon-only circular `+` button
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.07f)
-                    .sereneGlass(
-                        shape = SereneShapes.Capsule,
-                        fillColor = palette.accent,
-                        rimTop = Color.White.copy(alpha = 0.45f),
-                        rimBottom = Color.Black.copy(alpha = 0.1f),
+                // Icon-only circular `+` button
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.07f)
+                        .sereneGlass(
+                            shape = SereneShapes.Capsule,
+                            fillColor = palette.accent,
+                            rimTop = Color.White.copy(alpha = 0.45f),
+                            rimBottom = Color.Black.copy(alpha = 0.1f),
+                        )
+                        .clickable(onClick = onNewTab),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SerenadeIcons.Plus,
+                        contentDescription = "new tab",
+                        tint = if (dev.purpose.serenade.design.components.AdaptiveColorUtils.isLightSurface(palette.accent)) Color.Black else Color.White,
+                        modifier = Modifier.size(22.dp),
                     )
-                    .clickable(onClick = onNewTab),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = SerenadeIcons.Plus,
-                    contentDescription = "new tab",
-                    tint = if (dev.purpose.serenade.design.components.AdaptiveColorUtils.isLightSurface(palette.accent)) Color.Black else Color.White,
-                    modifier = Modifier.size(22.dp),
-                )
+                }
             }
         }
     }

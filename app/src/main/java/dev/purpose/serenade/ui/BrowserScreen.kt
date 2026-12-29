@@ -25,6 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,8 +41,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.hypot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -106,7 +112,11 @@ fun BrowserScreen(
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     var barHeightPx by remember { mutableIntStateOf(0) }
     var tabSlideDir by remember { mutableIntStateOf(0) }
+    var pendingHeroZoom by remember { mutableStateOf(false) }
+    var pendingIrisBloom by remember { mutableStateOf(false) }
     val tabTransitionOffsetX = remember { Animatable(0f) }
+    val heroZoomProgress = remember { Animatable(1f) }
+    val irisBloomProgress = remember { Animatable(1f) }
     val tabSlideDistancePx = with(density) { 96.dp.toPx() }
     val activeTab = state.activeTab
     // Site dark mode automatically follows the app theme (Graphite = dark, Glass = light).
@@ -119,7 +129,26 @@ fun BrowserScreen(
             tabTransitionOffsetX.snapTo(dir * tabSlideDistancePx)
             tabTransitionOffsetX.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 340f),
+            )
+        }
+        if (pendingHeroZoom) {
+            pendingHeroZoom = false
+            heroZoomProgress.snapTo(0f)
+            heroZoomProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = SereneMotion.HeroZoomEnterSpring,
+            )
+        }
+        if (pendingIrisBloom) {
+            pendingIrisBloom = false
+            irisBloomProgress.snapTo(0f)
+            irisBloomProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = SereneMotion.BLOOM_SPAN_MS,
+                    easing = SereneMotion.BloomCurve,
+                ),
             )
         }
     }
@@ -169,23 +198,49 @@ fun BrowserScreen(
             .background(palette.background),
     ) {
         if (activeTab.isNewTab) {
-            NewTabScreen(
-                isPrivate = activeTab.isPrivate,
-                favorites = bookmarks,
-                position = settings.addressBarPosition,
-                onOpenFavorite = { url -> viewModel.navigateActive(url) },
-                onRemoveFavorite = { url ->
-                    viewModel.removeBookmark(url, showFeedback = true)
-                },
-                onSearchClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
-                onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
-                onMenuAnchorPositioned = { rect -> menuAnchor = rect },
-                onSwipeToTabs = { viewModel.setOverlay(ActiveOverlay.TABS) },
-                onSwipeTab = { delta ->
-                    tabSlideDir = delta
-                    viewModel.cycleTab(delta)
-                },
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        val p = irisBloomProgress.value
+                        if (p >= 0.999f) {
+                            drawContent()
+                        } else {
+                            val origin = Offset(size.width * 0.85f, size.height * 0.92f)
+                            val maxR = hypot(size.width, size.height) * 1.15f
+                            val radius = (maxR * p).coerceAtLeast(1f)
+                            val path = Path().apply {
+                                addOval(Rect(center = origin, radius = radius))
+                            }
+                            clipPath(path) {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawCircle(
+                                color = palette.accent.copy(alpha = (1f - p) * 0.34f),
+                                radius = radius,
+                                center = origin,
+                            )
+                        }
+                    },
+            ) {
+                NewTabScreen(
+                    isPrivate = activeTab.isPrivate,
+                    favorites = bookmarks,
+                    position = settings.addressBarPosition,
+                    onOpenFavorite = { url -> viewModel.navigateActive(url) },
+                    onRemoveFavorite = { url ->
+                        viewModel.removeBookmark(url, showFeedback = true)
+                    },
+                    onSearchClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
+                    onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
+                    onMenuAnchorPositioned = { rect -> menuAnchor = rect },
+                    onSwipeToTabs = { viewModel.setOverlay(ActiveOverlay.TABS) },
+                    onSwipeTab = { delta ->
+                        tabSlideDir = delta
+                        viewModel.cycleTab(delta)
+                    },
+                )
+            }
         } else if (activeTab.isCrashed) {
             CrashRecoveryOverlay(
                 onReload = { viewModel.navigateActive(activeTab.url) },
@@ -204,15 +259,23 @@ fun BrowserScreen(
                             if (isBarBottom) {
                                 Modifier
                                     .statusBarsPadding()
+                                    .imePadding()
                                     .padding(bottom = barInsetDp)
                             } else {
                                 Modifier
                                     .navigationBarsPadding()
+                                    .imePadding()
                                     .padding(top = barInsetDp)
                             },
                         )
                         .graphicsLayer {
+                            val hz = heroZoomProgress.value
                             translationX = tabTransitionOffsetX.value
+                            translationY = (1f - hz) * 24f * density.density
+                            val s = 0.84f + 0.16f * hz
+                            scaleX = s
+                            scaleY = s
+                            alpha = 0.65f + 0.35f * hz.coerceIn(0f, 1f)
                         },
                 ) {
                     key(activeTab.id, activeTab.crashCount) {
@@ -456,12 +519,18 @@ fun BrowserScreen(
                 activeTabId = state.activeTabId,
                 closedCount = closedTabs.size,
                 thumbnailProvider = { id -> viewModel.getThumbnail(id) },
-                onSelectTab = { id -> viewModel.selectTab(id) },
+                onSelectTab = { id ->
+                    pendingHeroZoom = true
+                    viewModel.selectTab(id)
+                },
                 onCloseTab = { id -> viewModel.closeTab(id) },
                 onToggleMute = { id -> viewModel.toggleAudioMute(id) },
                 onOpenArchive = { viewModel.setOverlay(ActiveOverlay.ARCHIVE) },
                 onTogglePrivate = { viewModel.togglePrivateTab() },
-                onNewTab = { viewModel.openNewTab() },
+                onNewTab = {
+                    pendingIrisBloom = true
+                    viewModel.openNewTab()
+                },
                 onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
             )
         }
