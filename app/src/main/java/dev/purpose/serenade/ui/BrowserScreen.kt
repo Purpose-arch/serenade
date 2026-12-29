@@ -38,14 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.abs
-import kotlin.math.hypot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -118,7 +114,6 @@ fun BrowserScreen(
     val tabTransitionProgress = remember { Animatable(1f) }
     var tabTransitionDir by remember { mutableIntStateOf(0) }
     val heroZoomProgress = remember { Animatable(1f) }
-    val irisBloomProgress = remember { Animatable(1f) }
     val sheetParallaxProgress = remember { Animatable(0f) }
     val archiveParallaxProgress = remember { Animatable(0f) }
     val barDragX = remember { Animatable(0f) }

@@ -72,7 +72,7 @@ class BrowserRepository(context: Context) {
     }
 
     suspend fun recordVisit(url: String, title: String) {
-        if (url.isBlank() || url.startsWith("serenade://")) return
+        if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) return
         val host = SearchResolver.extractDisplayDomain(url)
         val existing = db.historyDao().findByUrl(url)
         db.historyDao().insert(
@@ -123,11 +123,16 @@ class BrowserRepository(context: Context) {
         }
     }
 
+    suspend fun removeBookmark(url: String) {
+        if (url.isBlank()) return
+        db.bookmarkDao().deleteByUrl(url)
+    }
+
     suspend fun isBookmarked(url: String): Boolean = db.bookmarkDao().isBookmarked(url)
 
-    suspend fun archiveClosedTab(url: String, title: String) {
-        if (url.isBlank() || url.startsWith("serenade://")) return
-        db.closedTabDao().insert(
+    suspend fun archiveClosedTab(url: String, title: String): Long {
+        if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) return 0L
+        return db.closedTabDao().insert(
             ClosedTabEntity(
                 url = url,
                 title = title.ifBlank { SearchResolver.extractDisplayDomain(url) },

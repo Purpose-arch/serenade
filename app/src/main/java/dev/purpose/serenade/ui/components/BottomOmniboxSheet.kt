@@ -62,6 +62,7 @@ import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.design.theme.sereneGlass
 
 /**
@@ -80,6 +81,7 @@ fun BottomOmniboxSheet(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val reducedMotion = rememberPrefersReducedMotion()
     val densityObj = LocalDensity.current
     val density = densityObj.density
     val clipboard = LocalClipboardManager.current
@@ -129,7 +131,7 @@ fun BottomOmniboxSheet(
         }
     }
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, reducedMotion) {
         if (visible) {
             isRendered = true
             imeWasVisible = false
@@ -138,18 +140,26 @@ fun BottomOmniboxSheet(
                 focusRequester.requestFocus()
                 keyboardController?.show()
             }
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = SereneMotion.SearchOpenSpring,
-            )
+            if (reducedMotion) {
+                progress.snapTo(1f)
+            } else {
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = SereneMotion.SearchOpenSpring,
+                )
+            }
         } else if (isRendered) {
             imeWasVisible = false
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
-            progress.animateTo(
-                targetValue = 0f,
-                animationSpec = SereneMotion.SearchCloseSpring,
-            )
+            if (reducedMotion) {
+                progress.snapTo(0f)
+            } else {
+                progress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = SereneMotion.SearchCloseSpring,
+                )
+            }
             isRendered = false
         }
     }
@@ -288,6 +298,7 @@ fun BottomOmniboxSheet(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(
                             onGo = {
+                                view.performSereneSegmentTick()
                                 imeWasVisible = false
                                 focusManager.clearFocus(force = true)
                                 keyboardController?.hide()

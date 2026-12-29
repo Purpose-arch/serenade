@@ -166,6 +166,7 @@ fun DepthStackTabSwitcher(
                 var lockHorizontal: Boolean? = null
                 var activeDragTabId: String? = null
                 var accX = 0f
+                val dragSlopPx = 4f * density
                 detectDragGestures(
                     onDragStart = {
                         lockHorizontal = null
@@ -174,7 +175,7 @@ fun DepthStackTabSwitcher(
                         activeDragTabId = tabs.getOrNull(idx)?.id
                     },
                     onDrag = { change, drag ->
-                        if (lockHorizontal == null && (abs(drag.x) > 4f || abs(drag.y) > 4f)) {
+                        if (lockHorizontal == null && (abs(drag.x) > dragSlopPx || abs(drag.y) > dragSlopPx)) {
                             lockHorizontal = abs(drag.x) > abs(drag.y) * 1.15f
                         }
                         if (lockHorizontal == true && activeDragTabId != null) {
@@ -377,7 +378,11 @@ fun DepthStackTabSwitcher(
                                     Box(
                                         modifier = Modifier
                                             .size(30.dp)
-                                            .clickable { onToggleMute(tab.id) },
+                                            .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.16f, maxDragDp = 4f)
+                                            .clickable {
+                                                view.performSereneSegmentTick()
+                                                onToggleMute(tab.id)
+                                            },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
@@ -391,8 +396,12 @@ fun DepthStackTabSwitcher(
                                 Box(
                                     modifier = Modifier
                                         .size(24.dp)
+                                        .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.20f, maxDragDp = 4f)
                                         .background(Color.White.copy(alpha = 0.14f), SereneShapes.Capsule)
-                                        .clickable { onCloseTab(tab.id) },
+                                        .clickable {
+                                            view.performSereneSegmentTick()
+                                            onCloseTab(tab.id)
+                                        },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -464,7 +473,10 @@ fun DepthStackTabSwitcher(
                         rimTop = palette.rimTop,
                         rimBottom = palette.rimBottom,
                     )
-                    .clickable(onClick = onOpenArchive)
+                    .clickable(onClick = {
+                        view.performSereneSegmentTick()
+                        onOpenArchive()
+                    })
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -497,7 +509,10 @@ fun DepthStackTabSwitcher(
                             rimTop = Color.White.copy(alpha = 0.25f),
                             rimBottom = Color.White.copy(alpha = 0.08f),
                         )
-                        .clickable(onClick = onTogglePrivate),
+                        .clickable(onClick = {
+                            view.performSereneSegmentTick()
+                            onTogglePrivate()
+                        }),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -519,7 +534,10 @@ fun DepthStackTabSwitcher(
                             rimTop = Color.White.copy(alpha = 0.45f),
                             rimBottom = Color.Black.copy(alpha = 0.1f),
                         )
-                        .clickable(onClick = onNewTab),
+                        .clickable(onClick = {
+                            view.performSereneSegmentTick()
+                            onNewTab()
+                        }),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

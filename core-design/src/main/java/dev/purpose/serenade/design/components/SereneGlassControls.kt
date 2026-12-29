@@ -431,6 +431,7 @@ fun SereneGlassPrimaryButton(
         Color.White
     },
 ) {
+    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
@@ -449,7 +450,10 @@ fun SereneGlassPrimaryButton(
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
-                onClick = onClick,
+                onClick = {
+                    view.performSereneSegmentTick()
+                    onClick()
+                },
             )
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
@@ -473,6 +477,7 @@ fun SereneGlassPillChip(
     accentColor: Color = LocalSerenePalette.current.accent,
 ) {
     val palette = LocalSerenePalette.current
+    val view = LocalView.current
     val bg by animateColorAsState(
         targetValue = if (selected) accentColor.copy(alpha = 0.22f) else palette.surfaceRow,
         animationSpec = SereneMotion.ColorTween,
@@ -510,7 +515,10 @@ fun SereneGlassPillChip(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 enabled = enabled,
-                onClick = onClick,
+                onClick = {
+                    view.performSereneSegmentTick()
+                    onClick()
+                },
             )
             .padding(horizontal = SereneTokens.PillPaddingH, vertical = SereneTokens.PillPaddingV),
         verticalAlignment = Alignment.CenterVertically,

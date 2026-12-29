@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -41,6 +42,7 @@ import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.SereneTokens
+import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.sereneRowSurface
 
 private val IosGroupShape = RoundedCornerShape(10.dp)
@@ -56,6 +58,7 @@ fun SereneIosNavBar(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalSerenePalette.current
+    val view = LocalView.current
     val navDividerColor by animateColorAsState(
         targetValue = if (showDivider) {
             if (palette.isDark) Color(0xFF38383A) else Color(0xFFC6C6C8).copy(alpha = 0.8f)
@@ -81,11 +84,15 @@ fun SereneIosNavBar(
             Row(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
+                    .sereneTactileCapsule(shape = RoundedCornerShape(8.dp), pressScale = 1.08f, maxDragDp = 4f)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onBack,
+                        onClick = {
+                            view.performSereneSegmentTick()
+                            onBack()
+                        },
                     )
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -203,13 +210,18 @@ fun SereneInsetRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalSerenePalette.current
+    val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val highlightColor = if (pressed && onClick != null) {
-        if (palette.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
-    } else {
-        Color.Transparent
-    }
+    val highlightColor by animateColorAsState(
+        targetValue = if (pressed && onClick != null) {
+            if (palette.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = SereneMotion.ColorTween,
+        label = "rowHighlight",
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -222,7 +234,10 @@ fun SereneInsetRow(
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null,
-                            onClick = onClick,
+                            onClick = {
+                                view.performSereneSegmentTick()
+                                onClick()
+                            },
                         )
                 } else {
                     Modifier

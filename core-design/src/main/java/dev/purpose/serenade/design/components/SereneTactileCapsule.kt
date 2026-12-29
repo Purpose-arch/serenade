@@ -30,20 +30,29 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import dev.purpose.serenade.design.theme.AnimationPreset
+import dev.purpose.serenade.design.theme.SereneMotionState
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.tanh
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-private fun readReducedMotionSetting(context: Context): Boolean = try {
-    Settings.Global.getFloat(
-        context.contentResolver,
-        Settings.Global.ANIMATOR_DURATION_SCALE,
-        1f,
-    ) == 0f
-} catch (_: Throwable) {
-    false
+private fun readReducedMotionSetting(context: Context): Boolean {
+    if (SereneMotionState.preset == AnimationPreset.OFF ||
+        SereneMotionState.preset == AnimationPreset.REDUCED
+    ) {
+        return true
+    }
+    return try {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    } catch (_: Throwable) {
+        false
+    }
 }
 
 private val PressSpatialSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 560f)
@@ -213,6 +222,7 @@ private class TactileCapsuleNode(
                 }
                 try {
                     var dragSlopPassed = false
+                    val dragSlopPx = (maxDragPx * 0.25f).coerceIn(4f, 12f)
                     while (true) {
                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -221,7 +231,7 @@ private class TactileCapsuleNode(
                         invalidateDraw()
                         val d = change.position - startPos
                         if (consumeDrag) {
-                            if (!dragSlopPassed && hypot(d.x, d.y) > 8f) {
+                            if (!dragSlopPassed && hypot(d.x, d.y) > dragSlopPx) {
                                 dragSlopPassed = true
                             }
                             if (dragSlopPassed) {
@@ -238,14 +248,16 @@ private class TactileCapsuleNode(
                                 maxDragPx = maxDragPx,
                                 dragFalloffPx = falloffPx,
                             )
-                            pressSxJob?.cancel()
-                            pressSyJob?.cancel()
+                            val pressStillSettling = pressSxJob?.isActive == true || pressSyJob?.isActive == true
                             dragSnapJob?.cancel()
                             dragSnapJob = coroutineScope.launch {
                                 animTx.snapTo(t.translationX)
                                 animTy.snapTo(t.translationY)
-                                animSx.snapTo(t.scaleX)
-                                animSy.snapTo(t.scaleY)
+                                // Keep PressSpatialSpring converging on micro-jitter instead of snapping scale
+                                if (!pressStillSettling) {
+                                    animSx.snapTo(t.scaleX)
+                                    animSy.snapTo(t.scaleY)
+                                }
                             }
                         }
                     }

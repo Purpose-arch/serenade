@@ -179,12 +179,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             setOverlay(ActiveOverlay.FLAGS)
             return
         }
-        val tabId = _uiState.value.activeTab.id
+        val active = _uiState.value.activeTab
+        val tabId = active.id
+        val prevHost = SearchResolver.extractDisplayDomain(active.url)
+        val nextHost = if (resolved == SearchResolver.NEW_TAB_URL) "" else SearchResolver.extractDisplayDomain(resolved)
         updateTab(tabId) {
             it.copy(
                 url = resolved,
                 isLoading = resolved != SearchResolver.NEW_TAB_URL,
                 isCrashed = false,
+                dominantColorHex = if (resolved == SearchResolver.NEW_TAB_URL || nextHost != prevHost) "" else it.dominantColorHex,
             )
         }
         setOverlay(ActiveOverlay.NONE)
@@ -245,13 +249,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         thumbnailCache.remove(tabId)
 
         if (!target.isPrivate && !target.isNewTab) {
+            val archivedIdDeferred = kotlinx.coroutines.CompletableDeferred<Long>()
             viewModelScope.launch {
-                repository.archiveClosedTab(target.url, target.title)
+                val id = repository.archiveClosedTab(target.url, target.title)
+                archivedIdDeferred.complete(id)
             }
             showToast(
                 message = "закрыто",
                 actionLabel = "вернуть",
-                onAction = { openNewTab(target.url) },
+                onAction = {
+                    viewModelScope.launch {
+                        val archivedId = archivedIdDeferred.await()
+                        if (archivedId > 0L) repository.removeClosedTab(archivedId)
+                    }
+                    openNewTab(target.url)
+                },
             )
         }
 
@@ -311,7 +323,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun removeBookmark(url: String, showFeedback: Boolean = false) {
         viewModelScope.launch {
-            repository.toggleBookmark(url, "")
+            repository.removeBookmark(url)
             refreshBookmarkState()
             if (showFeedback) {
                 showToast("убрано из избранного")
@@ -344,7 +356,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId }
-        if (tab != null && !tab.isPrivate && !tab.isNewTab) {
+        val isHttp = url.startsWith("http://") || url.startsWith("https://")
+        if (tab != null && !tab.isPrivate && !tab.isNewTab && isHttp) {
             viewModelScope.launch { repository.recordVisit(url, title.ifBlank { tab.title }) }
         }
         refreshBookmarkState()

@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ contains(github.ref_name, 'beta') && 'beta' || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -141,15 +141,26 @@ jobs:
             dist/*.apk
             dist/SHA256SUMS.txt
 
-      - name: Delete old beta pre-releases
-        if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, 'beta')
+      - name: Delete old beta releases and tags
+        if: success() && startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, 'beta')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           CURRENT_TAG="${GITHUB_REF_NAME}"
-          OLD_TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
-            --jq ".[] | select(.isPrerelease == true and (.tagName | contains(\"beta\")) and .tagName != \"${CURRENT_TAG}\") | .tagName")
-          for TAG in $OLD_TAGS; do
-            echo "Deleting old beta pre-release: $TAG"
-            gh release delete "$TAG" --yes --cleanup-tag || true
-          done
+          OLD_TAGS=$(gh release list --limit 200 --json tagName \
+            --jq ".[] | select((.tagName | ascii_downcase | contains(\"beta\")) and .tagName != \"${CURRENT_TAG}\") | .tagName")
+          if [ -n "$OLD_TAGS" ]; then
+            for TAG in $OLD_TAGS; do
+              echo "Deleting old beta release & tag: $TAG"
+              gh release delete "$TAG" --yes --cleanup-tag || true
+            done
+          else
+            echo "No old beta releases to delete."
+          fi
+          ORPHAN_TAGS=$(git ls-remote --tags origin 'refs/tags/v*-beta.*' | awk '{print $2}' | grep -v '\^{}$' | sed 's|refs/tags/||' | grep -vx "${CURRENT_TAG}" || true)
+          if [ -n "$ORPHAN_TAGS" ]; then
+            for TAG in $ORPHAN_TAGS; do
+              echo "Deleting orphaned beta tag: $TAG"
+              git push origin --delete "$TAG" || true
+            done
+          fi

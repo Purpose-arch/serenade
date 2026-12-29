@@ -36,6 +36,7 @@ import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.delay
 
@@ -59,6 +60,7 @@ fun SereneGlassToastHost(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val reducedMotion = rememberPrefersReducedMotion()
     var retainedToast by remember { mutableStateOf(toast) }
 
     LaunchedEffect(toast?.id) {
@@ -79,16 +81,26 @@ fun SereneGlassToastHost(
     ) {
         AnimatedVisibility(
             visible = toast != null,
-            enter = fadeIn(SereneMotion.SearchOpenSpring) +
-                slideInVertically(
-                    animationSpec = SereneMotion.SearchOpenOffsetSpring,
-                    initialOffsetY = { it },
-                ),
-            exit = fadeOut(SereneMotion.SearchCloseSpring) +
-                slideOutVertically(
-                    animationSpec = SereneMotion.SearchCloseOffsetSpring,
-                    targetOffsetY = { it },
-                ),
+            enter = if (reducedMotion) {
+                fadeIn(androidx.compose.animation.core.tween(100))
+            } else {
+                fadeIn(SereneMotion.SearchOpenSpring) +
+                    scaleIn(initialScale = 0.94f, animationSpec = SereneMotion.SearchOpenSpring) +
+                    slideInVertically(
+                        animationSpec = SereneMotion.SearchOpenOffsetSpring,
+                        initialOffsetY = { it },
+                    )
+            },
+            exit = if (reducedMotion) {
+                fadeOut(androidx.compose.animation.core.tween(80))
+            } else {
+                fadeOut(SereneMotion.SearchCloseSpring) +
+                    scaleOut(targetScale = 0.96f, animationSpec = SereneMotion.SearchCloseSpring) +
+                    slideOutVertically(
+                        animationSpec = SereneMotion.SearchCloseOffsetSpring,
+                        targetOffsetY = { it },
+                    )
+            },
         ) {
             val active = retainedToast ?: return@AnimatedVisibility
             Row(
@@ -136,14 +148,23 @@ fun SereneGlassToastHost(
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = palette.accent,
                         maxLines = 1,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                active.onAction.invoke()
-                                onDismiss()
-                            },
-                        ),
+                        modifier = Modifier
+                            .sereneTactileCapsule(
+                                shape = SereneShapes.Capsule,
+                                pressScale = 1.08f,
+                                maxDragDp = 4f,
+                                glowColor = palette.accent,
+                                glowAlpha = 0.16f,
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    view.performSereneSegmentTick()
+                                    active.onAction.invoke()
+                                    onDismiss()
+                                },
+                            ),
                     )
                 }
             }

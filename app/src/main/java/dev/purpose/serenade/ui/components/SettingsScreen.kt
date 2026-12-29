@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,9 +55,11 @@ import dev.purpose.serenade.design.components.SereneInsetRow
 import dev.purpose.serenade.design.components.SereneLiquidSegmentedControl
 import dev.purpose.serenade.design.components.SereneSectionFooter
 import dev.purpose.serenade.design.components.SereneSectionHeader
+import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.performSereneSegmentTick
 
 /**
  * Minimal iOS 15 Inset Grouped Settings:
@@ -81,6 +84,7 @@ fun SettingsScreen(
     onClose: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
+    val view = LocalView.current
     val listState = rememberLazyListState()
     val showNavDivider by remember {
         derivedStateOf {
@@ -124,11 +128,15 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
+                        .sereneTactileCapsule(shape = RoundedCornerShape(8.dp), pressScale = 1.08f, maxDragDp = 4f)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = onClose,
+                            onClick = {
+                                view.performSereneSegmentTick()
+                                onClose()
+                            },
                         )
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -369,10 +377,14 @@ fun SettingsScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .size(34.dp)
+                                                    .sereneTactileCapsule(shape = RoundedCornerShape(10.dp), pressScale = 1.18f, maxDragDp = 4f)
                                                     .clickable(
                                                         interactionSource = remember { MutableInteractionSource() },
                                                         indication = null,
-                                                        onClick = { onDeleteUserscript(script.id) },
+                                                        onClick = {
+                                                            view.performSereneSegmentTick()
+                                                            onDeleteUserscript(script.id)
+                                                        },
                                                     ),
                                                 contentAlignment = Alignment.Center,
                                             ) {
