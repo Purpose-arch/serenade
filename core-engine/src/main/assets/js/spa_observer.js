@@ -213,8 +213,9 @@
       var isScrollable = cs.overflowY === 'auto' || cs.overflowY === 'scroll';
       var hasFlexGrow = cs.flexGrow && cs.flexGrow !== '0';
       var alreadyFixedEl = el.getAttribute('data-serenade-vh-fixed') === '1';
-      var isCollapsedWrapper = er.height < 4 && er.width >= minWidth &&
-        el.children.length > 0 && (isScrollable || hasFlexGrow || docScrollH < 120);
+      var isCollapsedWrapper = er.height < 1 && er.width >= minWidth &&
+        el.children.length > 0 &&
+        (!!document.getElementById(VH_STYLE_ID) || isScrollable || hasFlexGrow || el.hasAttribute('data-testid'));
 
       if (alreadyFixedEl || isCollapsedWrapper) {
         var topOff = Math.max(0, Math.round(er.top));
