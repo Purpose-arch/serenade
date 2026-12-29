@@ -53,7 +53,7 @@ class ThumbnailCache(context: Context) {
         }.getOrNull()
     }
 
-    fun captureFromWebView(tabId: String, webView: WebView): Bitmap? {
+    fun captureFromWebView(tabId: String, webView: WebView, persistToDisk: Boolean = true): Bitmap? {
         val w = webView.width
         val h = webView.height
         if (w <= 0 || h <= 0 || webView.visibility != View.VISIBLE || !webView.isAttachedToWindow) return null
@@ -66,7 +66,9 @@ class ThumbnailCache(context: Context) {
             canvas.scale(scale, scale)
             webView.draw(canvas)
             memoryCache.put(tabId, bitmap)
-            saveToDiskAsync(tabId, bitmap)
+            if (persistToDisk) {
+                saveToDiskAsync(tabId, bitmap)
+            }
             bitmap
         }.getOrNull()
     }

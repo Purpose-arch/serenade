@@ -67,6 +67,20 @@ object HardenedWebSettings {
         applyCookiePolicy(webView, blockThirdPartyCookies)
     }
 
+    /**
+     * Extra privacy hardening for incognito tabs:
+     * no disk cache, no saved form data, no geolocation, and forced third-party cookie blocking.
+     */
+    @Suppress("DEPRECATION")
+    fun applyPrivateHardening(webView: WebView) {
+        val settings = webView.settings
+        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        settings.saveFormData = false
+        settings.savePassword = false
+        settings.setGeolocationEnabled(false)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
+    }
+
     @Suppress("DEPRECATION")
     fun applyDarkening(webView: WebView, enabled: Boolean) {
         val settings = webView.settings

@@ -56,6 +56,7 @@ enum class ActiveOverlay {
 data class BrowserUiState(
     val tabs: List<BrowserTab> = listOf(BrowserTab()),
     val activeTabId: String = "",
+    val isPrivateMode: Boolean = false,
     val overlay: ActiveOverlay = ActiveOverlay.NONE,
     val isCurrentBookmarked: Boolean = false,
     val suggestions: List<OmniboxSuggestion> = emptyList(),
@@ -64,8 +65,16 @@ data class BrowserUiState(
     val pendingJsDialog: PendingJsDialog? = null,
     val pendingSslError: PendingSslError? = null,
 ) {
+    val visibleTabs: List<BrowserTab>
+        get() = tabs.filter { it.isPrivate == isPrivateMode }
+
+    val privateTabCount: Int
+        get() = tabs.count { it.isPrivate }
+
     val activeTab: BrowserTab
-        get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
+        get() = tabs.firstOrNull { it.id == activeTabId }
+            ?: visibleTabs.firstOrNull()
+            ?: tabs.first()
 }
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
@@ -122,6 +131,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val knownCompletedDownloadIds = mutableSetOf<Long>()
     private var downloadsInitialized = false
     private var suggestionsJob: kotlinx.coroutines.Job? = null
+    private var lastNormalTabId: String = initialTab.id
+    private var lastPrivateTabId: String? = null
 
     init {
         EngineBootstrap.warmUp(application)
@@ -164,7 +175,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun getThumbnail(tabId: String): Bitmap? = thumbnailCache.get(tabId)
 
     fun captureThumbnail(tabId: String, webView: WebView?) {
-        if (webView != null) thumbnailCache.captureFromWebView(tabId, webView)
+        if (webView == null) return
+        val isPrivate = _uiState.value.tabs.firstOrNull { it.id == tabId }?.isPrivate == true
+        thumbnailCache.captureFromWebView(tabId, webView, persistToDisk = !isPrivate)
     }
 
     fun clearTabSavedState(tabId: String) {
@@ -227,21 +240,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         refreshBookmarkState()
     }
 
-    fun openNewTab(url: String = SearchResolver.NEW_TAB_URL, isPrivate: Boolean = false) {
-        if (isPrivate) {
-            val existingPrivate = _uiState.value.tabs.firstOrNull { it.isPrivate }
-            if (existingPrivate != null) {
-                selectTab(existingPrivate.id)
-                if (url != SearchResolver.NEW_TAB_URL) navigateActive(url)
-                return
-            }
-        }
+    fun openNewTab(url: String = SearchResolver.NEW_TAB_URL, isPrivate: Boolean = _uiState.value.isPrivateMode) {
         captureActiveThumbnail()
         val newTab = BrowserTab(url = url, isPrivate = isPrivate)
+        if (isPrivate) lastPrivateTabId = newTab.id else lastNormalTabId = newTab.id
         _uiState.update {
             it.copy(
                 tabs = it.tabs + newTab,
                 activeTabId = newTab.id,
+                isPrivateMode = isPrivate,
                 overlay = ActiveOverlay.NONE,
             )
         }
@@ -254,9 +261,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             captureActiveThumbnail()
         }
         _uiState.update { state ->
-            if (state.tabs.none { it.id == tabId }) return@update state
+            val target = state.tabs.firstOrNull { it.id == tabId } ?: return@update state
+            if (target.isPrivate) lastPrivateTabId = target.id else lastNormalTabId = target.id
             state.copy(
                 activeTabId = tabId,
+                isPrivateMode = target.isPrivate,
                 overlay = ActiveOverlay.NONE,
                 tabs = state.tabs.map { tab ->
                     if (tab.id == tabId) tab.copy(lastActiveAtMs = System.currentTimeMillis()) else tab
@@ -271,17 +280,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val active = _uiState.value.activeTab
         if (active.isNewTab || active.isCrashed) return
         webViewPool.getExisting(active.id)?.let { wv ->
-            thumbnailCache.captureFromWebView(active.id, wv)
+            thumbnailCache.captureFromWebView(active.id, wv, persistToDisk = !active.isPrivate)
         }
     }
 
     fun cycleTab(delta: Int) {
         val state = _uiState.value
-        val count = state.tabs.size
+        val spaceTabs = state.visibleTabs
+        val count = spaceTabs.size
         if (count < 2) return
-        val idx = state.tabs.indexOfFirst { it.id == state.activeTabId }.coerceAtLeast(0)
+        val idx = spaceTabs.indexOfFirst { it.id == state.activeTabId }.coerceAtLeast(0)
         val nextIdx = ((idx + delta) % count + count) % count
-        if (nextIdx != idx) selectTab(state.tabs[nextIdx].id)
+        if (nextIdx != idx) selectTab(spaceTabs[nextIdx].id)
     }
 
     fun closeTab(tabId: String) {
@@ -304,29 +314,94 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         val archivedId = archivedIdDeferred.await()
                         if (archivedId > 0L) repository.removeClosedTab(archivedId)
                     }
-                    openNewTab(target.url)
+                    openNewTab(target.url, isPrivate = false)
                 },
             )
         }
 
         val remaining = state.tabs.filterNot { it.id == tabId }
-        if (remaining.isEmpty()) {
-            val fresh = BrowserTab()
-            _uiState.update { it.copy(tabs = listOf(fresh), activeTabId = fresh.id) }
-        } else {
-            val nextActive = if (state.activeTabId == tabId) remaining.last().id else state.activeTabId
+        val sameSpaceRemaining = remaining.filter { it.isPrivate == target.isPrivate }
+        if (sameSpaceRemaining.isNotEmpty()) {
+            val nextActive = if (state.activeTabId == tabId) sameSpaceRemaining.last().id else state.activeTabId
+            if (target.isPrivate) lastPrivateTabId = nextActive else lastNormalTabId = nextActive
             _uiState.update { it.copy(tabs = remaining, activeTabId = nextActive) }
+        } else if (target.isPrivate) {
+            // Last private tab closed: wipe private profile & return cleanly to Normal space.
+            lastPrivateTabId = null
+            val normalTabs = remaining.filterNot { it.isPrivate }
+            if (normalTabs.isEmpty()) {
+                val fresh = BrowserTab(isPrivate = false)
+                lastNormalTabId = fresh.id
+                _uiState.update { it.copy(tabs = listOf(fresh), activeTabId = fresh.id, isPrivateMode = false) }
+            } else {
+                val backId = normalTabs.firstOrNull { it.id == lastNormalTabId }?.id ?: normalTabs.last().id
+                lastNormalTabId = backId
+                _uiState.update { it.copy(tabs = remaining, activeTabId = backId, isPrivateMode = false) }
+            }
+        } else {
+            val fresh = BrowserTab(isPrivate = false)
+            lastNormalTabId = fresh.id
+            _uiState.update { it.copy(tabs = remaining + fresh, activeTabId = fresh.id, isPrivateMode = false) }
         }
         refreshBookmarkState()
     }
 
     fun togglePrivateTab() {
-        val existing = _uiState.value.tabs.firstOrNull { it.isPrivate }
-        if (existing != null) {
-            selectTab(existing.id)
+        val state = _uiState.value
+        val enteringPrivate = !state.isPrivateMode
+        captureActiveThumbnail()
+        if (enteringPrivate) {
+            val privateTabs = state.tabs.filter { it.isPrivate }
+            if (privateTabs.isEmpty()) {
+                openNewTab(isPrivate = true)
+            } else {
+                val targetId = privateTabs.firstOrNull { it.id == lastPrivateTabId }?.id ?: privateTabs.last().id
+                lastPrivateTabId = targetId
+                _uiState.update {
+                    it.copy(isPrivateMode = true, activeTabId = targetId, overlay = ActiveOverlay.NONE)
+                }
+                refreshBookmarkState()
+            }
         } else {
-            openNewTab(isPrivate = true)
+            val normalTabs = state.tabs.filterNot { it.isPrivate }
+            if (normalTabs.isEmpty()) {
+                openNewTab(isPrivate = false)
+            } else {
+                val targetId = normalTabs.firstOrNull { it.id == lastNormalTabId }?.id ?: normalTabs.last().id
+                lastNormalTabId = targetId
+                _uiState.update {
+                    it.copy(isPrivateMode = false, activeTabId = targetId, overlay = ActiveOverlay.NONE)
+                }
+                refreshBookmarkState()
+            }
         }
+    }
+
+    fun closeAllPrivateTabs() {
+        val state = _uiState.value
+        val privateTabs = state.tabs.filter { it.isPrivate }
+        privateTabs.forEach { tab ->
+            webViewPool.destroyTab(tab.id, isPrivate = true)
+            thumbnailCache.remove(tab.id)
+        }
+        webViewPool.wipePrivateProfile()
+        lastPrivateTabId = null
+        val normalTabs = state.tabs.filterNot { it.isPrivate }
+        if (normalTabs.isEmpty()) {
+            val fresh = BrowserTab(isPrivate = false)
+            lastNormalTabId = fresh.id
+            _uiState.update {
+                it.copy(tabs = listOf(fresh), activeTabId = fresh.id, isPrivateMode = false, overlay = ActiveOverlay.NONE)
+            }
+        } else {
+            val targetId = normalTabs.firstOrNull { it.id == lastNormalTabId }?.id ?: normalTabs.last().id
+            lastNormalTabId = targetId
+            _uiState.update {
+                it.copy(tabs = normalTabs, activeTabId = targetId, isPrivateMode = false, overlay = ActiveOverlay.NONE)
+            }
+        }
+        showToast("инкогнито очищено")
+        refreshBookmarkState()
     }
 
     fun restoreClosedTab(entry: ClosedTabEntity) {
@@ -423,7 +498,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (tab != null && !tab.isNewTab && isHttp) {
             webViewPool.getExisting(tabId)?.let { wv ->
                 wv.postDelayed({
-                    if (wv.isAttachedToWindow) thumbnailCache.captureFromWebView(tabId, wv)
+                    if (wv.isAttachedToWindow) thumbnailCache.captureFromWebView(tabId, wv, persistToDisk = !tab.isPrivate)
                 }, 180L)
             }
         }

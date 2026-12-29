@@ -91,7 +91,9 @@ fun DepthStackTabSwitcher(
     onCloseTab: (String) -> Unit,
     onToggleMute: (String) -> Unit,
     onOpenArchive: () -> Unit,
+    isPrivateMode: Boolean = false,
     onTogglePrivate: () -> Unit,
+    onCloseAllPrivate: () -> Unit = {},
     onNewTab: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -140,8 +142,12 @@ fun DepthStackTabSwitcher(
         }
     }
 
-    val backdropBrush = remember(palette.isDark) {
-        if (palette.isDark) {
+    val backdropBrush = remember(palette.isDark, isPrivateMode) {
+        if (isPrivateMode) {
+            Brush.verticalGradient(
+                listOf(Color(0xFF141322), Color(0xFF0B0B11), Color(0xFF171428)),
+            )
+        } else if (palette.isDark) {
             Brush.verticalGradient(
                 listOf(Color(0xFF1F1F26), Color(0xFF14141A), Color(0xFF1A1822)),
             )
@@ -432,6 +438,51 @@ fun DepthStackTabSwitcher(
             }
         }
 
+        // Subtle Incognito Space header badge with quick wipe-all control
+        if (isPrivateMode) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 12.dp, start = 20.dp, end = 20.dp)
+                    .sereneGlass(
+                        shape = SereneShapes.Capsule,
+                        fillColor = Color(0xFF232136).copy(alpha = 0.92f),
+                        rimTop = Color(0xFFB4A7FF).copy(alpha = 0.35f),
+                        rimBottom = Color.White.copy(alpha = 0.08f),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = SerenadeIcons.PrivateTab,
+                    contentDescription = null,
+                    tint = Color(0xFFD5CCFF),
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "инкогнито · ${tabs.size}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                )
+                if (tabs.isNotEmpty()) {
+                    Text(
+                        text = "закрыть все",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFB4A7FF),
+                        modifier = Modifier
+                            .clip(SereneShapes.Capsule)
+                            .clickable {
+                                view.performSereneSegmentTick()
+                                onCloseAllPrivate()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+
         // Bottom dock: [Archive + count] ... [Private toggle] [+ button]
         Row(
             modifier = Modifier
@@ -490,8 +541,8 @@ fun DepthStackTabSwitcher(
                         .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.06f)
                         .sereneGlass(
                             shape = SereneShapes.Capsule,
-                            fillColor = palette.surfaceElevated.copy(alpha = 0.9f),
-                            rimTop = Color.White.copy(alpha = 0.25f),
+                            fillColor = if (isPrivateMode) Color(0xFF7B6CE8) else palette.surfaceElevated.copy(alpha = 0.9f),
+                            rimTop = if (isPrivateMode) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.25f),
                             rimBottom = Color.White.copy(alpha = 0.08f),
                         )
                         .clickable(onClick = {
@@ -501,9 +552,9 @@ fun DepthStackTabSwitcher(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = SerenadeIcons.PrivateTab,
+                        imageVector = if (isPrivateMode) SerenadeIcons.PrivateTabOff else SerenadeIcons.PrivateTab,
                         contentDescription = stringResource(R.string.private_tab),
-                        tint = palette.textPrimary,
+                        tint = if (isPrivateMode) Color.White else palette.textPrimary,
                         modifier = Modifier.size(20.dp),
                     )
                 }

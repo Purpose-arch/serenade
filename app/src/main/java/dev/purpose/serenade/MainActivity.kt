@@ -121,7 +121,14 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, backCallback)
         lifecycleScope.launch {
-            viewModel.uiState.collect { updateBackEnabled() }
+            viewModel.uiState.collect { state ->
+                updateBackEnabled()
+                if (state.isPrivateMode) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
         }
         handleIncomingIntent(intent)
     }

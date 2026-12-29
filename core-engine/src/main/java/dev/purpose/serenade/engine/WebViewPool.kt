@@ -103,7 +103,7 @@ class WebViewPool(
         if (entry != null) {
             destroyWebViewSafely(entry)
         }
-        if (isPrivate) {
+        if (isPrivate && pool.values.none { it.isPrivate }) {
             wipePrivateProfile()
         }
     }
@@ -113,6 +113,11 @@ class WebViewPool(
             (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
             entry.wrapper.baseContext = appContext
             entry.webView.stopLoading()
+            if (entry.isPrivate) {
+                entry.webView.clearHistory()
+                entry.webView.clearCache(true)
+                entry.webView.clearFormData()
+            }
             entry.webView.setDownloadListener(null)
             entry.webView.removeJavascriptInterface("SerenadeBlobBridge")
             entry.webView.removeJavascriptInterface("SerenadePageBridge")
@@ -130,6 +135,7 @@ class WebViewPool(
             val store = ProfileStore.getInstance()
             val profile = store.getProfile(PRIVATE_PROFILE_NAME) ?: return
             profile.cookieManager.removeAllCookies(null)
+            profile.cookieManager.flush()
             profile.webStorage.deleteAllData()
             store.deleteProfile(PRIVATE_PROFILE_NAME)
         }.onFailure { err ->
