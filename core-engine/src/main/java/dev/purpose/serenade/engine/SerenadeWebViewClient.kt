@@ -62,11 +62,8 @@ class SerenadeWebViewClient(
             return null
         }
 
-        // Never let adblock or forced darkening break Cloudflare Turnstile, hCaptcha, reCAPTCHA or OAuth.
+        // Never let adblock break Cloudflare Turnstile, hCaptcha, reCAPTCHA or OAuth.
         if (HardenedWebSettings.isAuthOrChallengeUrl(reqUrl) || HardenedWebSettings.isAuthOrChallengeHost(reqHost)) {
-            if (request.isForMainFrame || HardenedWebSettings.isChallengeHost(reqHost)) {
-                view.post { HardenedWebSettings.applyDarkening(view, false) }
-            }
             return null
         }
         return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { reqUrl })
@@ -218,9 +215,6 @@ class SerenadeWebViewClient(
         errorResponse: WebResourceResponse,
     ) {
         val status = errorResponse.statusCode
-        if (request.isForMainFrame && status == 403) {
-            view.post { HardenedWebSettings.applyDarkening(view, false) }
-        }
         if (status >= 400) {
             Log.w(
                 TAG,

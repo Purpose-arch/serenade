@@ -2,7 +2,9 @@
 // Avoids subtree MutationObserver so streaming React/chat SPAs (e.g. Janitor AI) stay fast.
 (function () {
   if (window.__serenadeSpaInstalled) {
-    if (typeof window.__serenadeSyncViewport === 'function') window.__serenadeSyncViewport();
+    if (typeof window.__serenadeScheduleViewportSync === 'function') {
+      window.__serenadeScheduleViewportSync();
+    }
     return;
   }
   window.__serenadeSpaInstalled = true;
@@ -11,6 +13,7 @@
   var routeTimer = null;
   var scrollTimer = null;
   var resizeTimer = null;
+  var vhTimers = [];
   var lastHref = location.href;
   var lastEdgeColor = '';
 
@@ -109,7 +112,18 @@
       } catch (_) {}
     }
   }
+
+  function scheduleViewportSync() {
+    for (var i = 0; i < vhTimers.length; i++) clearTimeout(vhTimers[i]);
+    vhTimers = [];
+    syncViewportHeight();
+    var delays = [250, 900, 2000];
+    for (var j = 0; j < delays.length; j++) {
+      vhTimers.push(setTimeout(syncViewportHeight, delays[j]));
+    }
+  }
   window.__serenadeSyncViewport = syncViewportHeight;
+  window.__serenadeScheduleViewportSync = scheduleViewportSync;
 
   function sampleEdge() {
     try {
@@ -128,7 +142,7 @@
     routeTimer = setTimeout(function () {
       try {
         lastHref = location.href;
-        syncViewportHeight();
+        scheduleViewportSync();
         var color = sampleEdge();
         if (color) lastEdgeColor = color;
         if (window.SerenadePageBridge && typeof window.SerenadePageBridge.postMessage === 'function') {
@@ -188,7 +202,5 @@
     window.visualViewport.addEventListener('resize', handleResize, { passive: true });
   }
 
-  syncViewportHeight();
-  setTimeout(syncViewportHeight, 250);
-  setTimeout(syncViewportHeight, 900);
+  scheduleViewportSync();
 })();
