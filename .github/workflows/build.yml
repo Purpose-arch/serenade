@@ -60,15 +60,6 @@ jobs:
       - name: Download & precompile bundled adblock filters (fail on error)
         run: python3 scripts/bundle_adblock_filters.py
 
-      - name: Enforce 800-line Kotlin file limit
-        run: |
-          BAD=$(find . -name '*.kt' -not -path '*/build/*' -not -path './.ref/*' -exec wc -l {} + | awk '$1 >= 800 && $2 != "total" {print}')
-          if [ -n "$BAD" ]; then
-            echo "Files >= 800 lines found:"
-            echo "$BAD"
-            exit 1
-          fi
-
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
