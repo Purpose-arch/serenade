@@ -10,6 +10,7 @@ data class ImeToolbarMetrics(
     val cornerRadiusScale: Float,
     val keyboardFraction: Float,
     val shouldForceExpandBar: Boolean,
+    val shouldFreezeBarHide: Boolean,
 )
 
 object ImeToolbarSync {
@@ -17,6 +18,7 @@ object ImeToolbarSync {
         imeHeightPx: Float,
         navBarHeightPx: Float,
         maxExpectedImeHeightPx: Float = 900f,
+        isImeAnimating: Boolean = false,
     ): ImeToolbarMetrics {
         val safeIme = imeHeightPx.coerceAtLeast(0f)
         val safeNav = navBarHeightPx.coerceAtLeast(0f)
@@ -26,8 +28,9 @@ object ImeToolbarSync {
         } else {
             (safeIme / maxExpectedImeHeightPx).coerceIn(0f, 1f)
         }
-        // Slightly tighten corner radius as bar docks right above the keyboard.
-        val cornerScale = 1f - (0.18f * fraction)
+        // Lead corner tightening ahead of size (TODO.md §0.3 CornerLeadMultiplier).
+        val cornerFraction = (fraction * SereneMotion.CornerLeadMultiplier).coerceIn(0f, 1f)
+        val cornerScale = 1f - (0.18f * cornerFraction)
         val bottomPad = (1f - fraction) * safeNav
         return ImeToolbarMetrics(
             translationY = -effectiveLift,
@@ -35,6 +38,7 @@ object ImeToolbarSync {
             cornerRadiusScale = cornerScale,
             keyboardFraction = fraction,
             shouldForceExpandBar = safeIme > safeNav,
+            shouldFreezeBarHide = isImeAnimating || safeIme > safeNav,
         )
     }
 }

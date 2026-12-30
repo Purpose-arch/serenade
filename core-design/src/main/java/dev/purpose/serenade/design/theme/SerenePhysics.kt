@@ -1,5 +1,8 @@
 package dev.purpose.serenade.design.theme
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationResult
+import androidx.compose.animation.core.AnimationVector
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -26,11 +29,23 @@ object SereneDockPhysics {
     const val OverdragLimit = 0.32f
     const val FlingProjectionSec = 0.11f
 
-    // Responsive, alive springs (subtle natural bounce, crisp settling)
-    val FollowSpring = SpringParams(dampingRatio = 0.88f, stiffness = 920f)
-    val StackSnapSpring = SpringParams(dampingRatio = 0.76f, stiffness = 320f)
-    val StackScrollSpring = SpringParams(dampingRatio = 0.86f, stiffness = 420f)
-    val TravelSpring = SpringParams(dampingRatio = 0.80f, stiffness = 360f)
+    // Unified archetype-backed springs (TODO.md §0.1)
+    val FollowSpring = SpringParams(
+        dampingRatio = MotionArchetype.TOUCH.dampingRatio,
+        stiffness = MotionArchetype.TOUCH.stiffness,
+    )
+    val StackSnapSpring = SpringParams(
+        dampingRatio = MotionArchetype.MORPH.dampingRatio,
+        stiffness = MotionArchetype.MORPH.stiffness,
+    )
+    val StackScrollSpring = SpringParams(
+        dampingRatio = MotionArchetype.SPATIAL.dampingRatio,
+        stiffness = MotionArchetype.SPATIAL.stiffness,
+    )
+    val TravelSpring = SpringParams(
+        dampingRatio = MotionArchetype.SETTLE.dampingRatio,
+        stiffness = MotionArchetype.SETTLE.stiffness,
+    )
 
     fun stickyPullPx(
         touchPos: Float,
@@ -44,6 +59,7 @@ object SereneDockPhysics {
         return (sizePx * maxPullFraction) * tanh((delta / (sizePx * reachFraction)).toDouble()).toFloat()
     }
 
+    /** Single shared rubber-band resistance function (0.55f coefficient) for all overdrags. */
     fun rubberBand(overshoot: Float, limit: Float): Float {
         if (limit <= 0f || overshoot == 0f) return 0f
         val pull = 1f - 1f / (abs(overshoot) * 0.55f / limit + 1f)
@@ -79,6 +95,52 @@ object SereneDockPhysics {
         if (longestSidePx <= 1f) return 0f
         return min(PressGrowthRatio * 0.55f, MaxPressGrowthPx / longestSidePx)
     }
+}
+
+/**
+ * Retargetable animation helper that always preserves current velocity when interrupted,
+ * preventing zero-velocity stalls or jumps during gesture handoffs (TODO.md §0.1).
+ */
+suspend fun <T, V : AnimationVector> Animatable<T, V>.animateRetargetable(
+    targetValue: T,
+    archetype: MotionArchetype,
+    mode: SereneMotionMode = SereneMotionMode.FULL,
+    velocityOverride: T? = null,
+): AnimationResult<T, V>? {
+    if (mode == SereneMotionMode.OFF) {
+        snapTo(targetValue)
+        return null
+    }
+    val initial = velocityOverride ?: velocity
+    val spec = if (mode == SereneMotionMode.REDUCED) {
+        SereneMotion.modeAwareFade<T>(mode)
+    } else {
+        SereneMotion.archetypeSpring<T>(archetype)
+    }
+    return animateTo(
+        targetValue = targetValue,
+        animationSpec = spec,
+        initialVelocity = initial,
+    )
+}
+
+/**
+ * Hands off a gesture `VelocityTracker` velocity directly to a `DockSpring`
+ * without resetting current momentum.
+ */
+fun DockSpring.retargetWithVelocity(
+    newTarget: Float,
+    handoffVelocity: Float,
+    archetype: MotionArchetype = MotionArchetype.SETTLE,
+) {
+    updateVelocity(handoffVelocity)
+    springTo(
+        newTarget = newTarget,
+        spring = SpringParams(
+            dampingRatio = archetype.dampingRatio,
+            stiffness = SereneMotionState.scaledStiffness(archetype.stiffness),
+        ),
+    )
 }
 
 data class SpringParams(

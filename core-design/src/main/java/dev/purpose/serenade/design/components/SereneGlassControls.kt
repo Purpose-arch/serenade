@@ -109,7 +109,7 @@ fun <T> SereneLiquidSegmentedControl(
     var dragIndex by remember { mutableIntStateOf(selectedIndex.coerceAtLeast(0)) }
     var dragFraction by remember { mutableFloatStateOf(selectedIndex.coerceAtLeast(0).toFloat()) }
     val animFraction = remember { Animatable(selectedIndex.coerceAtLeast(0).toFloat()) }
-    val pillSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 460f) }
+    val pillSpring = SereneMotion.TouchSpring
     val reducedMotion = rememberPrefersReducedMotion()
 
     LaunchedEffect(selectedIndex, isDragging, reducedMotion) {
@@ -286,7 +286,7 @@ fun SereneGlassSwitch(
     )
     val thumbWidth by animateDpAsState(
         targetValue = if (pressed) 33.dp else 27.dp,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.80f, stiffness = 560f),
+        animationSpec = if (reducedMotion) snap() else SereneMotion.archetypeSpring(dev.purpose.serenade.design.theme.MotionArchetype.TOUCH),
         label = "swWidth",
     )
     val thumbOffset by animateDpAsState(
@@ -295,7 +295,7 @@ fun SereneGlassSwitch(
             checked -> 20.dp
             else -> 0.dp
         },
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 520f),
+        animationSpec = if (reducedMotion) snap() else SereneMotion.archetypeSpring(dev.purpose.serenade.design.theme.MotionArchetype.SETTLE),
         label = "swOff",
     )
 
@@ -362,7 +362,7 @@ fun SereneGlassCheckbox(
     )
     val progress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 460f),
+        animationSpec = if (reducedMotion) snap() else SereneMotion.TouchSpring,
         label = "chkDraw",
     )
     val checkPath = remember { Path() }

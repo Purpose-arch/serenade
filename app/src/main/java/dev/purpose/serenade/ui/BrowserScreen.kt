@@ -8,7 +8,6 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -157,10 +156,10 @@ fun BrowserScreen(
             scope.launch(start = CoroutineStart.UNDISPATCHED) { barDragX.snapTo(0f); barDragY.snapTo(0f) }
         } else if (committed) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) { barDragY.snapTo(0f) }
-            if (tabCount <= 1) scope.launch { barDragX.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
+            if (tabCount <= 1) scope.launch { barDragX.animateTo(0f, SereneMotion.SettleSpring) }
         } else {
-            scope.launch { barDragX.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
-            scope.launch { barDragY.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 280f)) }
+            scope.launch { barDragX.animateTo(0f, SereneMotion.SettleSpring) }
+            scope.launch { barDragY.animateTo(0f, SereneMotion.SettleSpring) }
         }
     }
     val verticalPeekPx = with(density) { 24.dp.toPx() }
@@ -249,7 +248,11 @@ fun BrowserScreen(
         }
         viewModel.cycleTab(delta)
     }
+    var heroOriginX by remember { mutableStateOf(0.5f) }
+    var heroOriginY by remember { mutableStateOf(0.5f) }
     val triggerSelectTab: (String) -> Unit = { id ->
+        heroOriginX = 0.5f
+        heroOriginY = 0.5f
         if (!reducedMotion) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 tabSlideOffsetX.snapTo(0f)
@@ -263,6 +266,8 @@ fun BrowserScreen(
         viewModel.selectTab(id)
     }
     val triggerNewTab: () -> Unit = {
+        heroOriginX = 0.86f
+        heroOriginY = 0.94f
         if (!reducedMotion) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 tabSlideOffsetX.snapTo(0f)
@@ -271,17 +276,24 @@ fun BrowserScreen(
                 heroZoomProgress.snapTo(0f)
                 heroZoomProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 300f),
+                    animationSpec = SereneMotion.MorphSpring,
                 )
             }
         }
         viewModel.openNewTab()
     }
 
-    // Ensure horizontal drag/slide offsets can never stay stuck when any overlay opens
-    LaunchedEffect(state.overlay) {
-        if (state.overlay != ActiveOverlay.NONE) {
+    // Ensure horizontal drag/slide offsets can never stay stuck when any overlay opens or PiP starts
+    LaunchedEffect(state.overlay, state.isInPipMode) {
+        if (state.overlay != ActiveOverlay.NONE || state.isInPipMode) {
             barDragX.snapTo(0f); barDragY.snapTo(0f); tabSlideOffsetX.snapTo(0f)
+        }
+        if (state.isInPipMode) {
+            heroZoomProgress.snapTo(1f)
+            sheetParallaxProgress.snapTo(0f)
+            archiveParallaxProgress.snapTo(0f)
+            outgoingTab = null
+            outgoingDelta = 0
         }
     }
 
@@ -330,19 +342,28 @@ fun BrowserScreen(
             .fillMaxSize()
             .background(spaceBg),
     ) {
-        // Underlying browser layer: receives iOS parallax push-back + subtle dim when a sheet is pushed
+        // Underlying browser layer: receives iOS push-back (scale 1.0 -> 0.94, corner 0 -> 24.dp, dim 0 -> 0.38)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val sp = sheetParallaxProgress.value
-                    translationX = -sp * screenWidthPx * 0.28f
+                    translationX = -sp * screenWidthPx * 0.10f
+                    val s = 1f - sp * 0.06f
+                    scaleX = s
+                    scaleY = s
+                    if (sp > 0.005f) {
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape((sp * 24f).dp)
+                        clip = true
+                    } else {
+                        clip = false
+                    }
                 }
                 .drawWithContent {
                     drawContent()
                     val sp = sheetParallaxProgress.value
                     if (sp > 0.005f) {
-                        drawRect(color = Color.Black.copy(alpha = (sp * 0.26f).coerceIn(0f, 0.26f)))
+                        drawRect(color = Color.Black.copy(alpha = (sp * 0.38f).coerceIn(0f, 0.38f)))
                     }
                 },
         ) {
@@ -459,9 +480,17 @@ fun BrowserScreen(
                                 translationX = (slideX + dx) * screenWidthPx
                                 translationY = (1f - hz) * 24f * density.density
                                 val s = 0.90f + 0.10f * hz
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(heroOriginX, heroOriginY)
                                 scaleX = s
                                 scaleY = s
                                 alpha = (0.86f + 0.14f * hz).coerceIn(0f, 1f)
+                                if (hz < 0.999f) {
+                                    val cornerDp = ((1f - hz) * 24f).coerceAtLeast(0f)
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(cornerDp.dp)
+                                    clip = true
+                                } else {
+                                    clip = false
+                                }
                             },
                     ) {
                         if (activeTab.isNewTab) {

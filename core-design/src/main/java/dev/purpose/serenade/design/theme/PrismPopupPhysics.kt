@@ -12,17 +12,41 @@ import kotlin.math.sqrt
 
 /**
  * Analytic liquid-droplet morph physics for the `⋯` popover menu and dialogs.
- * Both opening and reverse (closing) travel along a smooth, mirrored arc between
- * the circular anchor button and the rounded menu card.
+ * Synchronized directly with `MotionArchetype.MORPH` (open) and `MotionArchetype.SETTLE` (close),
+ * with corners leading size by `CornerLeadMultiplier` (1.12x) and `+0.04` damping.
  */
 object PrismPopupPhysics {
-    const val OPEN_DURATION_S = 0.360
-    const val DISMISS_DURATION_S = 0.255
+    const val OPEN_DURATION_S = 0.280
+    const val DISMISS_DURATION_S = 0.210
 
-    val openSpring = DampedSpring(1.0, 390.0, 0.76, 0.0, 1.0)
-    val closeSpring = DampedSpring(1.0, 520.0, 0.88, 0.0, 1.0)
-    private val cornerSpring = DampedSpring(1.0, 440.0, 0.84, 0.0, 1.0)
-    private val cornerCloseSpring = DampedSpring(1.0, 490.0, 0.88, 0.0, 1.0)
+    val openSpring = DampedSpring(
+        mass = 1.0,
+        stiffness = MotionArchetype.MORPH.stiffness.toDouble(),
+        dampingRatio = MotionArchetype.MORPH.dampingRatio.toDouble(),
+        start = 0.0,
+        end = 1.0,
+    )
+    val closeSpring = DampedSpring(
+        mass = 1.0,
+        stiffness = MotionArchetype.SETTLE.stiffness.toDouble(),
+        dampingRatio = MotionArchetype.SETTLE.dampingRatio.toDouble(),
+        start = 0.0,
+        end = 1.0,
+    )
+    private val cornerSpring = DampedSpring(
+        mass = 1.0,
+        stiffness = (MotionArchetype.MORPH.stiffness * SereneMotion.CornerLeadMultiplier).toDouble(),
+        dampingRatio = (MotionArchetype.MORPH.dampingRatio + SereneMotion.CornerDampingBonus).coerceAtMost(1f).toDouble(),
+        start = 0.0,
+        end = 1.0,
+    )
+    private val cornerCloseSpring = DampedSpring(
+        mass = 1.0,
+        stiffness = (MotionArchetype.SETTLE.stiffness * SereneMotion.CornerLeadMultiplier).toDouble(),
+        dampingRatio = (MotionArchetype.SETTLE.dampingRatio + SereneMotion.CornerDampingBonus).coerceAtMost(1f).toDouble(),
+        start = 0.0,
+        end = 1.0,
+    )
 
     fun easeOut(t: Double): Double = 1.0 - (1.0 - t.coerceIn(0.0, 1.0)).pow(3.0)
 
@@ -55,9 +79,10 @@ object PrismPopupPhysics {
         cardRadiusPx: Float,
         density: Float,
     ): MorphFrameState {
-        val progress = openSpring.x(timeS)
+        val scaledT = timeS * SereneMotionState.debugSpeedScale.coerceIn(0.25f, 1f)
+        val progress = openSpring.x(scaledT)
         val settled = progress.coerceIn(0.0, 1.0)
-        val cornerP = cornerSpring.x(timeS).coerceIn(0.0, 1.0)
+        val cornerP = cornerSpring.x(scaledT).coerceIn(0.0, 1.0)
 
         val originW = anchor?.width?.coerceAtLeast(24f * density) ?: (card.width * 0.65f)
         val originH = anchor?.height?.coerceAtLeast(24f * density) ?: (card.height * 0.65f)
@@ -76,15 +101,15 @@ object PrismPopupPhysics {
         )
 
         val contentReveal = ((settled - 0.14) / 0.66).coerceIn(0.0, 1.0)
-        val contentScale = lerp(0.90, 1.0, progress).toFloat().coerceIn(0.80f, 1.03f)
+        val contentScale = lerp(0.92, 1.0, progress).toFloat().coerceIn(0.84f, 1.03f)
         return MorphFrameState(
             platter = Rect(center.x - w / 2f, center.y - h / 2f, center.x + w / 2f, center.y + h / 2f),
             radiusPx = max(cardRadiusPx * 0.5f, radiusPx),
             progress = progress,
             contentAlpha = easeOut(contentReveal).toFloat(),
             contentScale = contentScale,
-            scrimAlpha = easeOut((timeS / 0.220).coerceIn(0.0, 1.0)).toFloat(),
-            fillAlpha = easeOut((timeS / 0.085).coerceIn(0.0, 1.0)).toFloat(),
+            scrimAlpha = easeOut((scaledT / 0.220).coerceIn(0.0, 1.0)).toFloat(),
+            fillAlpha = easeOut((scaledT / 0.085).coerceIn(0.0, 1.0)).toFloat(),
         )
     }
 
@@ -96,9 +121,10 @@ object PrismPopupPhysics {
         density: Float,
         startOpening: MorphFrameState?,
     ): MorphFrameState {
+        val scaledT = timeS * SereneMotionState.debugSpeedScale.coerceIn(0.25f, 1f)
         val from = startOpening?.platter ?: card
-        val p = closeSpring.x(timeS).coerceIn(0.0, 1.0)
-        val cornerP = cornerCloseSpring.x(timeS).coerceIn(0.0, 1.0)
+        val p = closeSpring.x(scaledT).coerceIn(0.0, 1.0)
+        val cornerP = cornerCloseSpring.x(scaledT).coerceIn(0.0, 1.0)
         val remaining = (1.0 - p).toFloat()
 
         val endW = anchor?.width?.coerceAtLeast(24f * density) ?: (from.width * 0.72f)
@@ -110,20 +136,19 @@ object PrismPopupPhysics {
         val h = max(1f, lerp(from.height.toDouble(), endH.toDouble(), p).toFloat())
         val radiusPx = lerp((startOpening?.radiusPx ?: cardRadiusPx).toDouble(), endRadius.toDouble(), cornerP).toFloat()
 
-        // Mirrored subtle return arc back into the anchor button
         val arcOffset = (sin(p * Math.PI) * 5.0 * density).toFloat()
         val direction = if (anchor != null && anchor.center.y > from.center.y) -1f else 1f
         val linearCenter = lerpOffset(from.center, endCenter, p.toFloat())
         val center = Offset(linearCenter.x, linearCenter.y + arcOffset * direction)
 
-        val contentFade = (1.0 - easeOut((timeS / (DISMISS_DURATION_S * 0.48)).coerceIn(0.0, 1.0))).toFloat()
-        val shellFade = (1.0 - easeIn((timeS / DISMISS_DURATION_S).coerceIn(0.0, 1.0))).toFloat()
+        val contentFade = (1.0 - easeOut((scaledT / (DISMISS_DURATION_S * SereneMotion.ExitFadeFraction)).coerceIn(0.0, 1.0))).toFloat()
+        val shellFade = (1.0 - easeIn((scaledT / DISMISS_DURATION_S).coerceIn(0.0, 1.0))).toFloat()
         return MorphFrameState(
             platter = Rect(center.x - w / 2f, center.y - h / 2f, center.x + w / 2f, center.y + h / 2f),
             radiusPx = max(endRadius * 0.8f, radiusPx),
             progress = 1.0 - p,
             contentAlpha = (startOpening?.contentAlpha ?: 1f) * contentFade,
-            contentScale = lerp(1.0, 0.90, p).toFloat(),
+            contentScale = lerp(1.0, 0.92, p).toFloat(),
             scrimAlpha = remaining,
             fillAlpha = (startOpening?.fillAlpha ?: 1f) * shellFade,
         )

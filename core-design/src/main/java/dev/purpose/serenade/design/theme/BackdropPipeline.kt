@@ -5,16 +5,17 @@ import android.os.Build
 /**
  * Capability-aware Liquid Glass GPU backdrop pipeline descriptor modeled on
  * `.ref/AndroidLiquidGlass/backdrop/` (`LayerBackdrop`, `CombinedBackdrop`,
- * `Lens`, `Highlight`, `InnerShadow`) with graceful degradation below API 31/33.
+ * `Lens`, `Highlight`, `InnerShadow`) with graceful degradation below API 31/33,
+ * `SereneMotionMode`, and clean separation between `ThemePreset.GRAPHITE` and `ThemePreset.GLASS`.
  */
 enum class GlassRenderTier {
-    /** API 33+: Full AGSL RuntimeShader lens refraction + chromatic dispersion + RenderEffect blur. */
+    /** API 33+ & GLASS & FULL: AGSL RuntimeShader lens refraction + chromatic dispersion + RenderEffect blur. */
     FULL_AGSL_REFRACTION,
 
-    /** API 31–32: Native RenderEffect blur + translucent tint + hairline highlight. */
+    /** API 31–32 (or reduced dispersion): Native RenderEffect blur + translucent tint + hairline highlight. */
     RENDER_EFFECT_BLUR,
 
-    /** API < 31: Fast translucent scrim + subtle inner edge highlight (zero frame drops). */
+    /** API < 31, REDUCED/OFF, or GRAPHITE preset: Static translucent/graphite layer + rim (zero frame drops). */
     TRANSLUCENT_FALLBACK,
 }
 
@@ -32,27 +33,51 @@ data class BackdropLayerSpec(
 class CombinedBackdropSpec(
     val layers: List<BackdropLayerSpec>,
 ) {
-    fun effectiveTier(sdkInt: Int = Build.VERSION.SDK_INT): GlassRenderTier =
-        BackdropPipeline.resolveTier(sdkInt)
+    fun effectiveTier(
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        motionMode: SereneMotionMode = SereneMotionMode.FULL,
+        themePreset: ThemePreset = ThemePreset.GLASS,
+    ): GlassRenderTier = BackdropPipeline.resolveTier(
+        sdkInt = sdkInt,
+        motionMode = motionMode,
+        themePreset = themePreset,
+    )
 
-    fun activeBlurRadiusDp(layer: BackdropLayerSpec, sdkInt: Int = Build.VERSION.SDK_INT): Float =
-        when (effectiveTier(sdkInt)) {
-            GlassRenderTier.FULL_AGSL_REFRACTION -> layer.blurRadiusDp
-            GlassRenderTier.RENDER_EFFECT_BLUR -> layer.blurRadiusDp.coerceAtMost(20f)
-            GlassRenderTier.TRANSLUCENT_FALLBACK -> 0f
-        }
+    fun activeBlurRadiusDp(
+        layer: BackdropLayerSpec,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        motionMode: SereneMotionMode = SereneMotionMode.FULL,
+        themePreset: ThemePreset = ThemePreset.GLASS,
+    ): Float = when (effectiveTier(sdkInt, motionMode, themePreset)) {
+        GlassRenderTier.FULL_AGSL_REFRACTION -> layer.blurRadiusDp
+        GlassRenderTier.RENDER_EFFECT_BLUR -> layer.blurRadiusDp.coerceAtMost(20f)
+        GlassRenderTier.TRANSLUCENT_FALLBACK -> 0f
+    }
 }
 
 object BackdropPipeline {
-    fun resolveTier(sdkInt: Int = Build.VERSION.SDK_INT): GlassRenderTier = when {
+    fun resolveTier(
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        motionMode: SereneMotionMode = SereneMotionMode.FULL,
+        themePreset: ThemePreset = ThemePreset.GLASS,
+    ): GlassRenderTier = when {
+        // Pure GRAPHITE preset and reduced/off motion always stay on the crisp static layer.
+        themePreset == ThemePreset.GRAPHITE -> GlassRenderTier.TRANSLUCENT_FALLBACK
+        motionMode != SereneMotionMode.FULL -> GlassRenderTier.TRANSLUCENT_FALLBACK
         sdkInt >= Build.VERSION_CODES.TIRAMISU -> GlassRenderTier.FULL_AGSL_REFRACTION
         sdkInt >= Build.VERSION_CODES.S -> GlassRenderTier.RENDER_EFFECT_BLUR
         else -> GlassRenderTier.TRANSLUCENT_FALLBACK
     }
 
-    fun supportsRefractionShader(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
-        resolveTier(sdkInt) == GlassRenderTier.FULL_AGSL_REFRACTION
+    fun supportsRefractionShader(
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        motionMode: SereneMotionMode = SereneMotionMode.FULL,
+        themePreset: ThemePreset = ThemePreset.GLASS,
+    ): Boolean = resolveTier(sdkInt, motionMode, themePreset) == GlassRenderTier.FULL_AGSL_REFRACTION
 
-    fun supportsNativeBlur(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
-        resolveTier(sdkInt) != GlassRenderTier.TRANSLUCENT_FALLBACK
+    fun supportsNativeBlur(
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        motionMode: SereneMotionMode = SereneMotionMode.FULL,
+        themePreset: ThemePreset = ThemePreset.GLASS,
+    ): Boolean = resolveTier(sdkInt, motionMode, themePreset) != GlassRenderTier.TRANSLUCENT_FALLBACK
 }

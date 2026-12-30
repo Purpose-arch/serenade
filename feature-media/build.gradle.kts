@@ -24,6 +24,7 @@ android {
 
 dependencies {
     implementation(project(":core-data"))
+    implementation(project(":core-engine"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.common)

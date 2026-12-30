@@ -1,7 +1,9 @@
 package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.adblock.AdblockManager
 import dev.purpose.serenade.data.prefs.BrowserSettings
+import dev.purpose.serenade.design.components.SereneLiquidSegmentedControl
 import dev.purpose.serenade.design.components.SereneGlassSwitch
 import dev.purpose.serenade.design.components.SereneInsetDivider
 import dev.purpose.serenade.design.components.SereneInsetGroupCard
@@ -31,6 +34,9 @@ import dev.purpose.serenade.design.components.SereneInsetRow
 import dev.purpose.serenade.design.components.SereneIosNavBar
 import dev.purpose.serenade.design.components.SereneSectionHeader
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionState
+import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.engine.EngineBootstrap
 
 @Composable
@@ -46,10 +52,16 @@ fun FlagsDebugScreen(
     val context = LocalContext.current
     val caps = remember(context) { EngineBootstrap.inspectCapabilities(context) }
     val statsJson = remember(adblockManager, liveWebViews) { adblockManager.getEngineStatsJson() }
+    val view = LocalView.current
     val listState = rememberLazyListState()
     val scrolled by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
     }
+    val speedScales = remember { listOf(1f, 0.5f, 0.25f) }
+    val speedLabels = remember { listOf("1x", "0.5x", "0.25x") }
+    val currentSpeedIndex = speedScales.indexOfFirst {
+        kotlin.math.abs(it - SereneMotionState.debugSpeedScale) < 0.01f
+    }.coerceAtLeast(0)
 
     BackHandler(enabled = true) { onClose() }
 
@@ -72,8 +84,8 @@ fun FlagsDebugScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            item {
-                Column {
+            item(key = "engine") {
+                Column(modifier = Modifier.animateItem()) {
                     SereneSectionHeader("engine")
                     SereneInsetGroupCard {
                         FlagValueRow("webview", caps.webViewVersion)
@@ -87,8 +99,39 @@ fun FlagsDebugScreen(
                 }
             }
 
-            item {
-                Column {
+            item(key = "motion") {
+                Column(modifier = Modifier.animateItem()) {
+                    SereneSectionHeader("motion inspector")
+                    SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
+                        SereneInsetRow(
+                            title = "animation speed",
+                            subtitle = "slows springs & curves for visual inspection",
+                            trailing = {
+                                SereneLiquidSegmentedControl(
+                                    items = speedScales.mapIndexed { i, v -> v to speedLabels[i] },
+                                    selected = speedScales[currentSpeedIndex],
+                                    onSelect = { chosen ->
+                                        view.performSereneSegmentTick()
+                                        SereneMotionState.debugSpeedScale = chosen
+                                    },
+                                )
+                            },
+                        )
+                        SereneInsetDivider()
+                        SereneInsetRow(
+                            title = "reset motion speed",
+                            titleColor = palette.accent,
+                            onClick = {
+                                view.performSereneSegmentTick()
+                                SereneMotionState.debugSpeedScale = 1f
+                            },
+                        )
+                    }
+                }
+            }
+
+            item(key = "capabilities") {
+                Column(modifier = Modifier.animateItem()) {
                     SereneSectionHeader("capabilities")
                     SereneInsetGroupCard {
                         FlagValueRow("multi_profile", caps.multiProfile.toString())
@@ -106,8 +149,8 @@ fun FlagsDebugScreen(
                 }
             }
 
-            item {
-                Column {
+            item(key = "experiments") {
+                Column(modifier = Modifier.animateItem()) {
                     SereneSectionHeader("experiments")
                     SereneInsetGroupCard {
                         SereneInsetRow(
@@ -133,7 +176,7 @@ fun FlagsDebugScreen(
                 }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item(key = "footer") { Spacer(Modifier.height(16.dp)) }
         }
     }
 }

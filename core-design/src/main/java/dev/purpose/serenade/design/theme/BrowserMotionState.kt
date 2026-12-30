@@ -4,7 +4,8 @@ import kotlin.math.abs
 
 /**
  * Extracted motion state holder for BrowserScreen gestures:
- * horizontal tab swipe parallax, vertical overscroll pull-to-refresh progress,
+ * horizontal tab swipe parallax, vertical overscroll pull-to-refresh progress
+ * (backed by shared `SereneDockPhysics.rubberBand`), IME freeze guard,
  * and address bar collapse fraction.
  */
 data class BrowserMotionSnapshot(
@@ -56,8 +57,7 @@ class BrowserMotionState(
     }
 
     fun updatePullToRefresh(rawDragY: Float): BrowserMotionSnapshot {
-        // Rubber-band damping so over-pull feels soft and physical.
-        val damped = if (rawDragY <= 0f) 0f else (rawDragY * 0.55f).coerceAtMost(maxPullPx)
+        val damped = if (rawDragY <= 0f) 0f else SereneDockPhysics.rubberBand(rawDragY, maxPullPx)
         val triggered = damped >= pullTriggerThresholdPx
         snapshot = snapshot.copy(pullToRefreshPx = damped, pullTriggered = triggered)
         return snapshot
@@ -78,6 +78,12 @@ class BrowserMotionState(
         )
         snapshot = snapshot.copy(barHideState = next)
         return next
+    }
+
+    fun setImeAnimating(animating: Boolean) {
+        snapshot = snapshot.copy(
+            barHideState = snapshot.barHideState.copy(isImeAnimating = animating),
+        )
     }
 
     fun lockBarExpanded(locked: Boolean) {

@@ -1,5 +1,6 @@
 package dev.purpose.serenade.ui.components
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,22 +13,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.purpose.serenade.adblock.BlockedEvent
+import dev.purpose.serenade.design.components.SereneDigitCounter
+import dev.purpose.serenade.design.components.sereneTactileCapsule
+import dev.purpose.serenade.design.icons.AnimatedDisclosureChevron
+import dev.purpose.serenade.design.icons.AnimatedSecurityLockIcon
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
+import dev.purpose.serenade.design.theme.performSereneToggle
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
 
 /**
- * Per-site info & privacy dashboard sheet (modeled after `ClintBrowser/siteinfo/SiteInfoSheet.kt`
- * and `duckduckgo-android/privacy-dashboard/`).
- * Displays lowercase UI strings aligned with Serenade's visual system.
+ * Per-site info & privacy dashboard sheet with smooth `Spatial` height expansion
+ * for tracker details, `Touch` feedback on controls, and animated lock/counter glyphs.
  */
 @Composable
 fun SiteInfoSheet(
@@ -45,6 +58,9 @@ fun SiteInfoSheet(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
+    val view = LocalView.current
+    val motionMode = rememberMotionMode()
+    var showTrackerDetails by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -57,14 +73,26 @@ fun SiteInfoSheet(
                 rimBottom = palette.rimBottom,
                 rimWidth = 0.8.dp,
             )
+            .animateContentSize(
+                animationSpec = if (motionMode == SereneMotionMode.FULL) {
+                    SereneMotion.SpatialSizeSpring
+                } else {
+                    SereneMotion.modeAwareFade(motionMode)
+                },
+            )
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            AnimatedSecurityLockIcon(
+                isSecure = isHttps,
+                tint = if (isHttps) palette.success else palette.warning,
+                size = 18.dp,
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = host.ifBlank { "new tab" }.lowercase(),
@@ -86,6 +114,7 @@ fun SiteInfoSheet(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
+                    .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.05f, maxDragDp = 4f)
                     .clip(SereneShapes.Capsule)
                     .clickable(onClick = onDismiss)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -96,8 +125,8 @@ fun SiteInfoSheet(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SiteStatPill(label = "blocked", value = blockedCount.toString(), modifier = Modifier.weight(1f))
-            SiteStatPill(label = "hidden rules", value = userRuleCount.toString(), modifier = Modifier.weight(1f))
+            SiteStatPill(label = "blocked", count = blockedCount, modifier = Modifier.weight(1f))
+            SiteStatPill(label = "hidden rules", count = userRuleCount, modifier = Modifier.weight(1f))
         }
 
         if (recentBlocked.isNotEmpty()) {
@@ -106,24 +135,47 @@ fun SiteInfoSheet(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(palette.surfaceRow.copy(alpha = 0.55f))
+                    .clickable { showTrackerDetails = !showTrackerDetails }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                recentBlocked.take(5).forEach { ev ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     Text(
-                        text = "${ev.host} · ${ev.requestType}",
+                        text = if (showTrackerDetails) "hide tracker details" else "show tracker details (${recentBlocked.size})",
                         color = palette.textSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
                     )
+                    AnimatedDisclosureChevron(
+                        expanded = showTrackerDetails,
+                        tint = palette.textSecondary,
+                        size = 14.dp,
+                    )
+                }
+                if (showTrackerDetails) {
+                    recentBlocked.take(6).forEach { ev ->
+                        Text(
+                            text = "${ev.host} · ${ev.requestType}",
+                            color = palette.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
 
         SiteActionButton(
             text = if (isRelaxed) "restore protection for this site" else "site broken? pause protection",
-            onClick = onToggleRelaxation,
+            onClick = {
+                view.performSereneToggle(!isRelaxed)
+                onToggleRelaxation()
+            },
         )
 
         Row(
@@ -151,7 +203,7 @@ fun SiteInfoSheet(
 @Composable
 private fun SiteStatPill(
     label: String,
-    value: String,
+    count: Int,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSerenePalette.current
@@ -161,7 +213,14 @@ private fun SiteStatPill(
             .background(palette.surfaceRow.copy(alpha = 0.65f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(text = value, color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        SereneDigitCounter(
+            count = count,
+            color = palette.textPrimary,
+            style = androidx.compose.material3.MaterialTheme.typography.titleMedium.copy(
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+        )
         Text(text = label, color = palette.textSecondary, fontSize = 11.sp)
     }
 }
@@ -181,6 +240,7 @@ private fun SiteActionButton(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
+            .sereneTactileCapsule(shape = RoundedCornerShape(12.dp), pressScale = 1.03f, maxDragDp = 4f)
             .clip(RoundedCornerShape(12.dp))
             .background(palette.surfaceRow.copy(alpha = 0.72f))
             .clickable(onClick = onClick)

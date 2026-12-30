@@ -2,7 +2,6 @@ package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -34,6 +33,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,9 +49,11 @@ import dev.purpose.serenade.R
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
 
 private val ImageSheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -70,7 +72,8 @@ fun ImageContextMenu(
     onDownload: (String) -> Unit,
 ) {
     val palette = LocalSerenePalette.current
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
     var retainedUrl by remember { mutableStateOf(imageUrl) }
     var isRendered by remember { mutableStateOf(imageUrl != null) }
     val view = LocalView.current
@@ -81,21 +84,21 @@ fun ImageContextMenu(
 
     BackHandler(enabled = imageUrl != null) { onDismiss() }
 
-    LaunchedEffect(imageUrl, reducedMotion) {
+    LaunchedEffect(imageUrl, motionMode) {
         if (imageUrl != null) {
             retainedUrl = imageUrl
             isRendered = true
             dragOffsetY.snapTo(0f)
-            if (reducedMotion) {
-                progress.snapTo(1f)
-            } else {
-                progress.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 330f))
+            when (motionMode) {
+                SereneMotionMode.OFF -> progress.snapTo(1f)
+                SereneMotionMode.REDUCED -> progress.animateTo(1f, SereneMotion.modeAwareFade(motionMode))
+                SereneMotionMode.FULL -> progress.animateTo(1f, SereneMotion.SpatialSpring)
             }
         } else if (isRendered) {
-            if (reducedMotion) {
-                progress.snapTo(0f)
-            } else {
-                progress.animateTo(0f, spring(dampingRatio = 0.92f, stiffness = 420f))
+            when (motionMode) {
+                SereneMotionMode.OFF -> progress.snapTo(0f)
+                SereneMotionMode.REDUCED -> progress.animateTo(0f, SereneMotion.modeAwareFade(motionMode))
+                SereneMotionMode.FULL -> progress.animateTo(0f, SereneMotion.SettleSpring)
             }
             dragOffsetY.snapTo(0f)
             isRendered = false
@@ -139,11 +142,22 @@ fun ImageContextMenu(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
-                .graphicsLayer { translationY = sheetHeightPx * (1f - progress.value) + dragOffsetY.value }
+                                .graphicsLayer {
+                    if (reducedMotion) {
+                        alpha = progress.value.coerceIn(0f, 1f)
+                        translationY = dragOffsetY.value
+                    } else {
+                        val pv = progress.value.coerceIn(0f, 1f)
+                        val s = 0.94f + 0.06f * pv
+                        scaleX = s
+                        scaleY = s
+                        translationY = sheetHeightPx * (1f - pv) + dragOffsetY.value
+                    }
+                }
                 .pointerInput(sheetHeightPx) {
                     detectVerticalDragGestures(
                         onDragCancel = {
-                            scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 420f)) }
+                            scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
                         },
                         onDragEnd = {
                             val threshold = (sheetHeightPx * 0.28f).coerceAtLeast(72f)
@@ -151,7 +165,7 @@ fun ImageContextMenu(
                                 view.performSereneSegmentTick()
                                 onDismiss()
                             } else {
-                                scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 420f)) }
+                                scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
                             }
                         },
                         onVerticalDrag = { change, amount ->
@@ -200,13 +214,29 @@ fun ImageContextMenu(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val shareReveal = remember(activeUrl) { Animatable(if (motionMode != SereneMotionMode.FULL) 1f else 0f) }
+                val copyReveal = remember(activeUrl) { Animatable(if (motionMode != SereneMotionMode.FULL) 1f else 0f) }
+                val dlReveal = remember(activeUrl) { Animatable(if (motionMode != SereneMotionMode.FULL) 1f else 0f) }
+                LaunchedEffect(activeUrl, motionMode) {
+                    if (motionMode != SereneMotionMode.FULL) {
+                        shareReveal.snapTo(1f); copyReveal.snapTo(1f); dlReveal.snapTo(1f)
+                    } else {
+                        launch { shareReveal.animateTo(1f, SereneMotion.MorphSpring) }
+                        launch { delay(SereneMotion.staggerDelayMs(1).toLong()); copyReveal.animateTo(1f, SereneMotion.MorphSpring) }
+                        launch { delay(SereneMotion.staggerDelayMs(2).toLong()); dlReveal.animateTo(1f, SereneMotion.MorphSpring) }
+                    }
+                }
                 ImageActionTile(
                     icon = SerenadeIcons.Share,
                     label = stringResource(R.string.share),
                     fillColor = tileFill,
                     rimTop = tileRimTop,
                     rimBottom = tileRimBottom,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).graphicsLayer {
+                        val r = shareReveal.value
+                        alpha = r.coerceIn(0f, 1f)
+                        if (!reducedMotion) { translationY = (1f - r) * 14f; val s = 0.92f + 0.08f * r; scaleX = s; scaleY = s }
+                    },
                     onClick = {
                         onShare(activeUrl)
                         onDismiss()
@@ -218,7 +248,11 @@ fun ImageContextMenu(
                     fillColor = tileFill,
                     rimTop = tileRimTop,
                     rimBottom = tileRimBottom,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).graphicsLayer {
+                        val r = copyReveal.value
+                        alpha = r.coerceIn(0f, 1f)
+                        if (!reducedMotion) { translationY = (1f - r) * 14f; val s = 0.92f + 0.08f * r; scaleX = s; scaleY = s }
+                    },
                     onClick = {
                         onCopy(activeUrl)
                         onDismiss()
@@ -230,7 +264,11 @@ fun ImageContextMenu(
                     fillColor = tileFill,
                     rimTop = tileRimTop,
                     rimBottom = tileRimBottom,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).graphicsLayer {
+                        val r = dlReveal.value
+                        alpha = r.coerceIn(0f, 1f)
+                        if (!reducedMotion) { translationY = (1f - r) * 14f; val s = 0.92f + 0.08f * r; scaleX = s; scaleY = s }
+                    },
                     onClick = {
                         onDownload(activeUrl)
                         onDismiss()

@@ -4,6 +4,28 @@
   if (window[FLAG]) return;
 
   var ranges = [];
+  var activePulseEl = null;
+  var PULSE_STYLE_ID = '__serenade_find_pulse_style';
+
+  function motionMode() {
+    var m = window.__serenadeMotionMode;
+    if (m === 'off' || m === 'reduced' || m === 'full') return m;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return 'reduced';
+    }
+    return 'full';
+  }
+
+  function ensurePulseStyle() {
+    if (document.getElementById(PULSE_STYLE_ID)) return;
+    var st = document.createElement('style');
+    st.id = PULSE_STYLE_ID;
+    st.textContent =
+      '@keyframes __serenadeFindPulse{0%{transform:scale(1);filter:brightness(1);}40%{transform:scale(1.04);filter:brightness(1.18);}100%{transform:scale(1);filter:brightness(1);}}' +
+      '.__serenade-find-active{animation:__serenadeFindPulse 280ms cubic-bezier(0.20,0.96,0.30,1.00) 1;border-radius:4px;}' +
+      '@media (prefers-reduced-motion: reduce){.__serenade-find-active{animation:none;}}';
+    (document.head || document.documentElement).appendChild(st);
+  }
 
   function compile(q, regex, matchCase, wholeWord) {
     var src = regex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -77,11 +99,28 @@
     var r = ranges[i];
     if (!r) return false;
     try {
+      var mode = motionMode();
       var sel = window.getSelection();
       sel.removeAllRanges();
       sel.addRange(r);
       var el = r.startContainer.parentElement;
-      if (el) el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      if (activePulseEl) {
+        activePulseEl.classList.remove('__serenade-find-active');
+        activePulseEl = null;
+      }
+      if (el) {
+        el.scrollIntoView({
+          block: 'center',
+          inline: 'nearest',
+          behavior: mode === 'full' ? 'smooth' : 'auto',
+        });
+        if (mode === 'full') {
+          ensurePulseStyle();
+          void el.offsetWidth;
+          el.classList.add('__serenade-find-active');
+          activePulseEl = el;
+        }
+      }
       return true;
     } catch (e) {
       return false;
@@ -90,6 +129,10 @@
 
   function clear() {
     ranges = [];
+    if (activePulseEl) {
+      activePulseEl.classList.remove('__serenade-find-active');
+      activePulseEl = null;
+    }
     try { window.getSelection().removeAllRanges(); } catch (e) {}
     return true;
   }

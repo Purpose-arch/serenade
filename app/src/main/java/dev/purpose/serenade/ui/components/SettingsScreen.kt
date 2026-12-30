@@ -1,7 +1,14 @@
 package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -60,7 +67,9 @@ import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberMotionMode
 
 /**
  * Minimal iOS 15 Inset Grouped Settings:
@@ -69,6 +78,13 @@ import dev.purpose.serenade.design.theme.performSereneSegmentTick
  * - No unused liquid glass toggle.
  * - Clean, low-noise sections focused on essential actions.
  */
+private enum class SettingsCategory(val label: String) {
+    ALL("all"),
+    APPEARANCE("display"),
+    PRIVACY("privacy"),
+    FILTERS("filters"),
+}
+
 @Composable
 fun SettingsScreen(
     settings: BrowserSettings,
@@ -88,10 +104,21 @@ fun SettingsScreen(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
-    val listState = rememberLazyListState()
-    val showNavDivider by remember {
+    val motionMode = rememberMotionMode()
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.ALL) }
+    val allListState = rememberLazyListState()
+    val appearanceListState = rememberLazyListState()
+    val privacyListState = rememberLazyListState()
+    val filtersListState = rememberLazyListState()
+    val activeListState = when (selectedCategory) {
+        SettingsCategory.ALL -> allListState
+        SettingsCategory.APPEARANCE -> appearanceListState
+        SettingsCategory.PRIVACY -> privacyListState
+        SettingsCategory.FILTERS -> filtersListState
+    }
+    val showNavDivider by remember(activeListState) {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+            activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 8
         }
     }
     var customFilterUrl by remember { mutableStateOf("") }
@@ -173,17 +200,55 @@ fun SettingsScreen(
             )
         }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(if (showNavDivider) palette.surfaceGlass else groupedBg)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
+            SereneLiquidSegmentedControl(
+                items = SettingsCategory.entries.map { it to it.label },
+                selected = selectedCategory,
+                onSelect = { selectedCategory = it },
+            )
+        }
+
+        AnimatedContent(
+            targetState = selectedCategory,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                if (motionMode != SereneMotionMode.FULL) {
+                    fadeIn(SereneMotion.modeAwareFade(motionMode)) togetherWith
+                        fadeOut(SereneMotion.modeAwareFade(motionMode))
+                } else {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val enterX = if (forward) { { w: Int -> (w * 0.22f).toInt() } } else { { w: Int -> -(w * 0.22f).toInt() } }
+                    val exitX = if (forward) { { w: Int -> -(w * 0.22f).toInt() } } else { { w: Int -> (w * 0.22f).toInt() } }
+                    (slideInHorizontally(SereneMotion.SpatialOffsetSpring, enterX) +
+                        fadeIn(SereneMotion.SpatialSpring)) togetherWith
+                        (slideOutHorizontally(SereneMotion.SettleOffsetSpring, exitX) +
+                            fadeOut(SereneMotion.SettleSpring))
+                }
+            },
+            label = "settingsCategoryTransition",
+        ) { category ->
+            val categoryListState = when (category) {
+                SettingsCategory.ALL -> allListState
+                SettingsCategory.APPEARANCE -> appearanceListState
+                SettingsCategory.PRIVACY -> privacyListState
+                SettingsCategory.FILTERS -> filtersListState
+            }
+            LazyColumn(
+                state = categoryListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
             // 1. Appearance (strictly 2 themes + address bar position)
-            item {
+            if (category == SettingsCategory.ALL || category == SettingsCategory.APPEARANCE) item {
                 Column {
                     SereneSectionHeader("appearance")
-                    SereneInsetGroupCard {
+                    SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -225,15 +290,22 @@ fun SettingsScreen(
                                 onSelect = { pos -> onUpdateSettings { it.copy(addressBarPosition = pos) } },
                             )
                         }
+                        SereneInsetDivider()
+                        AnimationPresetPreviewRow(
+                            selectedPreset = settings.animationPreset,
+                            onSelectPreset = { preset ->
+                                onUpdateSettings { it.copy(animationPreset = preset) }
+                            },
+                        )
                     }
                 }
             }
 
             // 2. Privacy (minimal, essential only)
-            item {
+            if (category == SettingsCategory.ALL || category == SettingsCategory.PRIVACY) item {
                 Column {
                     SereneSectionHeader("privacy")
-                    SereneInsetGroupCard {
+                    SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(
                             title = "search suggestions",
                             trailing = {
@@ -270,10 +342,10 @@ fun SettingsScreen(
             }
 
             // 3. Adblock & Filter Lists
-            item {
+            if (category == SettingsCategory.ALL || category == SettingsCategory.FILTERS) item {
                 Column {
                     SereneSectionHeader("filters")
-                    SereneInsetGroupCard {
+                    SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(
                             title = "ad blocking",
                             trailing = {
@@ -370,11 +442,11 @@ fun SettingsScreen(
             }
 
             // 4. Userscripts (only if present)
-            if (userscripts.isNotEmpty()) {
+            if ((category == SettingsCategory.ALL || category == SettingsCategory.FILTERS) && userscripts.isNotEmpty()) {
                 item {
                     Column {
                         SereneSectionHeader("userscripts")
-                        SereneInsetGroupCard {
+                        SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                             userscripts.forEachIndexed { idx, script ->
                                 if (idx > 0) SereneInsetDivider()
                                 SereneInsetRow(
@@ -420,10 +492,10 @@ fun SettingsScreen(
             }
 
             // 5. About
-            item {
+            if (category == SettingsCategory.ALL) item {
                 Column {
                     SereneSectionHeader("about")
-                    SereneInsetGroupCard {
+                    SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(
                             title = stringResource(R.string.beta_updates),
                             trailing = {
@@ -473,7 +545,8 @@ fun SettingsScreen(
                 }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+                item { Spacer(Modifier.height(16.dp)) }
+            }
         }
     }
 }

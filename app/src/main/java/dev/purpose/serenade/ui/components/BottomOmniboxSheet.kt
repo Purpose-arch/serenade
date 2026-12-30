@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import android.content.ClipboardManager
@@ -63,9 +64,13 @@ import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneShapes
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Keyboard-anchored omnibox with smooth vertical glide, gentle scale settle, and
@@ -83,7 +88,8 @@ fun BottomOmniboxSheet(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
     val densityObj = LocalDensity.current
     val density = densityObj.density
     val context = LocalContext.current
@@ -92,6 +98,7 @@ fun BottomOmniboxSheet(
     val focusRequester = remember { FocusRequester() }
 
     val progress = remember { Animatable(0f) }
+    val cornerProgress = remember { Animatable(0f) }
     var isRendered by remember { mutableStateOf(visible) }
     var imeWasVisible by remember { mutableStateOf(false) }
 
@@ -149,11 +156,22 @@ fun BottomOmniboxSheet(
             }
             if (reducedMotion) {
                 progress.snapTo(1f)
+                cornerProgress.snapTo(1f)
             } else {
-                progress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = SereneMotion.SearchOpenSpring,
-                )
+                coroutineScope {
+                    launch {
+                        cornerProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = SereneMotion.MorphCornerSpring,
+                        )
+                    }
+                    launch {
+                        progress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = SereneMotion.SearchOpenSpring,
+                        )
+                    }
+                }
             }
         } else if (isRendered) {
             imeWasVisible = false
@@ -161,11 +179,22 @@ fun BottomOmniboxSheet(
             keyboardController?.hide()
             if (reducedMotion) {
                 progress.snapTo(0f)
+                cornerProgress.snapTo(0f)
             } else {
-                progress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = SereneMotion.SearchCloseSpring,
-                )
+                coroutineScope {
+                    launch {
+                        cornerProgress.animateTo(
+                            targetValue = 0f,
+                            animationSpec = SereneMotion.SettleSpring,
+                        )
+                    }
+                    launch {
+                        progress.animateTo(
+                            targetValue = 0f,
+                            animationSpec = SereneMotion.SearchCloseSpring,
+                        )
+                    }
+                }
             }
             isRendered = false
         }
@@ -195,11 +224,14 @@ fun BottomOmniboxSheet(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .graphicsLayer {
                     val inv = 1f - p
-                    translationY = inv * 52f * density
-                    val s = 0.965f + 0.035f * p
+                    val cp = cornerProgress.value.coerceIn(0f, 1f)
+                    translationY = if (reducedMotion) 0f else inv * 52f * density
+                    val s = if (reducedMotion) 1f else 0.965f + 0.035f * p
                     scaleX = s
                     scaleY = s
                     alpha = p.coerceIn(0f, 1f)
+                    shape = RoundedCornerShape((28f - 4f * cp).dp)
+                    clip = false
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -222,10 +254,30 @@ fun BottomOmniboxSheet(
                         .padding(vertical = 6.dp),
                     reverseLayout = true,
                 ) {
-                    items(suggestions, key = { it.url }) { item ->
+                    itemsIndexed(suggestions, key = { _, it -> it.url }) { index, item ->
+                        val itemReveal = remember(item.url) {
+                            Animatable(if (motionMode != SereneMotionMode.FULL) 1f else 0f)
+                        }
+                        LaunchedEffect(item.url, motionMode) {
+                            if (motionMode != SereneMotionMode.FULL) {
+                                itemReveal.snapTo(1f)
+                                return@LaunchedEffect
+                            }
+                            val stagger = SereneMotion.staggerDelayMs(index).toLong()
+                            if (stagger > 0L) delay(stagger)
+                            itemReveal.animateTo(1f, SereneMotion.MorphSpring)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateItem()
+                                .graphicsLayer {
+                                    val rv = itemReveal.value
+                                    alpha = rv.coerceIn(0f, 1f)
+                                    if (!reducedMotion) {
+                                        translationY = (1f - rv) * 10f * density
+                                    }
+                                }
                                 .clickable {
                                     view.performSereneSegmentTick()
                                     imeWasVisible = false

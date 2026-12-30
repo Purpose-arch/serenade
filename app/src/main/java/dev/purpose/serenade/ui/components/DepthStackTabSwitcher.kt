@@ -3,9 +3,6 @@ package dev.purpose.serenade.ui.components
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,9 +62,10 @@ import dev.purpose.serenade.design.theme.DockSpring
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneDockPhysics
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
 import dev.purpose.serenade.engine.BrowserTab
 import kotlinx.coroutines.launch
@@ -110,6 +108,28 @@ fun DepthStackTabSwitcher(
     val dragOffsetAnim = remember { Animatable(0f) }
     var lastHapticIdx by remember { mutableIntStateOf(initialIdx) }
     var draggingCardId by remember { mutableStateOf<String?>(null) }
+    var previousTabIds by remember { mutableStateOf(tabs.map { it.id }.toSet()) }
+    var closedTabIds by remember { mutableStateOf(emptySet<String>()) }
+    var restoredTabId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(tabs) {
+        val currentIds = tabs.map { it.id }.toSet()
+        val removed = previousTabIds - currentIds
+        val added = currentIds - previousTabIds
+        if (removed.isNotEmpty()) {
+            closedTabIds = closedTabIds + removed
+        }
+        val restored = added.firstOrNull { it in closedTabIds }
+        if (restored != null) {
+            restoredTabId = restored
+            closedTabIds = closedTabIds - restored
+            val restoredIdx = tabs.indexOfFirst { it.id == restored }
+            if (restoredIdx >= 0) {
+                scrollSpring.springTo(restoredIdx.toFloat(), SereneDockPhysics.StackSnapSpring)
+            }
+        }
+        previousTabIds = currentIds
+    }
 
     BackHandler(enabled = true) {
         onDismiss()
@@ -196,7 +216,14 @@ fun DepthStackTabSwitcher(
                         if (lockHorizontal == true && activeDragTabId != null) {
                             accX += drag.x
                             draggingCardId = activeDragTabId
-                            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { dragOffsetAnim.snapTo(accX) }
+                            val dampedX = if (abs(accX) > widthPx * 0.26f) {
+                                val sign = if (accX >= 0f) 1f else -1f
+                                val baseEdge = widthPx * 0.26f
+                                sign * (baseEdge + SereneDockPhysics.rubberBand(abs(accX) - baseEdge, widthPx * 0.55f))
+                            } else {
+                                accX
+                            }
+                            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { dragOffsetAnim.snapTo(dampedX) }
                             change.consume()
                         } else if (lockHorizontal == false) {
                             val maxIdx = (tabs.size - 1).coerceAtLeast(0).toFloat()
@@ -218,7 +245,7 @@ fun DepthStackTabSwitcher(
                                 scope.launch {
                                     dragOffsetAnim.animateTo(
                                         targetValue = targetX,
-                                        animationSpec = tween(if (fastDismiss) 190 else 250, easing = SereneMotion.EaseOutCubic),
+                                        animationSpec = SereneMotion.exitSpec(if (fastDismiss) 190 else 250),
                                     )
                                     onCloseTab(dragId)
                                     kotlinx.coroutines.delay(16L)
@@ -262,25 +289,38 @@ fun DepthStackTabSwitcher(
                 .padding(top = 48.dp, bottom = 104.dp, start = 22.dp, end = 22.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val reducedMotion = rememberPrefersReducedMotion()
+            val motionMode = rememberMotionMode()
+            val reducedMotion = motionMode.prefersReducedMotion
             tabs.forEachIndexed { index, tab ->
                 key(tab.id) {
                     val thumb = remember(tab.id, tab.url) { thumbnailProvider(tab.id) }
                     val cardInteraction = remember(tab.id) { MutableInteractionSource() }
+                    val isRestored = restoredTabId == tab.id
                     val cardReveal = remember(tab.id) { Animatable(if (reducedMotion) 1f else 0f) }
-                    LaunchedEffect(tab.id, reducedMotion) {
+                    val restoreSlideX = remember(tab.id) { Animatable(if (isRestored && !reducedMotion) -widthPx * 0.85f else 0f) }
+                    LaunchedEffect(tab.id, reducedMotion, isRestored) {
                         if (reducedMotion) {
                             cardReveal.snapTo(1f)
+                            restoreSlideX.snapTo(0f)
                             return@LaunchedEffect
                         }
-                        val reverseIdx = ((tabs.size - 1) - index).coerceIn(0, 4)
-                        if (reverseIdx > 0) {
-                            kotlinx.coroutines.delay(reverseIdx * 18L)
+                        if (isRestored) {
+                            launch {
+                                restoreSlideX.animateTo(0f, SereneMotion.SpatialSpring)
+                            }
+                        } else {
+                            val reverseIdx = ((tabs.size - 1) - index).coerceIn(0, 4)
+                            if (reverseIdx > 0) {
+                                kotlinx.coroutines.delay(reverseIdx * 18L)
+                            }
                         }
                         cardReveal.animateTo(
                             targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 320f),
+                            animationSpec = SereneMotion.SpatialSpring,
                         )
+                        if (isRestored) {
+                            restoredTabId = null
+                        }
                     }
                     val isInteractive by remember(index, tabs.size) {
                         derivedStateOf {
@@ -302,6 +342,10 @@ fun DepthStackTabSwitcher(
                                 val d = scrollSpring.value - index
                                 val rv = cardReveal.value
                                 val dealOffsetY = (1f - rv) * 44f * density
+                                if (!isDraggingThis && abs(restoreSlideX.value) > 0.5f) {
+                                    translationX = restoreSlideX.value
+                                    rotationZ = (restoreSlideX.value * 0.018f).coerceIn(-6f, 6f)
+                                }
                                 // Center pivot gives balanced 3D trapezoid foreshortening.
                                 // Focal card (d == 0) is perfectly flat straight-on (0°).
                                 // Cards behind/above (d > 0) recede up the archive rack with monotonic
@@ -584,7 +628,7 @@ fun DepthStackTabSwitcher(
                             view.performSereneSegmentTick()
                             scope.launch {
                                 plusSpin.snapTo(0f)
-                                plusSpin.animateTo(90f, spring(dampingRatio = 0.62f, stiffness = 420f))
+                                plusSpin.animateTo(90f, SereneMotion.TouchSpring)
                             }
                             onNewTab()
                         }),

@@ -1,13 +1,19 @@
 package dev.purpose.serenade.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -66,13 +72,16 @@ import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.AdaptiveColorUtils
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
+import dev.purpose.serenade.design.icons.AnimatedSecurityLockIcon
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.tanh
@@ -109,15 +118,23 @@ fun AdaptiveAddressBar(
     val palette = LocalSerenePalette.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
     val fallbackSurface = palette.background
-    val parsedColor = remember(sampledColorHex, darkeningActive, fallbackSurface) {
-        val raw = AdaptiveColorUtils.parseHexColor(sampledColorHex) ?: fallbackSurface
-        if (sampledColorHex.isBlank()) raw else AdaptiveColorUtils.applyDarkModeClamp(raw, darkeningActive)
+    var debouncedColorHex by remember { mutableStateOf(sampledColorHex) }
+    LaunchedEffect(sampledColorHex) {
+        if (sampledColorHex != debouncedColorHex) {
+            delay(SereneMotion.AdaptiveColorDebounceMs)
+            debouncedColorHex = sampledColorHex
+        }
+    }
+    val parsedColor = remember(debouncedColorHex, darkeningActive, fallbackSurface) {
+        val raw = AdaptiveColorUtils.parseHexColor(debouncedColorHex) ?: fallbackSurface
+        if (debouncedColorHex.isBlank()) raw else AdaptiveColorUtils.applyDarkModeClamp(raw, darkeningActive)
     }
     val animatedBg by animateColorAsState(
         targetValue = parsedColor,
-        animationSpec = SereneMotion.AdaptiveBarColorTween,
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.AdaptiveBarColorTween,
         label = "adaptiveBarBg",
     )
     val barColors = remember(animatedBg) { AdaptiveColorUtils.resolveBarColors(animatedBg) }
@@ -132,7 +149,7 @@ fun AdaptiveAddressBar(
         }
     }
 
-    val shimmerProgress = if (isLoading) {
+    val shimmerProgress = if (isLoading && motionMode == SereneMotionMode.FULL) {
         val shimmerTransition = rememberInfiniteTransition(label = "glassShimmer")
         shimmerTransition.animateFloat(
             initialValue = -0.5f,
@@ -227,7 +244,7 @@ fun AdaptiveAddressBar(
                             glowCenter = down.position
                             activeGlowJob?.cancel()
                             activeGlowJob = scope.launch {
-                                glowAlpha.animateTo(0.28f, spring(dampingRatio = 1f, stiffness = 680f))
+                                if (motionMode == SereneMotionMode.OFF) glowAlpha.snapTo(0.28f) else glowAlpha.animateTo(0.28f, SereneMotion.TouchSpring)
                             }
                             try {
                                 while (true) {
@@ -239,7 +256,7 @@ fun AdaptiveAddressBar(
                             } finally {
                                 activeGlowJob?.cancel()
                                 activeGlowJob = scope.launch {
-                                    glowAlpha.animateTo(0f, spring(dampingRatio = 1f, stiffness = 480f))
+                                    if (motionMode == SereneMotionMode.OFF) glowAlpha.snapTo(0f) else glowAlpha.animateTo(0f, SereneMotion.SettleSpring)
                                 }
                             }
                         }
@@ -320,17 +337,19 @@ fun AdaptiveAddressBar(
                             if (releaseX != 0f || dragOffsetX.value != 0f) {
                                 scope.launch {
                                     dragOffsetX.snapTo(releaseX)
-                                    if (fast && committed) {
-                                        dragOffsetX.animateTo(0f, tween(95, easing = SereneMotion.EaseOutCubic))
+                                    if (motionMode == SereneMotionMode.OFF) {
+                                        dragOffsetX.snapTo(0f)
+                                    } else if (fast && committed) {
+                                        dragOffsetX.animateTo(0f, SereneMotion.exitSpec(95))
                                     } else {
-                                        dragOffsetX.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
+                                        dragOffsetX.animateTo(0f, SereneMotion.SettleSpring)
                                     }
                                 }
                             }
                             if (releaseY != 0f || dragOffsetY.value != 0f) {
                                 scope.launch {
                                     dragOffsetY.snapTo(releaseY)
-                                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
+                                    if (motionMode == SereneMotionMode.OFF) dragOffsetY.snapTo(0f) else dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
                                 }
                             }
                         }
@@ -448,25 +467,50 @@ fun AdaptiveAddressBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    Icon(
-                        imageVector = when {
-                            isNewTab && isPrivate -> SerenadeIcons.PrivateTab
-                            isNewTab -> SerenadeIcons.Search
-                            isSecure -> SerenadeIcons.Lock
-                            else -> SerenadeIcons.LockOpen
-                        },
-                        contentDescription = null,
-                        tint = barColors.secondaryInk,
-                        modifier = Modifier.size(if (isNewTab) 15.dp else 13.dp),
-                    )
+                    if (isNewTab) {
+                        Icon(
+                            imageVector = if (isPrivate) SerenadeIcons.PrivateTab else SerenadeIcons.Search,
+                            contentDescription = null,
+                            tint = barColors.secondaryInk,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    } else {
+                        AnimatedSecurityLockIcon(
+                            isSecure = isSecure,
+                            tint = barColors.secondaryInk,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
                     Spacer(Modifier.width(if (isNewTab) 8.dp else 6.dp))
-                    Text(
-                        text = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase(),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (isNewTab) barColors.secondaryInk else barColors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val displayText = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase()
+                    AnimatedContent(
+                        targetState = displayText,
+                        transitionSpec = {
+                            when (motionMode) {
+                                SereneMotionMode.OFF -> fadeIn(snap()) togetherWith fadeOut(snap())
+                                SereneMotionMode.REDUCED -> fadeIn(SereneMotion.modeAwareFade(motionMode)) togetherWith
+                                    fadeOut(SereneMotion.modeAwareFade(motionMode))
+                                SereneMotionMode.FULL -> {
+                                    val slidePx = with(density) { 4.dp.roundToPx() }
+                                    (fadeIn(SereneMotion.modeAwareFade(motionMode, 190)) +
+                                        slideInVertically(SereneMotion.SearchOpenOffsetSpring) { slidePx })
+                                        .togetherWith(
+                                            fadeOut(SereneMotion.modeAwareFade(motionMode, 130)) +
+                                                slideOutVertically(SereneMotion.SearchCloseOffsetSpring) { -slidePx },
+                                        )
+                                }
+                            }
+                        },
+                        label = "addressDomainTransition",
+                    ) { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isNewTab) barColors.secondaryInk else barColors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 

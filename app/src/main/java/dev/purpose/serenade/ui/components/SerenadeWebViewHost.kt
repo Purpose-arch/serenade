@@ -46,9 +46,13 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
+import androidx.compose.ui.graphics.toArgb
 import dev.purpose.serenade.engine.BrowserTab
 import dev.purpose.serenade.engine.EngineBootstrap
 import dev.purpose.serenade.engine.HardenedWebSettings
@@ -74,6 +78,7 @@ fun SerenadeWebViewHost(
     val hostView = LocalView.current
     val palette = LocalSerenePalette.current
     val density = LocalDensity.current
+    val motionMode = rememberMotionMode()
     val effectiveDarkening = activeTab.darkModeOverride ?: darkeningActive
     var pullFraction by remember(activeTab.id) { mutableFloatStateOf(0f) }
     var isPullReloading by remember(activeTab.id) { mutableStateOf(false) }
@@ -87,13 +92,13 @@ fun SerenadeWebViewHost(
     val smoothPull by animateFloatAsState(
         targetValue = effectivePull,
         animationSpec = if (pullFraction > 0.01f && !isPullReloading) {
-            spring(dampingRatio = 0.92f, stiffness = 680f)
+            SereneMotion.TouchSpring
         } else {
-            spring(dampingRatio = 0.72f, stiffness = 320f)
+            SereneMotion.SettleSpring
         },
         label = "pullToReload",
     )
-    val spinAngle = if (isPullReloading) {
+    val spinAngle = if (isPullReloading && motionMode == SereneMotionMode.FULL) {
         val inf = rememberInfiniteTransition(label = "pullSpin")
         inf.animateFloat(
             initialValue = 0f,
@@ -156,6 +161,24 @@ fun SerenadeWebViewHost(
                                     val playing = obj.optBoolean("playing", false)
                                     webView.post {
                                         viewModel.onAudioPlayingChanged(activeTab.id, playing)
+                                    }
+                                }
+                                "pip_state" -> {
+                                    val act = activity
+                                    if (act != null) {
+                                        val w = obj.optInt("width", 16)
+                                        val h = obj.optInt("height", 9)
+                                        val playing = obj.optBoolean("playing", true)
+                                        val rate = obj.optDouble("rate", 1.0).toFloat()
+                                        webView.post {
+                                            dev.purpose.serenade.media.pip.PipController.updateFromJs(
+                                                activity = act,
+                                                width = w,
+                                                height = h,
+                                                isPlaying = playing,
+                                                rate = rate,
+                                            )
+                                        }
                                     }
                                 }
                                 "element_rule_add" -> {
@@ -347,6 +370,7 @@ fun SerenadeWebViewHost(
                         viewModel.webViewPool.attachToActivity(activeTab.id, activity)
                     }
                     (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.setBackgroundColor(palette.background.toArgb())
                     wv.layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -447,9 +471,11 @@ private fun installCoreDocumentStartScripts(
     val unpicker = EngineBootstrap.loadJsAsset(context, "unpicker.js")
     val findScan = EngineBootstrap.loadJsAsset(context, "find_scan.js")
     val bgPlayback = EngineBootstrap.loadJsAsset(context, "background_playback.js")
+    val floatingAnchor = EngineBootstrap.loadJsAsset(context, "floating_anchor.js")
     val combined = buildString(
         shield.length + color.length + spa.length + blob.length + pip.length +
-            picker.length + fsGuard.length + unpicker.length + findScan.length + bgPlayback.length + 72,
+            picker.length + fsGuard.length + unpicker.length + findScan.length +
+            bgPlayback.length + floatingAnchor.length + 88,
     ) {
         if (shield.isNotBlank()) { append(shield); append('\n') }
         if (color.isNotBlank()) { append(color); append('\n') }
@@ -461,6 +487,7 @@ private fun installCoreDocumentStartScripts(
         if (unpicker.isNotBlank()) { append(unpicker); append('\n') }
         if (findScan.isNotBlank()) { append(findScan); append('\n') }
         if (bgPlayback.isNotBlank()) { append(bgPlayback); append('\n') }
+        if (floatingAnchor.isNotBlank()) { append(floatingAnchor); append('\n') }
     }
     if (combined.isBlank()) return false
     return runCatching {

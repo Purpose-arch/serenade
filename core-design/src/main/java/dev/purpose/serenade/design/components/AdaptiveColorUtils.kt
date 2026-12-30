@@ -1,7 +1,18 @@
 package dev.purpose.serenade.design.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import dev.purpose.serenade.design.theme.MotionArchetype
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
+import kotlinx.coroutines.delay
 import kotlin.math.pow
 
 /**
@@ -82,4 +93,40 @@ object AdaptiveColorUtils {
             )
         }
     }
+}
+
+/**
+ * Debounced (`120 ms`) `Ambient` crossfade for adaptive theme colors sampled by
+ * `dominant_color.js`, preventing flicker across fast page redirects (TODO.md §3).
+ */
+@Composable
+fun rememberAnimatedAdaptiveBarColors(
+    rawSample: Color,
+    darkeningActive: Boolean,
+    debounceMs: Long = SereneMotion.AdaptiveColorDebounceMs,
+): AdaptiveColorUtils.AdaptiveBarColors {
+    val mode = rememberMotionMode()
+    var settledSample by remember { mutableStateOf(rawSample) }
+
+    LaunchedEffect(rawSample, debounceMs) {
+        if (rawSample == settledSample) return@LaunchedEffect
+        delay(debounceMs)
+        settledSample = rawSample
+    }
+
+    val clamped = remember(settledSample, darkeningActive) {
+        AdaptiveColorUtils.applyDarkModeClamp(settledSample, darkeningActive)
+    }
+    val target = remember(clamped) { AdaptiveColorUtils.resolveBarColors(clamped) }
+    val spec = SereneMotion.modeAwareFade<Color>(mode, MotionArchetype.AMBIENT.cssDurationMs)
+
+    return AdaptiveColorUtils.AdaptiveBarColors(
+        background = animateColorAsState(target.background, spec, label = "adaptiveBg").value,
+        ink = animateColorAsState(target.ink, spec, label = "adaptiveInk").value,
+        secondaryInk = animateColorAsState(target.secondaryInk, spec, label = "adaptiveSecInk").value,
+        capsuleFill = animateColorAsState(target.capsuleFill, spec, label = "adaptiveCapsuleFill").value,
+        capsuleRimTop = animateColorAsState(target.capsuleRimTop, spec, label = "adaptiveRimTop").value,
+        capsuleRimBottom = animateColorAsState(target.capsuleRimBottom, spec, label = "adaptiveRimBottom").value,
+        lightStatusBarIcons = target.lightStatusBarIcons,
+    )
 }

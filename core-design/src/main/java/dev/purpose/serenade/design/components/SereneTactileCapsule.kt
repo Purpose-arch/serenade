@@ -55,9 +55,9 @@ private fun readReducedMotionSetting(context: Context): Boolean {
     }
 }
 
-private val PressSpatialSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 560f)
-private val ReleaseSpatialSpring = spring<Float>(dampingRatio = 0.64f, stiffness = 310f)
-private val EffectsFastSpring = spring<Float>(dampingRatio = 1.0f, stiffness = 680f)
+private val PressSpatialSpring get() = dev.purpose.serenade.design.theme.SereneMotion.TouchSpring
+private val ReleaseSpatialSpring get() = dev.purpose.serenade.design.theme.SereneMotion.SettleSpring
+private val EffectsFastSpring get() = dev.purpose.serenade.design.theme.SereneMotion.TouchSpring
 
 internal data class TactileCapsuleTransform(
     val translationX: Float,

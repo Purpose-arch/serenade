@@ -3,8 +3,7 @@ package dev.purpose.serenade.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -53,8 +52,10 @@ import dev.purpose.serenade.R
 import dev.purpose.serenade.design.components.SereneGlassPrimaryButton
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.engine.PendingJsDialog
 import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError
@@ -72,15 +73,16 @@ private fun DialogActionButton(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val labelScale by animateFloatAsState(
         targetValue = if (pressed && !reducedMotion) 1.09f else 1f,
-        animationSpec = if (pressed) {
-            spring(dampingRatio = 0.72f, stiffness = 560f)
-        } else {
-            spring(dampingRatio = 0.64f, stiffness = 320f)
+        animationSpec = when {
+            motionMode == SereneMotionMode.OFF -> snap()
+            pressed -> SereneMotion.TouchSpring
+            else -> SereneMotion.SettleSpring
         },
         label = "dialogBtnScale",
     )
@@ -238,7 +240,7 @@ fun BrowserDialogsHost(
     onClearExternalApp: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
     var retainedPermission by remember { mutableStateOf(permission) }
     var retainedJs by remember { mutableStateOf(jsDialog) }
     var retainedSsl by remember { mutableStateOf(sslError) }
@@ -249,21 +251,23 @@ fun BrowserDialogsHost(
     LaunchedEffect(sslError) { if (sslError != null) retainedSsl = sslError }
     LaunchedEffect(externalApp) { if (externalApp != null) retainedExternalApp = externalApp }
 
-    val cardEnter = if (reducedMotion) {
-        fadeIn(tween(100))
-    } else {
-        scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f))
+    val enterFade = fadeIn(SereneMotion.modeAwareFade(motionMode, 180))
+    val exitFade = fadeOut(SereneMotion.modeAwareFade(motionMode, 130))
+    val cardEnter = when (motionMode) {
+        SereneMotionMode.OFF -> fadeIn(snap())
+        SereneMotionMode.REDUCED -> enterFade
+        SereneMotionMode.FULL -> scaleIn(initialScale = 0.94f, animationSpec = SereneMotion.MorphSpring) + enterFade
     }
-    val cardExit = if (reducedMotion) {
-        fadeOut(tween(80))
-    } else {
-        scaleOut(targetScale = 0.96f, animationSpec = tween(140))
+    val cardExit = when (motionMode) {
+        SereneMotionMode.OFF -> fadeOut(snap())
+        SereneMotionMode.REDUCED -> exitFade
+        SereneMotionMode.FULL -> scaleOut(targetScale = 0.96f, animationSpec = SereneMotion.SettleSpring) + exitFade
     }
 
     AnimatedVisibility(
         visible = permission != null,
-        enter = fadeIn(tween(160)),
-        exit = fadeOut(tween(140)),
+        enter = enterFade,
+        exit = exitFade,
     ) {
         val active = retainedPermission ?: return@AnimatedVisibility
         MonochromeDialogFrame(
@@ -289,8 +293,8 @@ fun BrowserDialogsHost(
 
     AnimatedVisibility(
         visible = jsDialog != null,
-        enter = fadeIn(tween(160)),
-        exit = fadeOut(tween(140)),
+        enter = enterFade,
+        exit = exitFade,
     ) {
         val active = retainedJs ?: return@AnimatedVisibility
         var promptText by remember(active) {
@@ -357,8 +361,8 @@ fun BrowserDialogsHost(
 
     AnimatedVisibility(
         visible = sslError != null,
-        enter = fadeIn(tween(160)),
-        exit = fadeOut(tween(140)),
+        enter = enterFade,
+        exit = exitFade,
     ) {
         val active = retainedSsl ?: return@AnimatedVisibility
         MonochromeDialogFrame(
@@ -384,8 +388,8 @@ fun BrowserDialogsHost(
 
     AnimatedVisibility(
         visible = externalApp != null,
-        enter = fadeIn(tween(160)),
-        exit = fadeOut(tween(140)),
+        enter = enterFade,
+        exit = exitFade,
     ) {
         val active = retainedExternalApp ?: return@AnimatedVisibility
         MonochromeDialogFrame(

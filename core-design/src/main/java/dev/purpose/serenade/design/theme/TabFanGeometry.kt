@@ -7,7 +7,7 @@ import kotlin.math.max
 /**
  * Pure fan-stack geometry for DepthStackTabSwitcher cards,
  * inspired by Safari card stack curves with smooth perspective scaling,
- * tilt angle, vertical spacing, and alpha fade.
+ * tilt angle, vertical spacing, rubber-band edge overscroll, and alpha fade.
  */
 data class TabCardTransform(
     val translationY: Float,
@@ -21,6 +21,16 @@ object TabFanGeometry {
     private const val MIN_SCALE = 0.72f
     private const val MAX_ROTATION_X_DEG = 18f
     private const val CARD_SPACING_FACTOR = 0.19f
+    private const val EDGE_OVERSCROLL_LIMIT = 0.42f
+
+    fun applyEdgeRubberBand(rawScrollIndex: Float, lastIndex: Int): Float {
+        val maxIdx = lastIndex.coerceAtLeast(0).toFloat()
+        return when {
+            rawScrollIndex < 0f -> SereneDockPhysics.rubberBand(rawScrollIndex, EDGE_OVERSCROLL_LIMIT)
+            rawScrollIndex > maxIdx -> maxIdx + SereneDockPhysics.rubberBand(rawScrollIndex - maxIdx, EDGE_OVERSCROLL_LIMIT)
+            else -> rawScrollIndex
+        }
+    }
 
     fun transformForCard(
         index: Int,
@@ -56,7 +66,7 @@ object TabFanGeometry {
 
     fun snapIndex(currentIndex: Float, velocityCardsPerSec: Float, tabCount: Int): Int {
         if (tabCount <= 0) return 0
-        val projected = currentIndex + velocityCardsPerSec * 0.12f
+        val projected = currentIndex + velocityCardsPerSec * SereneDockPhysics.FlingProjectionSec
         return kotlin.math.round(projected).toInt().coerceIn(0, tabCount - 1)
     }
 }

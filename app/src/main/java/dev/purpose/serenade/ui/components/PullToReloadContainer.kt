@@ -5,20 +5,19 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.webkit.WebView
 import android.widget.FrameLayout
+import dev.purpose.serenade.design.theme.SereneDockPhysics
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
-import kotlin.math.tanh
 
 /**
  * Universal, scroll-friendly pull-to-reload container for WebView:
  * - Only arms when the touch STARTS in the upper half of the screen AND strictly at the top
  *   (`scrollY <= 0` and `!canScrollVertically(-1)`).
- * - Cooperates with the page's universal JS scroll/overlay guard (`SerenadePageBridge` `ptr_state`)
- *   so inner scrollable lists, modals, dropdowns, zoomed pages, text selections, editable fields,
- *   and `overscroll-behavior-y: contain/none` never falsely trigger reload.
- * - Balanced, natural resistance with immediate disarm on upward/horizontal/multi-touch gestures.
+ * - Uses shared `SereneDockPhysics.rubberBand()` (0.55f resistance) across all overdrags.
+ * - Fires `onThresholdCrossed()` once with ±12% hysteresis (`0.68f` vs `0.68f * 0.88f`).
+ * - Cooperates with the page's universal JS scroll/overlay guard (`SerenadePageBridge` `ptr_state`).
  */
 class PullToReloadContainer(
     context: Context,
@@ -58,8 +57,6 @@ class PullToReloadContainer(
                 crossedThreshold = false
                 currentFraction = 0f
                 sawWebViewScroll = false
-                // Default allow on fresh touch so pages without JS still work; JS touchstart updates
-                // this synchronously before the finger clears armDeadZonePx.
                 getOrCreatePageFlag(webView).set(true)
                 canPull = ev.pointerCount == 1 && isInUpperHalf(ev.y) && isStrictlyAtTop()
                 return false
@@ -82,7 +79,6 @@ class PullToReloadContainer(
                 }
                 val dx = ev.x - startX
                 val dy = ev.y - startY
-                // Any upward scroll or horizontal gesture permanently disarms pull for this touch.
                 if (dy < -touchSlop * 0.5f || (abs(dx) > touchSlop * 1.1f && abs(dx) >= abs(dy) * 0.85f)) {
                     canPull = false
                     return false
@@ -113,14 +109,14 @@ class PullToReloadContainer(
             }
             MotionEvent.ACTION_MOVE -> {
                 val dy = (event.y - pullAnchorY).coerceAtLeast(0f)
-                val eased = tanh((dy / (maxPullPx * 1.15f)).toDouble()).toFloat()
-                currentFraction = eased.coerceIn(0f, 1.05f)
+                val banded = SereneDockPhysics.rubberBand(dy, maxPullPx)
+                currentFraction = (banded / maxPullPx).coerceIn(0f, 1.05f)
                 onPullFractionChanged(currentFraction)
 
                 if (currentFraction >= TRIGGER_THRESHOLD_FRACTION && !crossedThreshold) {
                     crossedThreshold = true
                     onThresholdCrossed()
-                } else if (currentFraction < TRIGGER_THRESHOLD_FRACTION * 0.86f && crossedThreshold) {
+                } else if (currentFraction < TRIGGER_THRESHOLD_FRACTION * (1f - HYSTERESIS_RATIO) && crossedThreshold) {
                     crossedThreshold = false
                 }
                 return true
@@ -151,6 +147,7 @@ class PullToReloadContainer(
 
     companion object {
         const val TRIGGER_THRESHOLD_FRACTION = 0.68f
+        private const val HYSTERESIS_RATIO = 0.12f
         private const val UPPER_HALF_FRACTION = 0.50f
 
         private val pageAllowMap: MutableMap<WebView, AtomicBoolean> =

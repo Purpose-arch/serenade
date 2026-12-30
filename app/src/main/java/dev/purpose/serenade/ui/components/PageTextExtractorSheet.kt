@@ -3,9 +3,9 @@ package dev.purpose.serenade.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -63,11 +63,14 @@ import dev.purpose.serenade.design.components.SereneIosNavBar
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import androidx.compose.runtime.LaunchedEffect
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
+import kotlinx.coroutines.delay
 
 data class ExtractedTextBlock(
     val id: Int,
@@ -89,7 +92,8 @@ fun PageTextExtractorSheet(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
     val groupedBg = if (palette.isDark) palette.background else Color(0xFFF2F2F7)
     val cardBg = if (palette.isDark) Color(0xFF1A1A1F) else Color(0xFFFFFFFF)
     val listState = rememberLazyListState()
@@ -258,7 +262,19 @@ fun PageTextExtractorSheet(
                         ),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(filteredBlocks, key = { _, b -> b.id }) { _, block ->
+                        itemsIndexed(filteredBlocks, key = { _, b -> b.id }) { index, block ->
+                            val blockReveal = remember(block.id) {
+                                Animatable(if (motionMode != SereneMotionMode.FULL) 1f else 0f)
+                            }
+                            LaunchedEffect(block.id, motionMode) {
+                                if (motionMode != SereneMotionMode.FULL) {
+                                    blockReveal.snapTo(1f)
+                                    return@LaunchedEffect
+                                }
+                                val stagger = SereneMotion.staggerDelayMs(index).toLong()
+                                if (stagger > 0L) delay(stagger)
+                                blockReveal.animateTo(1f, SereneMotion.MorphSpring)
+                            }
                             val isSelected = block.id in selectedIds
                             val borderColor by animateColorAsState(
                                 targetValue = if (isSelected) {
@@ -266,7 +282,7 @@ fun PageTextExtractorSheet(
                                 } else {
                                     if (palette.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
                                 },
-                                animationSpec = tween(160),
+                                animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
                                 label = "blockBorder",
                             )
                             val fillColor by animateColorAsState(
@@ -275,13 +291,21 @@ fun PageTextExtractorSheet(
                                 } else {
                                     cardBg
                                 },
-                                animationSpec = tween(160),
+                                animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
                                 label = "blockFill",
                             )
 
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem()
+                                    .graphicsLayer {
+                                        val rv = blockReveal.value
+                                        alpha = rv.coerceIn(0f, 1f)
+                                        if (!reducedMotion) {
+                                            translationY = (1f - rv) * 14f
+                                        }
+                                    }
                                     .clip(BlockCardShape)
                                     .background(fillColor, BlockCardShape)
                                     .border(
@@ -307,7 +331,7 @@ fun PageTextExtractorSheet(
                             ) {
                                 val checkScale by animateFloatAsState(
                                     targetValue = if (isSelected) 1f else 0.88f,
-                                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                                    animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.TouchSpring,
                                     label = "checkScale",
                                 )
                                 Box(
@@ -370,7 +394,7 @@ fun PageTextExtractorSheet(
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             enter = if (reducedMotion) {
-                fadeIn(tween(100))
+                fadeIn(SereneMotion.modeAwareFade(motionMode))
             } else {
                 fadeIn(SereneMotion.SearchOpenSpring) +
                     slideInVertically(
@@ -379,7 +403,7 @@ fun PageTextExtractorSheet(
                     )
             },
             exit = if (reducedMotion) {
-                fadeOut(tween(80))
+                fadeOut(SereneMotion.modeAwareFade(motionMode))
             } else {
                 fadeOut(SereneMotion.SearchCloseSpring) +
                     slideOutVertically(

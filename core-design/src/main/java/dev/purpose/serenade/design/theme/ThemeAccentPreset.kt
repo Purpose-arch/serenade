@@ -1,5 +1,10 @@
 package dev.purpose.serenade.design.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.ui.graphics.Color
+
 /**
  * Minimalist accent color presets selectable from SettingsScreen.
  * Each preset exposes ARGB values so core-design stays lightweight and UI-independent.
@@ -54,8 +59,24 @@ enum class ThemeAccentPreset(
     ),
     ;
 
+    fun primaryColor(isDark: Boolean): Color = Color(if (isDark) darkPrimaryArgb else lightPrimaryArgb)
+
+    fun surfaceTintColor(isDark: Boolean): Color = Color(if (isDark) darkSurfaceTintArgb else lightSurfaceTintArgb)
+
     companion object {
         fun fromId(id: String?): ThemeAccentPreset =
             entries.firstOrNull { it.id == id } ?: DYNAMIC
     }
 }
+
+/** Smooth `Ambient` crossfade for theme/accent color transitions respecting `SereneMotionMode`. */
+@Composable
+fun rememberAnimatedThemeColor(
+    targetColor: Color,
+    mode: SereneMotionMode = rememberMotionMode(),
+    label: String = "theme_color_crossfade",
+): State<Color> = animateColorAsState(
+    targetValue = targetColor,
+    animationSpec = SereneMotion.modeAwareFade(mode, MotionArchetype.AMBIENT.cssDurationMs),
+    label = label,
+)

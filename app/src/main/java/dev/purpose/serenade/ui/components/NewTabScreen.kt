@@ -1,7 +1,6 @@
 package dev.purpose.serenade.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -30,15 +29,17 @@ import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.data.db.BookmarkEntity
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.delay
 
 /**
  * Pure New Tab page content (`serenade://newtab`):
- * - Uses the exact same shared AdaptiveAddressBar and inset container as every webpage.
- * - Strictly favorites grid only, with a calm staggered spring reveal on entry.
+ * - Uses unified `staggerDelayMs` (24ms step, max 6 items) and `Morph` spring reveal.
+ * - Degrades cleanly across `FULL` / `REDUCED` / `OFF`.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -52,7 +53,7 @@ fun NewTabScreen(
     val palette = LocalSerenePalette.current
     val view = LocalView.current
     val density = LocalDensity.current.density
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
 
     Box(
         modifier = modifier
@@ -77,33 +78,36 @@ fun NewTabScreen(
                         val source = item.host.removePrefix("www.").ifBlank { item.title }
                         source.firstOrNull()?.uppercase() ?: "•"
                     }
-                    val reveal = remember(item.url) { Animatable(if (reducedMotion) 1f else 0f) }
-                    LaunchedEffect(item.url, reducedMotion) {
-                        if (reducedMotion) {
+                    val reveal = remember(item.url) {
+                        Animatable(if (motionMode == SereneMotionMode.FULL) 0f else 1f)
+                    }
+                    LaunchedEffect(item.url, motionMode) {
+                        if (motionMode != SereneMotionMode.FULL) {
                             reveal.snapTo(1f)
                         } else {
-                            val stagger = (index.coerceAtMost(11)) * 24L
+                            val stagger = SereneMotion.staggerDelayMs(index).toLong()
                             if (stagger > 0L) delay(stagger)
                             reveal.animateTo(
                                 targetValue = 1f,
-                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
+                                animationSpec = SereneMotion.MorphSpring,
                             )
                         }
                     }
                     Box(
                         modifier = Modifier
                             .aspectRatio(1f)
+                            .animateItem()
                             .graphicsLayer {
                                 val r = reveal.value
-                                val s = 0.84f + 0.16f * r
+                                val s = 0.88f + 0.12f * r
                                 scaleX = s
                                 scaleY = s
-                                translationY = (1f - r) * 18f * density
+                                translationY = (1f - r) * 16f * density
                                 alpha = r.coerceIn(0f, 1f)
                             }
                             .sereneTactileCapsule(
                                 shape = RoundedCornerShape(16.dp),
-                                pressScale = 1.08f,
+                                pressScale = 1.06f,
                                 maxDragDp = 10f,
                             )
                             .sereneGlass(

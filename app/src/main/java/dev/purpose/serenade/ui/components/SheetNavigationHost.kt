@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,21 +26,22 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import dev.purpose.serenade.design.theme.MotionArchetype
+import dev.purpose.serenade.design.theme.SereneDockPhysics
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
+import dev.purpose.serenade.design.theme.animateRetargetable
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.ui.ActiveOverlay
 import kotlinx.coroutines.launch
 
 /**
  * Authentic iOS push/pop side-slide navigation host for full-screen sheets
  * (Settings, Flags, Bookmarks, History, Downloads, Archive).
- *
- * - Full-width 100% slide on enter, exact inverse on exit.
- * - Explicit Z-ordering (`targetContentZIndex`) so pushing slides over the old sheet
- *   and popping reveals the previous sheet underneath.
- * - Interactive left-edge swipe back synced live with [sheetParallax] / [archiveParallax].
- * - Crisp left-edge drop shadow separating the active sheet from the dimmed screen behind.
+ * Synced to `MotionArchetype.SPATIAL` / `SETTLE` with velocity-handoff edge swipe.
  */
 @Composable
 fun SheetNavigationHost(
@@ -54,13 +54,16 @@ fun SheetNavigationHost(
     content: @Composable (ActiveOverlay) -> Unit,
 ) {
     val density = LocalDensity.current
+    val motionMode = if (reducedMotion) SereneMotionMode.REDUCED else rememberMotionMode()
+
     AnimatedContent(
         targetState = sheetOverlay,
         transitionSpec = {
             val isPush = (initialState == null && targetState != null) ||
                 (initialState == ActiveOverlay.SETTINGS && targetState == ActiveOverlay.FLAGS)
-            val spec = if (reducedMotion) {
-                fadeIn(tween(100)) togetherWith fadeOut(tween(80))
+            val spec = if (motionMode != SereneMotionMode.FULL) {
+                fadeIn(SereneMotion.modeAwareFade(motionMode)) togetherWith
+                    fadeOut(SereneMotion.modeAwareFade(motionMode))
             } else if (isPush) {
                 (slideInHorizontally(
                     animationSpec = SereneMotion.IosSheetEnterSpring,
@@ -69,7 +72,7 @@ fun SheetNavigationHost(
                     slideOutHorizontally(
                         animationSpec = SereneMotion.IosSheetExitSpring,
                         targetOffsetX = { -(it * 0.28f).toInt() },
-                    ) + fadeOut(animationSpec = tween(260, easing = SereneMotion.EaseOutCubic), targetAlpha = 0.78f)
+                    ) + fadeOut(animationSpec = tween(220, easing = SereneMotion.EaseOutCubic), targetAlpha = 0.78f)
                     )).apply {
                     targetContentZIndex = 1f
                 }
@@ -77,7 +80,7 @@ fun SheetNavigationHost(
                 ((slideInHorizontally(
                     animationSpec = SereneMotion.IosSheetEnterSpring,
                     initialOffsetX = { -(it * 0.28f).toInt() },
-                ) + fadeIn(animationSpec = tween(260, easing = SereneMotion.EaseOutCubic), initialAlpha = 0.78f)) togetherWith
+                ) + fadeIn(animationSpec = tween(220, easing = SereneMotion.EaseOutCubic), initialAlpha = 0.78f)) togetherWith
                     slideOutHorizontally(
                         animationSpec = SereneMotion.IosSheetExitSpring,
                         targetOffsetX = { it },
@@ -97,8 +100,9 @@ fun SheetNavigationHost(
         }
         val parallaxAnim = if (overlay == ActiveOverlay.ARCHIVE) archiveParallax else sheetParallax
         val scopeSwipe = rememberCoroutineScope()
-        val edgeWidthPx = with(density) { 28.dp.toPx() }
+        val edgeWidthPx = with(density) { SereneMotion.EdgeSwipeZoneDp.dp.toPx() }
         val dragX = remember(overlay) { Animatable(0f) }
+        val velocityTracker = remember(overlay) { VelocityTracker() }
 
         Box(
             modifier = Modifier
@@ -106,57 +110,76 @@ fun SheetNavigationHost(
                 .pointerInput(overlay, screenWidthPx) {
                     var startedAtEdge = false
                     detectHorizontalDragGestures(
-                        onDragStart = { start -> startedAtEdge = start.x <= edgeWidthPx },
+                        onDragStart = { start ->
+                            startedAtEdge = start.x <= edgeWidthPx
+                            velocityTracker.resetTracking()
+                        },
                         onDragCancel = {
                             if (!startedAtEdge) return@detectHorizontalDragGestures
                             startedAtEdge = false
                             scopeSwipe.launch {
-                                dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                                dragX.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
                             }
                             if (overlay != ActiveOverlay.FLAGS) {
                                 scopeSwipe.launch {
-                                    parallaxAnim.animateTo(1f, SereneMotion.IosSheetParallaxPushSpring)
+                                    parallaxAnim.animateRetargetable(1f, MotionArchetype.SPATIAL, motionMode)
                                 }
                             }
                         },
                         onDragEnd = {
                             if (!startedAtEdge) return@detectHorizontalDragGestures
                             startedAtEdge = false
-                            if (dragX.value / screenWidthPx > 0.28f) {
+                            val vx = velocityTracker.calculateVelocity().x
+                            val projected = dragX.value + vx * SereneDockPhysics.FlingProjectionSec
+                            if (projected / screenWidthPx > 0.28f) {
                                 scopeSwipe.launch {
-                                    dragX.animateTo(screenWidthPx, spring(dampingRatio = 0.94f, stiffness = 460f))
+                                    dragX.animateRetargetable(
+                                        targetValue = screenWidthPx,
+                                        archetype = MotionArchetype.SETTLE,
+                                        mode = motionMode,
+                                        velocityOverride = vx,
+                                    )
                                     onNavigateBack(backTarget)
                                 }
                                 if (overlay != ActiveOverlay.FLAGS) {
                                     scopeSwipe.launch {
-                                        parallaxAnim.animateTo(0f, SereneMotion.IosSheetParallaxPopSpring)
+                                        parallaxAnim.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
                                     }
                                 }
                             } else {
                                 scopeSwipe.launch {
-                                    dragX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                                    dragX.animateRetargetable(
+                                        targetValue = 0f,
+                                        archetype = MotionArchetype.SETTLE,
+                                        mode = motionMode,
+                                        velocityOverride = vx,
+                                    )
                                 }
                                 if (overlay != ActiveOverlay.FLAGS) {
                                     scopeSwipe.launch {
-                                        parallaxAnim.animateTo(1f, SereneMotion.IosSheetParallaxPushSpring)
+                                        parallaxAnim.animateRetargetable(1f, MotionArchetype.SPATIAL, motionMode)
                                     }
                                 }
                             }
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             if (!startedAtEdge) return@detectHorizontalDragGestures
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
                             change.consume()
                             val next = (dragX.value + dragAmount).coerceIn(0f, screenWidthPx)
-                            scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { dragX.snapTo(next) }
+                            scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                dragX.snapTo(next)
+                            }
                             if (overlay != ActiveOverlay.FLAGS) {
-                                scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { parallaxAnim.snapTo(1f - (next / screenWidthPx)) }
+                                scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    parallaxAnim.snapTo(1f - (next / screenWidthPx))
+                                }
                             }
                         },
                     )
                 }
                 .graphicsLayer { translationX = dragX.value },
         ) {
-            // Crisp iOS left-edge drop shadow separating the sliding sheet from the dimmed screen behind
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)

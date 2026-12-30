@@ -55,8 +55,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val predictiveBack = dev.purpose.serenade.ui.controllers.PredictiveBackCoordinator()
+
     private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) {
+            predictiveBack.onBackStarted(backEvent.swipeEdge)
+        }
+
+        override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) {
+            predictiveBack.onBackProgressed(
+                rawProgress = backEvent.progress,
+                edge = backEvent.swipeEdge,
+            )
+        }
+
+        override fun handleOnBackCancelled() {
+            predictiveBack.onBackCancelled()
+        }
+
         override fun handleOnBackPressed() {
+            predictiveBack.onBackInvoked()
             if (viewModel.closeTopOverlay()) return
             if (customVideoView != null) {
                 hideFullscreenVideo()
@@ -88,6 +106,11 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) {
             WebView.setWebContentsDebuggingEnabled(true)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                dev.purpose.serenade.design.theme.RuntimeShaderCache.shared.warmup()
+            }
+        }
 
         rootFrame = FrameLayoutCompat(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -105,6 +128,14 @@ class MainActivity : ComponentActivity() {
                 val preset = if (settings.themePreset == "GLASS") ThemePreset.GLASS else ThemePreset.GRAPHITE
                 val anim = runCatching { AnimationPreset.valueOf(settings.animationPreset) }
                     .getOrDefault(AnimationPreset.FULL)
+                androidx.compose.runtime.LaunchedEffect(anim) {
+                    val jsMode = anim.name.lowercase()
+                    val activeId = viewModel.uiState.value.activeTabId
+                    viewModel.webViewPool.getExisting(activeId)?.evaluateJavascript(
+                        "window.__serenadeMotionMode='$jsMode';",
+                        null,
+                    )
+                }
 
                 SerenadeTheme(
                     themePreset = preset,
@@ -164,17 +195,29 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         viewModel.setInPipMode(isInPictureInPictureMode)
+        val activeId = viewModel.uiState.value.activeTabId
+        val activeWebView = viewModel.webViewPool.getExisting(activeId)
         if (!isInPictureInPictureMode) {
-            val activeId = viewModel.uiState.value.activeTabId
-            PipController.restorePip(viewModel.webViewPool.getExisting(activeId))
+            PipController.restorePip(activeWebView)
+            rootFrame.requestLayout()
+        } else {
+            activeWebView?.requestLayout()
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) return
-        if (customVideoView != null) {
-            PipController.enterPipDirect(this)
+        val custom = customVideoView
+        if (custom != null) {
+            val loc = IntArray(2)
+            custom.getLocationInWindow(loc)
+            val rect = if (custom.width > 0 && custom.height > 0) {
+                android.graphics.Rect(loc[0], loc[1], loc[0] + custom.width, loc[1] + custom.height)
+            } else {
+                null
+            }
+            PipController.enterPipDirect(this, custom.width.coerceAtLeast(16), custom.height.coerceAtLeast(9), rect)
             return
         }
         val state = viewModel.uiState.value

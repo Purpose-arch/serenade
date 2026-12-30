@@ -3,10 +3,11 @@ package dev.purpose.serenade.design.theme
 /**
  * AGSL rounded-rectangle refraction & chromatic dispersion shader sources
  * (modeled after `AndroidLiquidGlass/backdrop/.../effects/Lens.kt`) for API 33+.
+ * Supports animated `specularOffset` and `pressProgress` for living glass feedback.
  */
 object LiquidGlassLens {
-    const val SHADER_KEY_REFRACTION = "serenade_lens_refraction_v1"
-    const val SHADER_KEY_DISPERSION = "serenade_lens_dispersion_v1"
+    const val SHADER_KEY_REFRACTION = "serenade_lens_refraction_v2"
+    const val SHADER_KEY_DISPERSION = "serenade_lens_dispersion_v2"
 
     const val ROUNDED_RECT_REFRACTION_SHADER = """
         uniform shader content;
@@ -14,6 +15,8 @@ object LiquidGlassLens {
         uniform float4 cornerRadii;
         uniform float refractionHeight;
         uniform float refractionAmount;
+        uniform float2 specularOffset;
+        uniform float pressProgress;
 
         float sdRoundedBox(float2 p, float2 b, float4 r) {
             r.xy = (p.x > 0.0) ? r.xy : r.zw;
@@ -31,9 +34,15 @@ object LiquidGlassLens {
             }
             float edgeFactor = clamp(1.0 + d / refractionHeight, 0.0, 1.0);
             float lens = edgeFactor * edgeFactor;
+            float boost = 1.0 + clamp(pressProgress, 0.0, 1.0) * 0.28;
             float2 dir = normalize(p + float2(0.0001));
-            float2 samplePos = clamp(coord - dir * (lens * refractionAmount), float2(0.0), size);
-            return content.eval(samplePos);
+            float2 samplePos = clamp(coord - dir * (lens * refractionAmount * boost), float2(0.0), size);
+            half4 base = content.eval(samplePos);
+
+            float2 rimCenter = halfSize * 0.0 + specularOffset;
+            float2 n = normalize(p - rimCenter + float2(0.0001));
+            float rimLight = clamp(-n.y * 0.65 - n.x * 0.35, 0.0, 1.0) * lens * (0.08 + pressProgress * 0.08);
+            return half4(clamp(base.rgb + half3(rimLight), half3(0.0), half3(1.0)), base.a);
         }
     """
 
@@ -44,6 +53,8 @@ object LiquidGlassLens {
         uniform float refractionHeight;
         uniform float refractionAmount;
         uniform float dispersion;
+        uniform float2 specularOffset;
+        uniform float pressProgress;
 
         float sdRoundedBox(float2 p, float2 b, float4 r) {
             r.xy = (p.x > 0.0) ? r.xy : r.zw;
@@ -61,13 +72,18 @@ object LiquidGlassLens {
             }
             float edgeFactor = clamp(1.0 + d / refractionHeight, 0.0, 1.0);
             float lens = edgeFactor * edgeFactor;
+            float boost = 1.0 + clamp(pressProgress, 0.0, 1.0) * 0.28;
             float2 dir = normalize(p + float2(0.0001));
-            float baseShift = lens * refractionAmount;
-            float dispShift = lens * dispersion;
+            float baseShift = lens * refractionAmount * boost;
+            float dispShift = lens * dispersion * boost;
             half4 cr = content.eval(clamp(coord - dir * (baseShift + dispShift), float2(0.0), size));
             half4 cg = content.eval(clamp(coord - dir * baseShift, float2(0.0), size));
             half4 cb = content.eval(clamp(coord - dir * (baseShift - dispShift), float2(0.0), size));
-            return half4(cr.r, cg.g, cb.b, cg.a);
+
+            float2 n = normalize(p - specularOffset + float2(0.0001));
+            float rimLight = clamp(-n.y * 0.65 - n.x * 0.35, 0.0, 1.0) * lens * (0.09 + pressProgress * 0.09);
+            half3 rgb = clamp(half3(cr.r, cg.g, cb.b) + half3(rimLight), half3(0.0), half3(1.0));
+            return half4(rgb, cg.a);
         }
     """
 }

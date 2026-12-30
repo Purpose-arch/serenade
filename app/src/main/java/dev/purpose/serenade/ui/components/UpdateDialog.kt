@@ -2,8 +2,6 @@ package dev.purpose.serenade.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -28,7 +26,8 @@ import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.R
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.media.update.GitHubReleaseInfo
 import kotlin.math.roundToInt
 
@@ -51,23 +50,23 @@ fun InAppUpdateDialogHost(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalSerenePalette.current
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
 
-    val cardEnter = if (reducedMotion) {
-        fadeIn(tween(100))
-    } else {
-        scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f))
+    val cardEnter = when (motionMode) {
+        SereneMotionMode.FULL -> fadeIn(SereneMotion.MorphSpring) +
+            scaleIn(initialScale = 0.94f, animationSpec = SereneMotion.MorphSpring)
+        SereneMotionMode.REDUCED, SereneMotionMode.OFF -> fadeIn(SereneMotion.modeAwareFade(motionMode))
     }
-    val cardExit = if (reducedMotion) {
-        fadeOut(tween(80))
-    } else {
-        scaleOut(targetScale = 0.96f, animationSpec = tween(140))
+    val cardExit = when (motionMode) {
+        SereneMotionMode.FULL -> fadeOut(SereneMotion.SettleSpring) +
+            scaleOut(targetScale = 0.96f, animationSpec = SereneMotion.SettleSpring)
+        SereneMotionMode.REDUCED, SereneMotionMode.OFF -> fadeOut(SereneMotion.modeAwareFade(motionMode))
     }
 
     AnimatedVisibility(
         visible = updateState != null,
-        enter = fadeIn(tween(160)),
-        exit = fadeOut(tween(140)),
+        enter = fadeIn(SereneMotion.modeAwareFade(motionMode)),
+        exit = fadeOut(SereneMotion.modeAwareFade(motionMode)),
     ) {
         val state = updateState ?: return@AnimatedVisibility
         val release = state.release
@@ -98,7 +97,11 @@ fun InAppUpdateDialogHost(
         }
         val smoothFraction by animateFloatAsState(
             targetValue = rawFraction,
-            animationSpec = tween(180, easing = SereneMotion.EaseOutCubic),
+            animationSpec = if (motionMode == SereneMotionMode.FULL) {
+                SereneMotion.TouchSpring
+            } else {
+                SereneMotion.modeAwareFade(motionMode)
+            },
             label = "updateDownloadProgress",
         )
 

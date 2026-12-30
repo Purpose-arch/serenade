@@ -104,6 +104,7 @@ class ContentBridge(
             "element_rule_add",
             "element_rule_remove",
             "media_state",
+            "pip_state",
             "spa_route",
             "edge_color",
             "ptr_state",

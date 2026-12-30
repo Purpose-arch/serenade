@@ -271,6 +271,12 @@
     h.style.top = Math.max(0, rect.top) + 'px';
     h.style.width = Math.max(8, rect.width) + 'px';
     h.style.height = Math.max(8, rect.height) + 'px';
+    try {
+      var br = window.getComputedStyle(el).borderRadius;
+      h.style.borderRadius = (br && br !== '0px') ? br : '10px';
+    } catch (_) {
+      h.style.borderRadius = '10px';
+    }
 
     var sel = buildSelector(el);
     pickerState.selector = sel;
@@ -282,8 +288,12 @@
     pickerState.label.textContent = sel || tag;
     if (pickerState.badge) {
       if (count > 1) {
+        var countChanged = pickerState.badge.textContent !== String(count);
         pickerState.badge.textContent = String(count);
         pickerState.badge.style.display = 'inline-flex';
+        if (countChanged && typeof window.__serenadeBounceBadge === 'function') {
+          window.__serenadeBounceBadge(pickerState.badge);
+        }
       } else {
         pickerState.badge.style.display = 'none';
       }
@@ -361,8 +371,10 @@
     style.id = PICKER_STYLE_ID;
     style.setAttribute(PICKER_ROOT_ATTR, '1');
     style.textContent =
-      '#' + PICKER_BAR_ID + ' button{transition:transform 120ms cubic-bezier(0.2,0.8,0.2,1),opacity 140ms ease,background-color 140ms ease;-webkit-tap-highlight-color:transparent;outline:none;}' +
-      '#' + PICKER_BAR_ID + ' button:active:not(:disabled){transform:scale(0.95);}';
+      '#' + PICKER_BAR_ID + '{transition:transform 280ms cubic-bezier(0.22,1.06,0.36,1.00),opacity 210ms cubic-bezier(0.28,1.00,0.42,1.00);transform-origin:center bottom;}' +
+      '#' + PICKER_BAR_ID + ' button{transition:transform 190ms cubic-bezier(0.20,0.96,0.30,1.00),opacity 140ms ease,background-color 140ms ease;-webkit-tap-highlight-color:transparent;outline:none;}' +
+      '#' + PICKER_BAR_ID + ' button:active:not(:disabled){transform:scale(0.95);}' +
+      '@media (prefers-reduced-motion: reduce){#' + PICKER_BAR_ID + ',#' + PICKER_HIGHLIGHT_ID + ',#' + PICKER_BAR_ID + ' button{transition:opacity 120ms ease !important;}}';
     (document.head || document.documentElement).appendChild(style);
   }
 
@@ -389,7 +401,7 @@
       'border:1.8px solid ' + accent + ';background:' + accentBg + ';' +
       'border-radius:10px;box-sizing:border-box;z-index:2147483646;' +
       'box-shadow:0 0 0 3px ' + accentGlow + ';' +
-      'transition:all 95ms cubic-bezier(0.2,0.8,0.2,1);';
+      'transition:left 190ms cubic-bezier(0.20,0.96,0.30,1.00),top 190ms cubic-bezier(0.20,0.96,0.30,1.00),width 190ms cubic-bezier(0.20,0.96,0.30,1.00),height 190ms cubic-bezier(0.20,0.96,0.30,1.00),border-radius 190ms cubic-bezier(0.20,0.96,0.30,1.00),opacity 140ms ease;';
     overlay.appendChild(highlight);
 
     // Concentric Liquid Glass bottom sheet: R_outer = 24px, padding = 10px -> R_inner = 14px
@@ -600,8 +612,28 @@
     bar.appendChild(header);
     bar.appendChild(row);
 
+    var pMode = window.__serenadeMotionMode || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full');
+    if (pMode !== 'off') {
+      bar.style.opacity = '0';
+      if (pMode === 'full') bar.style.transform = 'translate3d(0,20px,0) scale(0.95)';
+    }
     document.documentElement.appendChild(overlay);
     document.documentElement.appendChild(bar);
+    if (typeof window.__serenadeAttachPickerSwipe === 'function') {
+      window.__serenadeAttachPickerSwipe(bar, {
+        onDismiss: function () { stopElementPicker(); },
+        onParent: function () { if (upBtn && !upBtn.disabled) upBtn.click(); },
+        onChild: function () { if (downBtn && !downBtn.disabled) downBtn.click(); },
+      });
+    }
+    if (pMode !== 'off') {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          bar.style.opacity = '1';
+          bar.style.transform = 'translate3d(0,0,0) scale(1)';
+        });
+      });
+    }
 
     pickerState = {
       mode: mode,

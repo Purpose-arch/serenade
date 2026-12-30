@@ -1,6 +1,8 @@
 package dev.purpose.serenade.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -14,9 +16,11 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,31 +34,47 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.data.db.DownloadEntity
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.MotionArchetype
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
+import dev.purpose.serenade.design.theme.animateRetargetable
+import dev.purpose.serenade.design.theme.performSereneDownloadDone
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Floating Liquid Glass download progress pill showing live circular progress ring,
- * percentage readout, formatted bytes, and multi-download badge.
+ * Floating Liquid Glass download progress pill with smooth morph enter,
+ * interpolated circular progress ring, `loading → done / error` checkmark transition
+ * (`performSereneDownloadDone()`), and swipe-down hide gesture.
  */
 @Composable
 fun DownloadProgressPillHost(
@@ -64,19 +84,49 @@ fun DownloadProgressPillHost(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
-    val reducedMotion = rememberPrefersReducedMotion()
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val motionMode = rememberMotionMode()
     val primary = activeDownloads.firstOrNull()
+    var dismissedId by remember { mutableStateOf<Long?>(null) }
+    val dragOffsetY = remember { Animatable(0f) }
+    val dismissThresholdPx = with(density) { 36.dp.toPx() }
+
+    LaunchedEffect(primary?.id) {
+        if (primary?.id != dismissedId) {
+            dismissedId = null
+            dragOffsetY.snapTo(0f)
+        }
+    }
+
+    val isDone = primary?.status?.equals("COMPLETED", ignoreCase = true) == true ||
+        primary?.status?.equals("DONE", ignoreCase = true) == true
+    val isFailed = primary?.status?.equals("FAILED", ignoreCase = true) == true ||
+        primary?.status?.equals("ERROR", ignoreCase = true) == true
+
+    LaunchedEffect(primary?.id, isDone) {
+        if (primary != null && isDone) {
+            view.performSereneDownloadDone()
+        }
+    }
+
     val hasTotal = primary != null && primary.totalBytes > 0L
-    val rawProgress = if (hasTotal) {
-        (primary!!.downloadedBytes.toFloat() / primary.totalBytes.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
+    val rawProgress = when {
+        isDone -> 1f
+        hasTotal -> (primary!!.downloadedBytes.toFloat() / primary.totalBytes.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
     }
     val smoothProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = tween(durationMillis = 240, easing = SereneMotion.EaseOutCubic),
+        animationSpec = if (motionMode == SereneMotionMode.FULL) {
+            SereneMotion.TouchSpring
+        } else {
+            SereneMotion.modeAwareFade(motionMode)
+        },
         label = "downloadPillProgress",
     )
+
+    val visible = primary != null && primary.id != dismissedId
 
     Box(
         modifier = modifier
@@ -86,22 +136,22 @@ fun DownloadProgressPillHost(
         contentAlignment = Alignment.BottomCenter,
     ) {
         AnimatedVisibility(
-            visible = primary != null,
-            enter = if (reducedMotion) {
-                fadeIn(tween(100))
-            } else {
-                fadeIn(SereneMotion.SearchOpenSpring) +
-                    scaleIn(initialScale = 0.92f, animationSpec = SereneMotion.SearchOpenSpring) +
+            visible = visible,
+            enter = when (motionMode) {
+                SereneMotionMode.OFF -> fadeIn(tween(0))
+                SereneMotionMode.REDUCED -> fadeIn(SereneMotion.modeAwareFade(motionMode))
+                SereneMotionMode.FULL -> fadeIn(SereneMotion.MorphSpring) +
+                    scaleIn(initialScale = 0.35f, animationSpec = SereneMotion.MorphSpring) +
                     slideInVertically(
                         animationSpec = SereneMotion.SearchOpenOffsetSpring,
                         initialOffsetY = { it },
                     )
             },
-            exit = if (reducedMotion) {
-                fadeOut(tween(80))
-            } else {
-                fadeOut(SereneMotion.SearchCloseSpring) +
-                    scaleOut(targetScale = 0.94f, animationSpec = SereneMotion.SearchCloseSpring) +
+            exit = when (motionMode) {
+                SereneMotionMode.OFF -> fadeOut(tween(0))
+                SereneMotionMode.REDUCED -> fadeOut(SereneMotion.modeAwareFade(motionMode))
+                SereneMotionMode.FULL -> fadeOut(SereneMotion.SettleSpring) +
+                    scaleOut(targetScale = 0.90f, animationSpec = SereneMotion.SettleSpring) +
                     slideOutVertically(
                         animationSpec = SereneMotion.SearchCloseOffsetSpring,
                         targetOffsetY = { it },
@@ -110,16 +160,59 @@ fun DownloadProgressPillHost(
         ) {
             val item = primary ?: return@AnimatedVisibility
             val extraCount = (activeDownloads.size - 1).coerceAtLeast(0)
-            val percentText = if (hasTotal) "${(smoothProgress * 100f).roundToInt().coerceIn(0, 100)}%" else "..."
+            val percentText = when {
+                isDone -> "done"
+                isFailed -> "error"
+                hasTotal -> "${(smoothProgress * 100f).roundToInt().coerceIn(0, 100)}%"
+                else -> "..."
+            }
             val bytesText = when {
+                isDone -> formatShortBytes(item.totalBytes.coerceAtLeast(item.downloadedBytes))
+                isFailed -> "tap to retry"
                 item.totalBytes > 0L -> "${formatShortBytes(item.downloadedBytes)} / ${formatShortBytes(item.totalBytes)}"
                 item.downloadedBytes > 0L -> formatShortBytes(item.downloadedBytes)
                 else -> "preparing..."
+            }
+            val ringColor = when {
+                isFailed -> Color(0xFFFF453A)
+                isDone -> Color(0xFF34C759)
+                else -> palette.accent
             }
 
             Column(
                 modifier = Modifier
                     .widthIn(min = 216.dp, max = 320.dp)
+                    .graphicsLayer {
+                        translationY = dragOffsetY.value
+                        val fade = (dragOffsetY.value / (dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+                        alpha = 1f - fade * 0.65f
+                    }
+                    .pointerInput(item.id, dismissThresholdPx) {
+                        detectVerticalDragGestures(
+                            onDragCancel = {
+                                scope.launch {
+                                    dragOffsetY.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
+                                }
+                            },
+                            onDragEnd = {
+                                if (dragOffsetY.value >= dismissThresholdPx) {
+                                    view.performSereneSegmentTick()
+                                    dismissedId = item.id
+                                } else {
+                                    scope.launch {
+                                        dragOffsetY.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
+                                    }
+                                }
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                val next = (dragOffsetY.value + dragAmount).coerceAtLeast(-12f)
+                                change.consume()
+                                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    dragOffsetY.snapTo(next)
+                                }
+                            },
+                        )
+                    }
                     .shadow(
                         elevation = 12.dp,
                         shape = SereneShapes.Capsule,
@@ -151,33 +244,79 @@ fun DownloadProgressPillHost(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // Glowing circular progress ring
                     Box(
                         modifier = Modifier.size(28.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         val trackColor = palette.textSecondary.copy(alpha = 0.22f)
-                        val arcColor = palette.accent
-                        if (hasTotal) {
-                            Canvas(modifier = Modifier.size(26.dp)) {
-                                val strokeW = 2.6.dp.toPx()
-                                drawCircle(
-                                    color = trackColor,
-                                    style = Stroke(width = strokeW),
-                                )
-                                drawArc(
-                                    color = arcColor,
-                                    startAngle = -90f,
-                                    sweepAngle = (smoothProgress * 360f).coerceAtLeast(10f),
-                                    useCenter = false,
-                                    style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        AnimatedContent(
+                            targetState = when {
+                                isDone -> "done"
+                                isFailed -> "failed"
+                                hasTotal -> "progress"
+                                else -> "indeterminate"
+                            },
+                            transitionSpec = {
+                                (fadeIn(SereneMotion.modeAwareFade(motionMode)) +
+                                    scaleIn(initialScale = 0.72f, animationSpec = SereneMotion.TouchSpring))
+                                    .togetherWith(
+                                        fadeOut(SereneMotion.modeAwareFade(motionMode)) +
+                                            scaleOut(targetScale = 0.72f, animationSpec = SereneMotion.SettleSpring),
+                                    )
+                            },
+                            label = "downloadStatusIcon",
+                        ) { state ->
+                            when (state) {
+                                "done" -> Canvas(modifier = Modifier.size(24.dp)) {
+                                    val strokeW = 2.4.dp.toPx()
+                                    val path = Path().apply {
+                                        moveTo(size.width * 0.22f, size.height * 0.52f)
+                                        lineTo(size.width * 0.42f, size.height * 0.72f)
+                                        lineTo(size.width * 0.78f, size.height * 0.30f)
+                                    }
+                                    drawPath(
+                                        path = path,
+                                        color = ringColor,
+                                        style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                                    )
+                                }
+                                "failed" -> Canvas(modifier = Modifier.size(22.dp)) {
+                                    val strokeW = 2.4.dp.toPx()
+                                    drawLine(
+                                        color = ringColor,
+                                        start = Offset(size.width * 0.28f, size.height * 0.28f),
+                                        end = Offset(size.width * 0.72f, size.height * 0.72f),
+                                        strokeWidth = strokeW,
+                                        cap = StrokeCap.Round,
+                                    )
+                                    drawLine(
+                                        color = ringColor,
+                                        start = Offset(size.width * 0.72f, size.height * 0.28f),
+                                        end = Offset(size.width * 0.28f, size.height * 0.72f),
+                                        strokeWidth = strokeW,
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                                "progress" -> Canvas(modifier = Modifier.size(26.dp)) {
+                                    val strokeW = 2.6.dp.toPx()
+                                    drawCircle(
+                                        color = trackColor,
+                                        style = Stroke(width = strokeW),
+                                    )
+                                    drawArc(
+                                        color = ringColor,
+                                        startAngle = -90f,
+                                        sweepAngle = (smoothProgress * 360f).coerceAtLeast(10f),
+                                        useCenter = false,
+                                        style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                                    )
+                                }
+                                else -> IndeterminateDownloadRing(
+                                    trackColor = trackColor,
+                                    arcColor = ringColor,
+                                    animate = motionMode == SereneMotionMode.FULL,
                                 )
                             }
-                        } else {
-                            IndeterminateDownloadRing(
-                                trackColor = trackColor,
-                                arcColor = arcColor,
-                            )
                         }
                     }
 
@@ -221,7 +360,7 @@ fun DownloadProgressPillHost(
                         Text(
                             text = percentText,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = palette.accent,
+                            color = ringColor,
                         )
                     }
                 }
@@ -234,17 +373,22 @@ fun DownloadProgressPillHost(
 private fun IndeterminateDownloadRing(
     trackColor: Color,
     arcColor: Color,
+    animate: Boolean,
 ) {
-    val infinite = rememberInfiniteTransition(label = "downloadPillSpin")
-    val spinAngle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "downloadSpin",
-    )
+    val spinAngle = if (animate) {
+        val infinite = rememberInfiniteTransition(label = "downloadPillSpin")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1100, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "downloadSpin",
+        ).value
+    } else {
+        -45f
+    }
     Canvas(modifier = Modifier.size(26.dp)) {
         val strokeW = 2.6.dp.toPx()
         drawCircle(

@@ -9,17 +9,27 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Log
-import android.util.Rational
 import android.webkit.WebView
 import androidx.annotation.RequiresApi
+import dev.purpose.serenade.engine.PipAspectRatio
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.json.JSONTokener
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Serializable
+private data class PipSourceRect(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f,
+)
 
 @Serializable
 private data class PipPrepareResult(
@@ -29,6 +39,7 @@ private data class PipPrepareResult(
     val playing: Boolean = true,
     val rate: Float = 1f,
     val reason: String? = null,
+    val sourceRect: PipSourceRect? = null,
 )
 
 @Serializable
@@ -47,10 +58,11 @@ private data class PipControlResult(
 
 /**
  * Coordinates Android Picture-in-Picture with the universal `pip_hook.js`:
- * 1. Finds best `<video>` across DOM / open Shadow DOM / same-origin iframes and promotes it top-layer
- * 2. Enables smooth resizing (`setSeamlessResizeEnabled(true)` on API 31+)
- * 3. Attaches Play/Pause and Playback Speed (`1x`..`2x`) RemoteActions inside the PiP window
- * 4. Restores DOM cleanly on PiP exit.
+ * 1. Finds best `<video>` across DOM / open Shadow DOM / nested same-origin iframes and promotes it top-layer
+ * 2. Computes clamped window-space `sourceRectHint` so the PiP enter animation never shifts or jumps
+ * 3. Reuses `PipAspectRatio.safeRational` for safe aspect ratios + `setSeamlessResizeEnabled(true)` on API 31+
+ * 4. Attaches Play/Pause and Playback Speed (`1x`..`2x`) RemoteActions inside the PiP window
+ * 5. Updates params dynamically on video resize/metadata/state changes and restores DOM cleanly on exit.
  */
 object PipController {
     private const val TAG = "serenade.pip"
@@ -107,11 +119,13 @@ object PipController {
                 return@evaluateJavascript
             }
 
-            lastWidth = result.width
-            lastHeight = result.height
+            lastWidth = result.width.coerceAtLeast(1)
+            lastHeight = result.height.coerceAtLeast(1)
             lastPlaying = result.playing
             lastRate = result.rate
-            enterPipWithAspect(activity, result.width, result.height, result.playing, result.rate, webView)
+            val hint = resolveSourceRectHint(webView, result.sourceRect)
+            webView.requestLayout()
+            enterPipWithAspect(activity, lastWidth, lastHeight, lastPlaying, lastRate, hint, webView)
         }
     }
 
@@ -137,11 +151,12 @@ object PipController {
         activity: Activity,
         width: Int = 16,
         height: Int = 9,
+        sourceRectHint: Rect? = null,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        lastWidth = width
-        lastHeight = height
-        enterPipWithAspect(activity, width, height, lastPlaying, lastRate, webView = null)
+        lastWidth = width.coerceAtLeast(1)
+        lastHeight = height.coerceAtLeast(1)
+        enterPipWithAspect(activity, lastWidth, lastHeight, lastPlaying, lastRate, sourceRectHint, webView = null)
     }
 
     fun togglePlayPause(activity: Activity, webView: WebView?) {
@@ -172,6 +187,26 @@ object PipController {
         }
     }
 
+    fun updateFromJs(
+        activity: Activity,
+        width: Int,
+        height: Int,
+        isPlaying: Boolean,
+        rate: Float,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (activity.isFinishing || activity.isDestroyed) return
+        if (width > 0 && height > 0) {
+            lastWidth = width
+            lastHeight = height
+        }
+        lastPlaying = isPlaying
+        lastRate = rate
+        if (activity.isInPictureInPictureMode) {
+            updatePipActions(activity, isPlaying, rate)
+        }
+    }
+
     @RequiresApi(Build.VERSION_CODES.O)
     fun updatePipActions(
         activity: Activity,
@@ -180,11 +215,25 @@ object PipController {
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
         runCatching {
-            val params = buildParams(activity, lastWidth, lastHeight, isPlaying, rate)
+            val params = buildParams(activity, lastWidth, lastHeight, isPlaying, rate, sourceRectHint = null)
             activity.setPictureInPictureParams(params)
         }.onFailure { err ->
             Log.w(TAG, "setPictureInPictureParams failed: ${err.message}")
         }
+    }
+
+    private fun resolveSourceRectHint(webView: WebView, norm: PipSourceRect?): Rect? {
+        if (norm == null || webView.width <= 0 || webView.height <= 0) return null
+        val loc = IntArray(2)
+        webView.getLocationInWindow(loc)
+        val w = webView.width.toFloat()
+        val h = webView.height.toFloat()
+        val left = (loc[0] + norm.left.coerceIn(0f, 1f) * w).roundToInt()
+        val top = (loc[1] + norm.top.coerceIn(0f, 1f) * h).roundToInt()
+        val right = (loc[0] + norm.right.coerceIn(0f, 1f) * w).roundToInt()
+        val bottom = (loc[1] + norm.bottom.coerceIn(0f, 1f) * h).roundToInt()
+        if (right - left < 16 || bottom - top < 16) return null
+        return Rect(left, top, right, bottom)
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
@@ -194,10 +243,11 @@ object PipController {
         height: Int,
         isPlaying: Boolean,
         rate: Float,
+        sourceRectHint: Rect?,
         webView: WebView?,
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
-        val params = buildParams(activity, width, height, isPlaying, rate)
+        val params = buildParams(activity, width, height, isPlaying, rate, sourceRectHint)
         runCatching {
             val entered = activity.enterPictureInPictureMode(params)
             if (!entered) {
@@ -217,8 +267,9 @@ object PipController {
         height: Int,
         isPlaying: Boolean,
         rate: Float,
+        sourceRectHint: Rect?,
     ): PictureInPictureParams {
-        val ratio = clampAspectRatio(width, height)
+        val ratio = PipAspectRatio.safeRational(width, height)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
         val playPauseIntent = PendingIntent.getBroadcast(
@@ -247,6 +298,9 @@ object PipController {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(ratio)
             .setActions(listOf(playPauseAction, speedAction))
+        if (sourceRectHint != null && !sourceRectHint.isEmpty) {
+            builder.setSourceRectHint(sourceRectHint)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setSeamlessResizeEnabled(true)
             builder.setAutoEnterEnabled(false)
@@ -278,20 +332,11 @@ object PipController {
     }
 
     fun restorePip(webView: WebView?) {
-        webView?.evaluateJavascript(
+        webView ?: return
+        webView.evaluateJavascript(
             "if(typeof window.__serenadeRestorePip==='function'){window.__serenadeRestorePip();}",
             null,
         )
-    }
-
-    private fun clampAspectRatio(width: Int, height: Int): Rational {
-        val w = width.coerceAtLeast(1)
-        val h = height.coerceAtLeast(1)
-        val ratio = w.toFloat() / h.toFloat()
-        return when {
-            ratio > 2.38f -> Rational(238, 100)
-            ratio < 0.42f -> Rational(100, 238)
-            else -> Rational(w, h)
-        }
+        webView.requestLayout()
     }
 }

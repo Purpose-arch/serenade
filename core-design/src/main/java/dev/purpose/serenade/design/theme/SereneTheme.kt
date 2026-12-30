@@ -187,11 +187,14 @@ fun SerenadeTheme(
 
     val target = remember(themePreset) { resolveSerenePalette(themePreset) }
     val useDark = target.isDark
-    val reducedMotion = rememberPrefersReducedMotion()
-    val palette = if (reducedMotion) {
+    val motionMode = rememberMotionMode()
+    val palette = if (motionMode == SereneMotionMode.OFF) {
         target
     } else {
-        val spec = remember { spring<Color>(dampingRatio = 0.88f, stiffness = 280f) }
+        val spec = SereneMotion.modeAwareFade<Color>(
+            mode = motionMode,
+            fullDurationMs = MotionArchetype.AMBIENT.cssDurationMs,
+        )
         SerenePalette(
             isDark = target.isDark,
             background = animateColorAsState(target.background, spec, label = "bg").value,

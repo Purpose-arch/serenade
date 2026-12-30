@@ -1,9 +1,15 @@
 package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,9 +56,11 @@ import dev.purpose.serenade.R
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.launch
 
@@ -61,6 +69,8 @@ private val MenuItemShape = RoundedCornerShape(18.dp)
 private val MenuRowHeight = 56.dp
 private val MenuIconSize = 22.dp
 private val MenuItemGap = 10.dp
+
+private enum class MenuPage { ROOT, TOOLS }
 
 /**
  * Full-width symmetric bottom menu sheet rising smoothly from the bottom.
@@ -100,35 +110,38 @@ fun PrismMorphMenu(
     val palette = LocalSerenePalette.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
 
     var isRendered by remember { mutableStateOf(visible) }
+    var menuPage by remember { mutableStateOf(MenuPage.ROOT) }
     var sheetHeightPx by remember { mutableFloatStateOf(1f) }
     val progress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
 
-    BackHandler(enabled = visible) { onDismiss() }
+    BackHandler(enabled = visible) {
+        if (menuPage != MenuPage.ROOT) {
+            menuPage = MenuPage.ROOT
+        } else {
+            onDismiss()
+        }
+    }
 
-    LaunchedEffect(visible, reducedMotion) {
+    LaunchedEffect(visible, motionMode) {
         if (visible) {
             isRendered = true
+            menuPage = MenuPage.ROOT
             dragOffsetY.snapTo(0f)
-            if (reducedMotion) {
-                progress.snapTo(1f)
-            } else {
-                progress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 310f),
-                )
+            when (motionMode) {
+                SereneMotionMode.OFF -> progress.snapTo(1f)
+                SereneMotionMode.REDUCED -> progress.animateTo(1f, SereneMotion.modeAwareFade(motionMode))
+                SereneMotionMode.FULL -> progress.animateTo(1f, SereneMotion.MorphSpring)
             }
         } else if (isRendered) {
-            if (reducedMotion) {
-                progress.snapTo(0f)
-            } else {
-                progress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 400f),
-                )
+            when (motionMode) {
+                SereneMotionMode.OFF -> progress.snapTo(0f)
+                SereneMotionMode.REDUCED -> progress.animateTo(0f, SereneMotion.modeAwareFade(motionMode))
+                SereneMotionMode.FULL -> progress.animateTo(0f, SereneMotion.SettleSpring)
             }
             dragOffsetY.snapTo(0f)
             isRendered = false
@@ -194,7 +207,7 @@ fun PrismMorphMenu(
                     detectVerticalDragGestures(
                         onDragCancel = {
                             scope.launch {
-                                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+                                dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
                             }
                         },
                         onDragEnd = {
@@ -204,7 +217,7 @@ fun PrismMorphMenu(
                                 onDismiss()
                             } else {
                                 scope.launch {
-                                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+                                    dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
                                 }
                             }
                         },
@@ -238,6 +251,13 @@ fun PrismMorphMenu(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = if (motionMode == SereneMotionMode.FULL) {
+                            SereneMotion.MorphSizeSpring
+                        } else {
+                            SereneMotion.modeAwareFade(motionMode)
+                        },
+                    )
                     .graphicsLayer {
                         val inv = 1f - progress.value.coerceIn(0f, 1f)
                         translationY = inv * 24f
@@ -245,6 +265,29 @@ fun PrismMorphMenu(
                     },
                 verticalArrangement = Arrangement.spacedBy(MenuItemGap),
             ) {
+                AnimatedContent(
+                    targetState = menuPage,
+                    transitionSpec = {
+                        if (motionMode != SereneMotionMode.FULL) {
+                            fadeIn(SereneMotion.modeAwareFade(motionMode)) togetherWith
+                                fadeOut(SereneMotion.modeAwareFade(motionMode))
+                        } else {
+                            val forward = targetState == MenuPage.TOOLS
+                            val enterX = if (forward) { { w: Int -> (w * 0.35f).toInt() } } else { { w: Int -> -(w * 0.35f).toInt() } }
+                            val exitX = if (forward) { { w: Int -> -(w * 0.35f).toInt() } } else { { w: Int -> (w * 0.35f).toInt() } }
+                            (slideInHorizontally(SereneMotion.MorphOffsetSpring, enterX) +
+                                fadeIn(SereneMotion.MorphSpring)) togetherWith
+                                (slideOutHorizontally(SereneMotion.SettleOffsetSpring, exitX) +
+                                    fadeOut(SereneMotion.SettleSpring))
+                        }
+                    },
+                    label = "prismMenuPage",
+                ) { page ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(MenuItemGap),
+                    ) {
+                        if (page == MenuPage.ROOT) {
                 // Row 1: symmetrical icon-only library + picker buttons (bookmarks opened via long-press on bookmark tile)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -368,6 +411,65 @@ fun PrismMorphMenu(
                     }
                 }
 
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(MenuItemGap),
+                            ) {
+                                SheetIconTile(
+                                    icon = SerenadeIcons.Back,
+                                    contentDescription = stringResource(R.string.back),
+                                    fillColor = tileFill,
+                                    rimTop = tileRimTop,
+                                    rimBottom = tileRimBottom,
+                                    glowColor = adaptiveGlow,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { menuPage = MenuPage.ROOT },
+                                )
+                                SheetIconTile(
+                                    icon = SerenadeIcons.Picker,
+                                    contentDescription = "hide element",
+                                    fillColor = tileFill,
+                                    rimTop = tileRimTop,
+                                    rimBottom = tileRimBottom,
+                                    glowColor = adaptiveGlow,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        onStartElementPicker()
+                                        onDismiss()
+                                    },
+                                    onLongClick = {
+                                        onClearElementRules()
+                                        onDismiss()
+                                    },
+                                )
+                                SheetIconTile(
+                                    icon = SerenadeIcons.Trash,
+                                    contentDescription = "clear rules",
+                                    fillColor = tileFill,
+                                    rimTop = tileRimTop,
+                                    rimBottom = tileRimBottom,
+                                    glowColor = adaptiveGlow,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        onClearElementRules()
+                                        onDismiss()
+                                    },
+                                )
+                                SheetIconTile(
+                                    icon = SerenadeIcons.Bookmark,
+                                    contentDescription = stringResource(R.string.bookmarks),
+                                    fillColor = tileFill,
+                                    rimTop = tileRimTop,
+                                    rimBottom = tileRimBottom,
+                                    glowColor = adaptiveGlow,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = onOpenBookmarks,
+                                )
+                            }
+                        }
+                    }
+                }
                 // Row 3: 4 symmetrical navigation controls matching exact height & corner radius
                 Row(
                     modifier = Modifier
@@ -431,6 +533,10 @@ fun PrismMorphMenu(
                         onClick = {
                             view.performSereneSegmentTick()
                             onOpenSettings()
+                        },
+                        onLongClick = {
+                            view.performSereneSegmentTick()
+                            menuPage = if (menuPage == MenuPage.ROOT) MenuPage.TOOLS else MenuPage.ROOT
                         },
                     )
                 }
@@ -516,15 +622,16 @@ private fun SheetNavButton(
     onLongClick: (() -> Unit)? = null,
 ) {
     val palette = LocalSerenePalette.current
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val iconScale by animateFloatAsState(
         targetValue = if (pressed && enabled && !reducedMotion) 1.20f else 1f,
-        animationSpec = if (pressed) {
-            spring(dampingRatio = 0.72f, stiffness = 560f)
-        } else {
-            spring(dampingRatio = 0.62f, stiffness = 320f)
+        animationSpec = when {
+            motionMode == SereneMotionMode.OFF -> androidx.compose.animation.core.snap()
+            pressed -> SereneMotion.TouchSpring
+            else -> SereneMotion.SettleSpring
         },
         label = "navIconScale",
     )
