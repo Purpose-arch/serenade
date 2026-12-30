@@ -167,11 +167,17 @@
           var oy = cs.overflowY;
           if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
             var scrollable = node.scrollHeight > node.clientHeight + 2;
-            if (scrollable && node.scrollTop > 0.5) return true;
-            if (scrollable && (cs.overscrollBehaviorY === 'contain' || cs.overscrollBehaviorY === 'none')) return true;
-            // Fixed/absolute scrollable overlays (dropdowns, drawers, popovers, modals) should
-            // own vertical touch gestures even when still at scrollTop === 0.
-            if (scrollable && (cs.position === 'fixed' || cs.position === 'absolute')) return true;
+            if (scrollable) {
+              var isColReverse = cs.flexDirection === 'column-reverse';
+              var distFromTop = isColReverse
+                ? (node.scrollHeight - node.clientHeight + node.scrollTop)
+                : node.scrollTop;
+              if (distFromTop > 0.5) return true;
+              if (cs.overscrollBehaviorY === 'contain' || cs.overscrollBehaviorY === 'none') return true;
+              // Fixed/absolute scrollable overlays (dropdowns, drawers, popovers, modals) should
+              // own vertical touch gestures even when still at scrollTop === 0.
+              if (cs.position === 'fixed' || cs.position === 'absolute') return true;
+            }
           }
         }
         node = node.assignedSlot || node.parentNode || node.host || null;
@@ -181,12 +187,16 @@
     return false;
   }
 
+  var lastPtrAllowed = null;
+
   function postPtrState(allowed) {
+    var next = !!allowed;
+    lastPtrAllowed = next;
     try {
       var __sb = (window.SerenadeContentBridge && typeof window.SerenadeContentBridge.postMessage === 'function') ? window.SerenadeContentBridge : window.SerenadePageBridge; if (__sb && typeof __sb.postMessage === 'function') {
         __sb.postMessage(JSON.stringify({
           type: 'ptr_state',
-          allowed: !!allowed,
+          allowed: next,
         }));
       }
     } catch (_) {}
@@ -197,7 +207,10 @@
   }, { capture: true, passive: true });
 
   document.addEventListener('scroll', function () {
-    postPtrState(false);
+    // Deduplicate to avoid saturating ContentBridge's per-second rate limit during continuous scrolling.
+    if (lastPtrAllowed !== false) {
+      postPtrState(false);
+    }
   }, { capture: true, passive: true });
 
   window.addEventListener('popstate', notifyRoute);
