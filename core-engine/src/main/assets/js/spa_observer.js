@@ -134,8 +134,8 @@
 
       var docEl = document.documentElement;
       var root = document.scrollingElement || docEl || document.body;
-      if (root && root.scrollTop > 1) return true;
-      if ((window.scrollY || window.pageYOffset || 0) > 1) return true;
+      if (root && root.scrollTop > 0.5) return true;
+      if ((window.scrollY || window.pageYOffset || 0) > 0.5) return true;
 
       if (docEl) {
         var docStyle = getComputedStyle(docEl);
@@ -167,7 +167,7 @@
           var oy = cs.overflowY;
           if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
             var scrollable = node.scrollHeight > node.clientHeight + 2;
-            if (scrollable && node.scrollTop > 1) return true;
+            if (scrollable && node.scrollTop > 0.5) return true;
             if (scrollable && (cs.overscrollBehaviorY === 'contain' || cs.overscrollBehaviorY === 'none')) return true;
             // Fixed/absolute scrollable overlays (dropdowns, drawers, popovers, modals) should
             // own vertical touch gestures even when still at scrollTop === 0.
@@ -198,14 +198,6 @@
 
   document.addEventListener('scroll', function () {
     postPtrState(false);
-  }, { capture: true, passive: true });
-
-  document.addEventListener('touchend', function () {
-    postPtrState(true);
-  }, { capture: true, passive: true });
-
-  document.addEventListener('touchcancel', function () {
-    postPtrState(true);
   }, { capture: true, passive: true });
 
   window.addEventListener('popstate', notifyRoute);

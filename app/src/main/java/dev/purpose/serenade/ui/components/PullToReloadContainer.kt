@@ -8,16 +8,18 @@ import android.widget.FrameLayout
 import dev.purpose.serenade.design.theme.SereneDockPhysics
 import java.util.Collections
 import java.util.WeakHashMap
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /**
  * Universal, scroll-friendly pull-to-reload container for WebView:
  * - Only arms when the touch STARTS in the upper half of the screen AND strictly at the top
  *   (`scrollY <= 0` and `!canScrollVertically(-1)`).
+ * - Fail-closed against inner scroll containers: requires an explicit `ptr_state: true`
+ *   confirmation from `spa_observer.js` for the CURRENT touch gesture before intercepting,
+ *   preventing the micro pull-to-refresh hitch when swiping mid-page on SPAs.
  * - Uses shared `SereneDockPhysics.rubberBand()` (0.55f resistance) across all overdrags.
  * - Fires `onThresholdCrossed()` once with ±12% hysteresis (`0.68f` vs `0.68f * 0.88f`).
- * - Cooperates with the page's universal JS scroll/overlay guard (`SerenadePageBridge` `ptr_state`).
  */
 class PullToReloadContainer(
     context: Context,
@@ -30,7 +32,7 @@ class PullToReloadContainer(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val density = context.resources.displayMetrics.density
     private val maxPullPx = 112f * density
-    private val armDeadZonePx = (touchSlop * 1.7f).coerceAtLeast(14f * density)
+    private val armDeadZonePx = (touchSlop * 2.2f).coerceAtLeast(24f * density)
 
     private var startX = 0f
     private var startY = 0f
@@ -57,7 +59,9 @@ class PullToReloadContainer(
                 crossedThreshold = false
                 currentFraction = 0f
                 sawWebViewScroll = false
-                getOrCreatePageFlag(webView).set(true)
+                // Fail-closed: reset to PENDING so an async IPC response from JS must
+                // explicitly confirm this touch is at the top and not in a scrollable child.
+                getOrCreatePageGate(webView).set(GATE_PENDING)
                 canPull = ev.pointerCount == 1 && isInUpperHalf(ev.y) && isStrictlyAtTop()
                 return false
             }
@@ -73,17 +77,22 @@ class PullToReloadContainer(
                     canPull = false
                     return false
                 }
-                if (sawWebViewScroll || !getOrCreatePageFlag(webView).get()) {
+                val gate = getOrCreatePageGate(webView).get()
+                if (sawWebViewScroll || gate == GATE_BLOCKED) {
                     canPull = false
                     return false
                 }
                 val dx = ev.x - startX
                 val dy = ev.y - startY
-                if (dy < -touchSlop * 0.5f || (abs(dx) > touchSlop * 1.1f && abs(dx) >= abs(dy) * 0.85f)) {
+                if (dy < -touchSlop * 0.5f || (abs(dx) > touchSlop * 1.0f && abs(dx) >= abs(dy) * 0.8f)) {
                     canPull = false
                     return false
                 }
-                if (dy > armDeadZonePx && dy > abs(dx) * 1.9f) {
+                // Only intercept once JS has explicitly allowed PTR for this gesture.
+                if (gate != GATE_ALLOWED) {
+                    return false
+                }
+                if (dy > armDeadZonePx && dy > abs(dx) * 2.2f) {
                     isPulling = true
                     pullAnchorY = ev.y
                     return true
@@ -102,6 +111,11 @@ class PullToReloadContainer(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isPulling) return super.onTouchEvent(event)
+        // If the page signals a scroll/block mid-pull, abort cleanly without jarring the user.
+        if (getOrCreatePageGate(webView).get() == GATE_BLOCKED) {
+            resetPull(trigger = false)
+            return false
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 resetPull(trigger = false)
@@ -150,16 +164,20 @@ class PullToReloadContainer(
         private const val HYSTERESIS_RATIO = 0.12f
         private const val UPPER_HALF_FRACTION = 0.50f
 
-        private val pageAllowMap: MutableMap<WebView, AtomicBoolean> =
+        private const val GATE_PENDING = 0
+        private const val GATE_ALLOWED = 1
+        private const val GATE_BLOCKED = 2
+
+        private val pageGateMap: MutableMap<WebView, AtomicInteger> =
             Collections.synchronizedMap(WeakHashMap())
 
-        private fun getOrCreatePageFlag(webView: WebView): AtomicBoolean =
-            synchronized(pageAllowMap) {
-                pageAllowMap.getOrPut(webView) { AtomicBoolean(true) }
+        private fun getOrCreatePageGate(webView: WebView): AtomicInteger =
+            synchronized(pageGateMap) {
+                pageGateMap.getOrPut(webView) { AtomicInteger(GATE_PENDING) }
             }
 
         fun setPageAllowsPull(webView: WebView, allowed: Boolean) {
-            getOrCreatePageFlag(webView).set(allowed)
+            getOrCreatePageGate(webView).set(if (allowed) GATE_ALLOWED else GATE_BLOCKED)
         }
     }
 }
