@@ -376,20 +376,18 @@ object SerenadeIcons {
         }
     }
 
-    /** TextBlocks — TextBlocks.svg (round3 s09, bold filled "Aa" vectorized for ImageVector). */
+    /** TextBlocks — refined minimalist text blocks (bold title bar + balanced rounded body lines). */
     val TextBlocks: ImageVector by lazy {
         symbol("text_blocks") {
-            svgFill(
-                // Capital A (outer + evenodd counter)
-                "M6.35 6.8H8.45L12.25 17.6H9.95L9.2 15.25H5.6L4.85 17.6H2.55Z" +
-                    "M6.2 13.35H8.6L7.4 9.45Z" +
-                    // Lowercase a bowl (outer + evenodd counter)
-                    "M16.4 10.0A3.3 3.8 0 1 0 16.4 17.6A3.3 3.8 0 1 0 16.4 10.0Z" +
-                    "M16.5 11.8A1.6 2.0 0 1 0 16.5 15.8A1.6 2.0 0 1 0 16.5 11.8Z",
-                fillType = PathFillType.EvenOdd,
-            )
-            // Lowercase a stem in its own NonZero layer so overlap with bowl stays solid
-            svgFill("M18.9 10.1H20.9V17.6H18.9Z")
+            fill {
+                roundedRect(3.6f, 5.2f, 11.4f, 3.0f, 1.5f)
+            }
+            fill(alpha = 0.72f) {
+                roundedRect(3.6f, 10.6f, 16.8f, 2.5f, 1.25f)
+            }
+            fill(alpha = 0.45f) {
+                roundedRect(3.6f, 15.6f, 13.0f, 2.5f, 1.25f)
+            }
         }
     }
 
@@ -403,17 +401,19 @@ object SerenadeIcons {
         }
     }
 
-    /** Picker — minimal crosshair icon for uBlock-style element hiding. */
+    /** Picker — clean rounded block silhouette with minus badge for hiding page blocks. */
     val Picker: ImageVector by lazy {
         symbol("picker") {
-            stroke(width = 1.9f) {
-                circle(12f, 12f, 6.4f)
-                moveTo(12f, 2.8f); lineTo(12f, 6.4f)
-                moveTo(12f, 17.6f); lineTo(12f, 21.2f)
-                moveTo(2.8f, 12f); lineTo(6.4f, 12f)
-                moveTo(17.6f, 12f); lineTo(21.2f, 12f)
+            fill(alpha = 0.24f) {
+                roundedRect(3.4f, 5.0f, 14.8f, 14.0f, 3.6f)
             }
-            fill { circle(12f, 12f, 1.8f) }
+            stroke(width = 1.85f, alpha = 0.88f) {
+                roundedRect(3.4f, 5.0f, 14.8f, 14.0f, 3.6f)
+            }
+            svgFill(
+                "M17.2 13.0A4.4 4.4 0 1 0 17.2 21.8A4.4 4.4 0 1 0 17.2 13.0ZM15.1 16.55H19.3A0.85 0.85 0 0 1 19.3 18.25H15.1A0.85 0.85 0 0 1 15.1 16.55Z",
+                fillType = PathFillType.EvenOdd,
+            )
         }
     }
 }
