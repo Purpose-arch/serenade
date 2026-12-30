@@ -80,6 +80,7 @@ data class ExtractedTextBlock(
 )
 
 private val BlockCardShape = RoundedCornerShape(16.dp)
+private val WhitespaceRegex = Regex("\\s+")
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -442,7 +443,7 @@ fun PageTextExtractorSheet(
             val orderedSelected = blocks.filter { it.id in selectedIds }
             val combinedText = orderedSelected.joinToString("\n\n") { it.text }
             val wordCount = remember(combinedText) {
-                combinedText.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+                combinedText.trim().split(WhitespaceRegex).count { it.isNotEmpty() }
             }
             Row(
                 modifier = Modifier

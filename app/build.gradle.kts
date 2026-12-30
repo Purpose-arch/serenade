@@ -13,8 +13,8 @@ android {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
         targetSdk = 35
-        versionCode = 52
-        versionName = "0.1.0-beta.52"
+        versionCode = 53
+        versionName = "0.1.0-beta.53"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.androidx.browser)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.biometric.compose)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
 

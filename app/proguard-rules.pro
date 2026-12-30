@@ -28,3 +28,11 @@
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class **$$serializer { *; }
+
+# Aggressive R8 cross-package inlining & strip verbose/debug/info logging in release
+-allowaccessmodification
+-assumenosideeffects class android.util.Log {
+    public static int d(...);
+    public static int v(...);
+    public static int i(...);
+}

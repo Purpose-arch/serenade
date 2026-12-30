@@ -22,6 +22,14 @@
     var next = parts.join(', ');
     if (next !== content) meta.setAttribute('content', next);
   }
+  var pendingScan = false;
+  function scheduleScan() {
+    if (pendingScan) return;
+    pendingScan = true;
+    var run = function () { pendingScan = false; scan(); };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
   function scan() {
     var list = document.getElementsByTagName('meta');
     for (var i = 0; i < list.length; i++) {
@@ -29,7 +37,8 @@
     }
   }
   if (typeof MutationObserver === 'function') {
-    new MutationObserver(scan).observe(document, {
+    var target = document.head || document.documentElement || document;
+    new MutationObserver(scheduleScan).observe(target, {
       childList: true,
       subtree: true,
       attributes: true,

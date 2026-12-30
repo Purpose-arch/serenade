@@ -466,7 +466,6 @@ private fun installCoreDocumentStartScripts(
     val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
     val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
     val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
-    val picker = EngineBootstrap.loadJsAsset(context, "element_picker.js")
     val fsGuard = EngineBootstrap.loadJsAsset(context, "fullscreen_popup_guard.js")
     val unpicker = EngineBootstrap.loadJsAsset(context, "unpicker.js")
     val findScan = EngineBootstrap.loadJsAsset(context, "find_scan.js")
@@ -474,15 +473,14 @@ private fun installCoreDocumentStartScripts(
     val floatingAnchor = EngineBootstrap.loadJsAsset(context, "floating_anchor.js")
     val combined = buildString(
         shield.length + color.length + spa.length + blob.length + pip.length +
-            picker.length + fsGuard.length + unpicker.length + findScan.length +
-            bgPlayback.length + floatingAnchor.length + 88,
+            fsGuard.length + unpicker.length + findScan.length +
+            bgPlayback.length + floatingAnchor.length + 80,
     ) {
         if (shield.isNotBlank()) { append(shield); append('\n') }
         if (color.isNotBlank()) { append(color); append('\n') }
         if (spa.isNotBlank()) { append(spa); append('\n') }
         if (blob.isNotBlank()) { append(blob); append('\n') }
         if (pip.isNotBlank()) { append(pip); append('\n') }
-        if (picker.isNotBlank()) { append(picker); append('\n') }
         if (fsGuard.isNotBlank()) { append(fsGuard); append('\n') }
         if (unpicker.isNotBlank()) { append(unpicker); append('\n') }
         if (findScan.isNotBlank()) { append(findScan); append('\n') }

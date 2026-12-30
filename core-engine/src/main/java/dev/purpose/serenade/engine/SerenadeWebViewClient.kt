@@ -48,6 +48,7 @@ class SerenadeWebViewClient(
     private var currentPageUrl: String = ""
     private var lastInjectedUrl: String = ""
     private var lastCosmeticUrl: String = ""
+    private var lastSampledEdgeUrl: String = ""
     private var lastUpgradedHttpUrl: String? = null
     private var lastSslOrigin: String? = null
     private var pendingSampleRunnable: Runnable? = null
@@ -62,8 +63,7 @@ class SerenadeWebViewClient(
         val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
         val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
         val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
-        val picker = EngineBootstrap.loadJsAsset(context, "element_picker.js")
-        buildString(shield.length + color.length + spa.length + blob.length + pip.length + picker.length + 40) {
+        buildString(shield.length + color.length + spa.length + blob.length + pip.length + 32) {
             if (shield.isNotBlank()) {
                 append(shield)
                 append('\n')
@@ -84,10 +84,6 @@ class SerenadeWebViewClient(
                 append(pip)
                 append('\n')
             }
-            if (picker.isNotBlank()) {
-                append(picker)
-                append('\n')
-            }
         }
     }
 
@@ -103,6 +99,9 @@ class SerenadeWebViewClient(
                 "<p style='color:#9ca3af;'>domain found in local phishing list</p></body></html>"
             return WebResourceResponse("text/html", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
         }
+        if (!adblockManager.enabled) {
+            return null
+        }
         // Never intercept non-GET requests (chat/API POST, PUT, PATCH, DELETE, OPTIONS).
         val method = request.method
         if (!method.isNullOrEmpty() && !method.equals("GET", ignoreCase = true) && !method.equals("HEAD", ignoreCase = true)) {
@@ -116,13 +115,6 @@ class SerenadeWebViewClient(
         val pageHost = SearchResolver.extractHost(currentPageUrl.ifBlank { uri.toString() }).orEmpty()
         if (pageHost.isNotEmpty() && isSiteRelaxed(pageHost)) {
             return null
-        }
-
-        if (request.isForMainFrame) {
-            val mainUrl = uri.toString()
-            if (mainUrl.startsWith("https://", ignoreCase = true) || mainUrl.startsWith("http://", ignoreCase = true)) {
-                adblockManager.getCosmeticResources(mainUrl)
-            }
         }
 
         return adblockManager.intercept(
@@ -284,6 +276,7 @@ class SerenadeWebViewClient(
         currentPageUrl = url
         lastInjectedUrl = ""
         lastCosmeticUrl = ""
+        lastSampledEdgeUrl = ""
         lastSslOrigin = null
         val pendingFallback = lastUpgradedHttpUrl
         if (pendingFallback != null && SearchResolver.extractHost(pendingFallback) != SearchResolver.extractHost(url)) {
@@ -334,7 +327,9 @@ class SerenadeWebViewClient(
         currentPageUrl = url
         if (url != "about:blank") {
             injectCoreScripts(view, url)
-            sampleEdgeColor(view)
+            if (lastSampledEdgeUrl != url) {
+                sampleEdgeColor(view)
+            }
         }
         if (HardenedWebSettings.isAuthOrChallengeUrl(url)) {
             runCatching { CookieManager.getInstance().flush() }
@@ -379,13 +374,15 @@ class SerenadeWebViewClient(
     fun sampleTopColor(view: WebView) = sampleEdgeColor(view)
 
     fun sampleEdgeColor(view: WebView) {
-        if (!isHttpUrl(currentPageUrl)) return
+        val pageUrl = currentPageUrl
+        if (!isHttpUrl(pageUrl)) return
         val edge = if (isBarAtBottom()) "bottom" else "top"
         view.evaluateJavascript(
             "(function(){window.__serenadeBarEdge='$edge';return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
         ) { raw ->
             val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
             if (cleaned.startsWith("#") && cleaned.length == 7) {
+                lastSampledEdgeUrl = pageUrl
                 onDominantColorSampled(cleaned)
             }
         }
