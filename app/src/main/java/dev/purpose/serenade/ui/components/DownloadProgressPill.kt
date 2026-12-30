@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.data.db.DownloadEntity
+import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.MotionArchetype
 import dev.purpose.serenade.design.theme.SereneMotion
@@ -218,6 +219,11 @@ fun DownloadProgressPillHost(
                         shape = SereneShapes.Capsule,
                         ambientColor = Color.Black.copy(alpha = 0.28f),
                         spotColor = Color.Black.copy(alpha = 0.28f),
+                    )
+                    .sereneTactileCapsule(
+                        shape = SereneShapes.Capsule,
+                        pressScale = 1.03f,
+                        maxDragDp = 4f,
                     )
                     .clip(SereneShapes.Capsule)
                     .sereneGlass(

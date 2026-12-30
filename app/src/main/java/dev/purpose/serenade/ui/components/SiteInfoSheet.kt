@@ -1,8 +1,12 @@
 package dev.purpose.serenade.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +38,7 @@ import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
+import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.performSereneToggle
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
@@ -130,12 +135,31 @@ fun SiteInfoSheet(
         }
 
         if (recentBlocked.isNotEmpty()) {
+            val detailsInteraction = remember { MutableInteractionSource() }
+            val detailsPressed by detailsInteraction.collectIsPressedAsState()
+            val detailsBg by animateColorAsState(
+                targetValue = if (detailsPressed) {
+                    palette.surfaceRow.copy(alpha = 0.88f)
+                } else {
+                    palette.surfaceRow.copy(alpha = 0.55f)
+                },
+                animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+                label = "trackerDetailsBg",
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .sereneTactileCapsule(shape = RoundedCornerShape(14.dp), pressScale = 1.02f, maxDragDp = 3f)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(palette.surfaceRow.copy(alpha = 0.55f))
-                    .clickable { showTrackerDetails = !showTrackerDetails }
+                    .background(detailsBg)
+                    .clickable(
+                        interactionSource = detailsInteraction,
+                        indication = null,
+                        onClick = {
+                            view.performSereneSegmentTick()
+                            showTrackerDetails = !showTrackerDetails
+                        },
+                    )
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {

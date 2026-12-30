@@ -2,6 +2,7 @@ package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
@@ -635,9 +636,23 @@ private fun SheetNavButton(
         },
         label = "navIconScale",
     )
+    val pressBg by animateColorAsState(
+        targetValue = if (pressed && enabled) {
+            if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = if (motionMode == SereneMotionMode.OFF) {
+            androidx.compose.animation.core.snap()
+        } else {
+            SereneMotion.ColorTween
+        },
+        label = "navPressBg",
+    )
     Box(
         modifier = modifier
             .fillMaxHeight()
+            .background(pressBg)
             .graphicsLayer { alpha = if (enabled) 1f else 0.28f }
             .combinedClickable(
                 interactionSource = interactionSource,

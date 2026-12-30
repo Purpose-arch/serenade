@@ -2,8 +2,8 @@ package dev.purpose.serenade.design.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,16 +11,15 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,7 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,8 +72,7 @@ private val StackDepthAlphas = floatArrayOf(1.0f, 0.86f, 0.68f)
 
 /**
  * Floating iOS-style toast host supporting a Sonner-inspired stack of up to 3 visible toasts
- * with depth scaling (`1.0 / 0.95 / 0.90`), tap-to-expand, velocity-handoff swipe dismiss,
- * and a subtle live timer progress bar.
+ * with depth scaling (`1.0 / 0.95 / 0.90`), tap-to-expand, and velocity-handoff swipe dismiss.
  */
 @Composable
 fun SereneGlassToastHost(
@@ -176,7 +173,6 @@ private fun SereneToastPill(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dragOffsetY = remember(toast.id) { Animatable(0f) }
-    val timerProgress = remember(toast.id) { Animatable(1f) }
     val velocityTracker = remember(toast.id) { VelocityTracker() }
     val dismissThresholdPx = with(density) { 36.dp.toPx() }
     val dismissVelocityThreshold = with(density) { 420.dp.toPx() }
@@ -188,15 +184,7 @@ private fun SereneToastPill(
         if (isFront) {
             view.performSereneSegmentTick()
         }
-        timerProgress.snapTo(1f)
-        if (motionMode == SereneMotionMode.OFF) {
-            delay(toast.durationMs)
-        } else {
-            timerProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = toast.durationMs.toInt(), easing = LinearEasing),
-            )
-        }
+        delay(toast.durationMs)
         onDismiss()
     }
 
@@ -224,13 +212,24 @@ private fun SereneToastPill(
         },
     ) {
         val pillTapAction = toast.onTap
+        val pillInteraction = remember(toast.id) { MutableInteractionSource() }
+        val pillPressed by pillInteraction.collectIsPressedAsState()
+        val pressScale by animateFloatAsState(
+            targetValue = if (pillPressed && motionMode == SereneMotionMode.FULL) 0.975f else 1f,
+            animationSpec = when {
+                motionMode == SereneMotionMode.OFF -> snap()
+                pillPressed -> SereneMotion.TouchSpring
+                else -> SereneMotion.SettleSpring
+            },
+            label = "toastPillPressScale",
+        )
         Column(
             modifier = Modifier
                 .heightIn(min = 42.dp)
                 .graphicsLayer {
                     translationY = stackOffsetY + dragOffsetY.value
-                    scaleX = stackScale
-                    scaleY = stackScale
+                    scaleX = stackScale * pressScale
+                    scaleY = stackScale * pressScale
                     val downProgress = (dragOffsetY.value / fadeDistancePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     alpha = stackAlpha * (1f - downProgress * 0.65f)
                 }
@@ -297,7 +296,7 @@ private fun SereneToastPill(
                     specularTopAlpha = 0.08f,
                 )
                 .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = pillInteraction,
                     indication = null,
                     onClick = {
                         if (canExpandStack) {
@@ -356,19 +355,6 @@ private fun SereneToastPill(
                             ),
                     )
                 }
-            }
-            if (isFront && motionMode != SereneMotionMode.OFF) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .graphicsLayer {
-                            scaleX = timerProgress.value
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                        }
-                        .clip(SereneShapes.Capsule)
-                        .background(palette.accent.copy(alpha = 0.55f)),
-                )
             }
         }
     }

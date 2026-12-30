@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -209,18 +210,31 @@ fun PageTextExtractorSheet(
                             )
                         }
                         if (searchQuery.isNotEmpty()) {
-                            Icon(
-                                imageVector = SerenadeIcons.Close,
-                                contentDescription = "clear",
-                                tint = palette.textSecondary,
+                            Box(
                                 modifier = Modifier
-                                    .size(15.dp)
+                                    .size(28.dp)
+                                    .sereneTactileCapsule(
+                                        shape = SereneShapes.Capsule,
+                                        pressScale = 1.18f,
+                                        maxDragDp = 4f,
+                                    )
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
-                                        onClick = { searchQuery = "" },
+                                        onClick = {
+                                            view.performSereneSegmentTick()
+                                            searchQuery = ""
+                                        },
                                     ),
-                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = SerenadeIcons.Close,
+                                    contentDescription = "clear",
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
                         }
                     }
                     Text(
@@ -276,6 +290,17 @@ fun PageTextExtractorSheet(
                                 blockReveal.animateTo(1f, SereneMotion.MorphSpring)
                             }
                             val isSelected = block.id in selectedIds
+                            val cardInteraction = remember(block.id) { MutableInteractionSource() }
+                            val cardPressed by cardInteraction.collectIsPressedAsState()
+                            val cardPressScale by animateFloatAsState(
+                                targetValue = if (cardPressed && motionMode == SereneMotionMode.FULL) 0.985f else 1f,
+                                animationSpec = when {
+                                    motionMode == SereneMotionMode.OFF -> snap()
+                                    cardPressed -> SereneMotion.TouchSpring
+                                    else -> SereneMotion.SettleSpring
+                                },
+                                label = "blockPressScale",
+                            )
                             val borderColor by animateColorAsState(
                                 targetValue = if (isSelected) {
                                     palette.accent
@@ -302,6 +327,8 @@ fun PageTextExtractorSheet(
                                     .graphicsLayer {
                                         val rv = blockReveal.value
                                         alpha = rv.coerceIn(0f, 1f)
+                                        scaleX = cardPressScale
+                                        scaleY = cardPressScale
                                         if (!reducedMotion) {
                                             translationY = (1f - rv) * 14f
                                         }
@@ -314,7 +341,7 @@ fun PageTextExtractorSheet(
                                         shape = BlockCardShape,
                                     )
                                     .combinedClickable(
-                                        interactionSource = remember { MutableInteractionSource() },
+                                        interactionSource = cardInteraction,
                                         indication = null,
                                         onClick = {
                                             view.performSereneSegmentTick()

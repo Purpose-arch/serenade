@@ -1,6 +1,8 @@
 package dev.purpose.serenade.design.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -40,9 +43,11 @@ import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneRowSurface
 
 private val IosGroupShape = RoundedCornerShape(10.dp)
@@ -211,6 +216,7 @@ fun SereneInsetRow(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val motionMode = rememberMotionMode()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val highlightColor by animateColorAsState(
@@ -219,13 +225,26 @@ fun SereneInsetRow(
         } else {
             Color.Transparent
         },
-        animationSpec = SereneMotion.ColorTween,
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
         label = "rowHighlight",
+    )
+    val rowScale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null && motionMode == SereneMotionMode.FULL) 0.988f else 1f,
+        animationSpec = when {
+            motionMode == SereneMotionMode.OFF -> snap()
+            pressed -> SereneMotion.TouchSpring
+            else -> SereneMotion.SettleSpring
+        },
+        label = "insetRowScale",
     )
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .graphicsLayer {
+                scaleX = rowScale
+                scaleY = rowScale
+            }
             .background(highlightColor)
             .then(
                 if (onClick != null) {
@@ -289,14 +308,38 @@ fun SereneGroupRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalSerenePalette.current
+    val view = LocalView.current
+    val motionMode = rememberMotionMode()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val shape = SereneShapes.expressiveGroupShape(index = index, count = count)
+    val rowFill by animateColorAsState(
+        targetValue = if (pressed && onClick != null) {
+            if (palette.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
+        } else {
+            palette.surfaceRow
+        },
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+        label = "groupRowFill",
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = SereneTokens.RowMinHeight)
+            .then(
+                if (onClick != null) {
+                    Modifier.sereneTactileCapsule(
+                        shape = shape,
+                        pressScale = 1.015f,
+                        maxDragDp = 3f,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .sereneRowSurface(
                 shape = shape,
-                fillColor = palette.surfaceRow,
+                fillColor = rowFill,
                 borderColor = palette.rimTop.copy(alpha = 0.25f),
                 borderWidth = 0.5.dp,
             )
@@ -305,9 +348,12 @@ fun SereneGroupRow(
                     Modifier
                         .semantics { role = Role.Button }
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = interactionSource,
                             indication = null,
-                            onClick = onClick,
+                            onClick = {
+                                view.performSereneSegmentTick()
+                                onClick()
+                            },
                         )
                 } else {
                     Modifier

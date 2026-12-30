@@ -401,19 +401,17 @@ object SerenadeIcons {
         }
     }
 
-    /** Picker — clean rounded block silhouette with minus badge for hiding page blocks. */
+    /** Picker — clean 4-corner selection reticle with bold centered minus bar for removing/hiding page blocks. */
     val Picker: ImageVector by lazy {
         symbol("picker") {
-            fill(alpha = 0.24f) {
-                roundedRect(3.4f, 5.0f, 14.8f, 14.0f, 3.6f)
-            }
-            stroke(width = 1.85f, alpha = 0.88f) {
-                roundedRect(3.4f, 5.0f, 14.8f, 14.0f, 3.6f)
-            }
-            svgFill(
-                "M17.2 13.0A4.4 4.4 0 1 0 17.2 21.8A4.4 4.4 0 1 0 17.2 13.0ZM15.1 16.55H19.3A0.85 0.85 0 0 1 19.3 18.25H15.1A0.85 0.85 0 0 1 15.1 16.55Z",
-                fillType = PathFillType.EvenOdd,
+            svgStroke(
+                "M4.2 8.8V6.4A2.2 2.2 0 0 1 6.4 4.2H8.8" +
+                    "M15.2 4.2H17.6A2.2 2.2 0 0 1 19.8 6.4V8.8" +
+                    "M19.8 15.2V17.6A2.2 2.2 0 0 1 17.6 19.8H15.2" +
+                    "M8.8 19.8H6.4A2.2 2.2 0 0 1 4.2 17.6V15.2",
+                width = 2.0f,
             )
+            svgStroke("M8.6 12H15.4", width = 2.35f)
         }
     }
 }

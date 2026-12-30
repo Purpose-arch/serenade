@@ -64,10 +64,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.performSereneToggle
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.design.theme.sereneGlass
 import dev.purpose.serenade.design.theme.sereneRowSurface
@@ -273,6 +275,7 @@ fun SereneGlassSwitch(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val motionMode = rememberMotionMode()
     val reducedMotion = rememberPrefersReducedMotion()
     var pressed by remember { mutableStateOf(false) }
     val currentChecked by rememberUpdatedState(checked)
@@ -281,7 +284,7 @@ fun SereneGlassSwitch(
     val offTrack = if (palette.isDark) Color(0xFF39393D) else Color(0xFFE9E9EB)
     val trackColor by animateColorAsState(
         targetValue = if (checked) palette.success else offTrack,
-        animationSpec = SereneMotion.ColorTween,
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
         label = "swTrack",
     )
     val thumbWidth by animateDpAsState(
@@ -354,10 +357,12 @@ fun SereneGlassCheckbox(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSerenePalette.current
+    val view = LocalView.current
+    val motionMode = rememberMotionMode()
     val reducedMotion = rememberPrefersReducedMotion()
     val fill by animateColorAsState(
         targetValue = if (checked) palette.accent else Color.Transparent,
-        animationSpec = SereneMotion.ColorTween,
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
         label = "chkFill",
     )
     val progress by animateFloatAsState(
@@ -395,7 +400,10 @@ fun SereneGlassCheckbox(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { onCheckedChange(!checked) },
+                onClick = {
+                    view.performSereneSegmentTick()
+                    onCheckedChange(!checked)
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {

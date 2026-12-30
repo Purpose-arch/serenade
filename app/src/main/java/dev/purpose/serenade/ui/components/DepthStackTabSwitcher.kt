@@ -3,12 +3,15 @@ package dev.purpose.serenade.ui.components
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -328,6 +331,16 @@ fun DepthStackTabSwitcher(
                             if (d >= 0f) d <= 4.2f else (-d) <= 3.2f
                         }
                     }
+                    val cardPressed by cardInteraction.collectIsPressedAsState()
+                    val cardPressScale by animateFloatAsState(
+                        targetValue = if (cardPressed && isInteractive && motionMode == SereneMotionMode.FULL) 0.975f else 1f,
+                        animationSpec = when {
+                            motionMode == SereneMotionMode.OFF -> snap()
+                            cardPressed -> SereneMotion.TouchSpring
+                            else -> SereneMotion.SettleSpring
+                        },
+                        label = "tabCardPressScale",
+                    )
                     val isDraggingThis = draggingCardId == tab.id
 
                     Box(
@@ -358,7 +371,7 @@ fun DepthStackTabSwitcher(
                                 if (d >= 0f) {
                                     val zDepth = d * depthStep
                                     val perspScale = focal / (focal + zDepth)
-                                    val s = perspScale * (0.96f + 0.04f * rv)
+                                    val s = perspScale * (0.96f + 0.04f * rv) * cardPressScale
                                     scaleX = s
                                     scaleY = s
                                     val risePx = (d * 86f * density) * (focal / (focal + d * 0.22f))
@@ -367,7 +380,7 @@ fun DepthStackTabSwitcher(
                                     alpha = if (d > 3.5f) (1f - (d - 3.5f) * 0.55f).coerceIn(0f, 1f) else 1f
                                 } else {
                                     val a = -d
-                                    val s = (0.96f + 0.04f * rv)
+                                    val s = (0.96f + 0.04f * rv) * cardPressScale
                                     scaleX = s
                                     scaleY = s
                                     val stepDp = if (a <= 1f) {
@@ -414,7 +427,10 @@ fun DepthStackTabSwitcher(
                                 interactionSource = cardInteraction,
                                 indication = null,
                                 enabled = isInteractive,
-                                onClick = { onSelectTab(tab.id) },
+                                onClick = {
+                                    view.performSereneSegmentTick()
+                                    onSelectTab(tab.id)
+                                },
                             ),
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -525,6 +541,11 @@ fun DepthStackTabSwitcher(
                         style = MaterialTheme.typography.labelMedium,
                         color = Color(0xFFB4A7FF),
                         modifier = Modifier
+                            .sereneTactileCapsule(
+                                shape = SereneShapes.Capsule,
+                                pressScale = 1.06f,
+                                maxDragDp = 4f,
+                            )
                             .clip(SereneShapes.Capsule)
                             .clickable {
                                 view.performSereneSegmentTick()

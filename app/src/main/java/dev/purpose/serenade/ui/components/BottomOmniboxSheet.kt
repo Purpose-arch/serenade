@@ -1,10 +1,14 @@
 package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -267,6 +271,26 @@ fun BottomOmniboxSheet(
                             if (stagger > 0L) delay(stagger)
                             itemReveal.animateTo(1f, SereneMotion.MorphSpring)
                         }
+                        val rowInteraction = remember(item.url) { MutableInteractionSource() }
+                        val rowPressed by rowInteraction.collectIsPressedAsState()
+                        val rowBg by animateColorAsState(
+                            targetValue = if (rowPressed) {
+                                if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+                            label = "suggestionRowBg",
+                        )
+                        val rowScale by animateFloatAsState(
+                            targetValue = if (rowPressed && motionMode == SereneMotionMode.FULL) 0.985f else 1f,
+                            animationSpec = when {
+                                motionMode == SereneMotionMode.OFF -> snap()
+                                rowPressed -> SereneMotion.TouchSpring
+                                else -> SereneMotion.SettleSpring
+                            },
+                            label = "suggestionRowScale",
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -274,17 +298,24 @@ fun BottomOmniboxSheet(
                                 .graphicsLayer {
                                     val rv = itemReveal.value
                                     alpha = rv.coerceIn(0f, 1f)
+                                    scaleX = rowScale
+                                    scaleY = rowScale
                                     if (!reducedMotion) {
                                         translationY = (1f - rv) * 10f * density
                                     }
                                 }
-                                .clickable {
-                                    view.performSereneSegmentTick()
-                                    imeWasVisible = false
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                    onSubmit(item.url)
-                                }
+                                .background(rowBg)
+                                .clickable(
+                                    interactionSource = rowInteraction,
+                                    indication = null,
+                                    onClick = {
+                                        view.performSereneSegmentTick()
+                                        imeWasVisible = false
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        onSubmit(item.url)
+                                    },
+                                )
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
