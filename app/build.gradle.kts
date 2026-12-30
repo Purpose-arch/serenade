@@ -13,8 +13,8 @@ android {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
         targetSdk = 35
-        versionCode = 54
-        versionName = "0.1.0-beta.54"
+        versionCode = 55
+        versionName = "0.1.0-beta.55"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -107,9 +107,11 @@ dependencies {
 }
 
 val verifyBundledAdblock = tasks.register("verifyBundledAdblock") {
+    val engineFile = rootProject.file("core-adblock/src/main/assets/adblock/engine.dat")
+    val soFile = rootProject.file("core-adblock/src/main/jniLibs/arm64-v8a/libadblock_jni.so")
+    inputs.file(engineFile).optional()
+    inputs.file(soFile).optional()
     doLast {
-        val engineFile = rootProject.file("core-adblock/src/main/assets/adblock/engine.dat")
-        val soFile = rootProject.file("core-adblock/src/main/jniLibs/arm64-v8a/libadblock_jni.so")
         if (!soFile.isFile || soFile.length() == 0L) {
             throw GradleException(
                 "Missing native adblock library: ${soFile.path}. Build it with cargo ndk --lib first.",
