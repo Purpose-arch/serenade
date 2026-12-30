@@ -13,13 +13,12 @@ import kotlin.math.abs
 
 /**
  * Universal, scroll-friendly pull-to-reload container for WebView:
- * - Only arms when the touch STARTS in the upper half of the screen AND strictly at the top
+ * - Only arms when the touch STARTS in the upper 58% of the screen AND strictly at the top
  *   (`scrollY <= 0` and `!canScrollVertically(-1)`).
- * - Fail-closed against inner scroll containers: requires an explicit `ptr_state: true`
- *   confirmation from `spa_observer.js` for the CURRENT touch gesture before intercepting,
- *   preventing the micro pull-to-refresh hitch when swiping mid-page on SPAs.
+ * - Waits briefly for `ptr_state` from `spa_observer.js` to avoid mid-page SPA scroll hitches,
+ *   but falls back gracefully after an extended downward drag if JS never responds.
  * - Uses shared `SereneDockPhysics.rubberBand()` (0.55f resistance) across all overdrags.
- * - Fires `onThresholdCrossed()` once with ±12% hysteresis (`0.68f` vs `0.68f * 0.88f`).
+ * - Fires `onThresholdCrossed()` once with ±12% hysteresis (`0.40f` ≈ 136dp drag vs `0.40f * 0.88f`).
  */
 class PullToReloadContainer(
     context: Context,
@@ -32,7 +31,8 @@ class PullToReloadContainer(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val density = context.resources.displayMetrics.density
     private val maxPullPx = 112f * density
-    private val armDeadZonePx = (touchSlop * 2.2f).coerceAtLeast(24f * density)
+    private val armDeadZonePx = (touchSlop * 1.85f).coerceAtLeast(18f * density)
+    private val pendingFallbackPx = armDeadZonePx * 2.0f
 
     private var startX = 0f
     private var startY = 0f
@@ -46,8 +46,8 @@ class PullToReloadContainer(
     private fun isStrictlyAtTop(): Boolean =
         webView.scrollY <= 0 && !webView.canScrollVertically(-1)
 
-    private fun isInUpperHalf(y: Float): Boolean =
-        height <= 0 || y <= height * UPPER_HALF_FRACTION
+    private fun isInUpperZone(y: Float): Boolean =
+        height <= 0 || y <= height * UPPER_ZONE_FRACTION
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
@@ -59,10 +59,9 @@ class PullToReloadContainer(
                 crossedThreshold = false
                 currentFraction = 0f
                 sawWebViewScroll = false
-                // Fail-closed: reset to PENDING so an async IPC response from JS must
-                // explicitly confirm this touch is at the top and not in a scrollable child.
+                // Wait for JS confirmation first so inner scrollable containers can block PTR.
                 getOrCreatePageGate(webView).set(GATE_PENDING)
-                canPull = ev.pointerCount == 1 && isInUpperHalf(ev.y) && isStrictlyAtTop()
+                canPull = ev.pointerCount == 1 && isInUpperZone(ev.y) && isStrictlyAtTop()
                 return false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -84,15 +83,16 @@ class PullToReloadContainer(
                 }
                 val dx = ev.x - startX
                 val dy = ev.y - startY
-                if (dy < -touchSlop * 0.5f || (abs(dx) > touchSlop * 1.0f && abs(dx) >= abs(dy) * 0.8f)) {
+                if (dy < -touchSlop * 0.5f || (abs(dx) > touchSlop * 1.1f && abs(dx) >= abs(dy) * 0.85f)) {
                     canPull = false
                     return false
                 }
-                // Only intercept once JS has explicitly allowed PTR for this gesture.
-                if (gate != GATE_ALLOWED) {
+                // Wait for JS to allow/block during the initial dead-zone window;
+                // if JS hasn't replied after a clear downward pull, proceed safely.
+                if (gate == GATE_PENDING && dy <= pendingFallbackPx) {
                     return false
                 }
-                if (dy > armDeadZonePx && dy > abs(dx) * 2.2f) {
+                if (dy > armDeadZonePx && dy > abs(dx) * 1.85f) {
                     isPulling = true
                     pullAnchorY = ev.y
                     return true
@@ -160,9 +160,9 @@ class PullToReloadContainer(
     }
 
     companion object {
-        const val TRIGGER_THRESHOLD_FRACTION = 0.68f
+        const val TRIGGER_THRESHOLD_FRACTION = 0.40f
         private const val HYSTERESIS_RATIO = 0.12f
-        private const val UPPER_HALF_FRACTION = 0.50f
+        private const val UPPER_ZONE_FRACTION = 0.58f
 
         private const val GATE_PENDING = 0
         private const val GATE_ALLOWED = 1
