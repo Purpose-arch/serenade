@@ -78,7 +78,6 @@ fun PrismMorphMenu(
     canGoForward: Boolean,
     isBookmarked: Boolean,
     isDesktopMode: Boolean,
-    @Suppress("UNUSED_PARAMETER") isDarkModeOn: Boolean,
     isNewTab: Boolean,
     onDismiss: () -> Unit,
     onBack: () -> Unit,
@@ -87,6 +86,7 @@ fun PrismMorphMenu(
     onToggleBookmark: () -> Unit,
     onShare: () -> Unit,
     onToggleDesktop: () -> Unit,
+    onEnterPip: () -> Unit,
     onOpenTabs: () -> Unit,
     onOpenTextBlocks: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -280,7 +280,7 @@ fun PrismMorphMenu(
                     )
                 }
 
-                // Row 2: 3 symmetrical icon-only page action buttons (only on a webpage)
+                // Row 2: 4 symmetrical icon-only page action buttons (only on a webpage)
                 if (!isNewTab) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -314,6 +314,19 @@ fun PrismMorphMenu(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 onToggleDesktop()
+                                onDismiss()
+                            },
+                        )
+                        SheetIconTile(
+                            icon = SerenadeIcons.Pip,
+                            contentDescription = "picture in picture",
+                            fillColor = tileFill,
+                            rimTop = tileRimTop,
+                            rimBottom = tileRimBottom,
+                            glowColor = adaptiveGlow,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onEnterPip()
                                 onDismiss()
                             },
                         )

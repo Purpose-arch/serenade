@@ -34,7 +34,6 @@ class SerenadeWebViewClient(
     private val onHistoryStateChanged: (canBack: Boolean, canForward: Boolean) -> Unit,
     private val onHttpsUpgradeFailed: (httpFallbackUrl: String) -> Unit,
     private val onExternalAppIntent: (label: String, targetSummary: String, intent: Intent, onStay: () -> Unit) -> Unit,
-    private val onOAuthDetected: (oauthUrl: String) -> Unit,
     private val onSslErrorPrompt: (PendingSslError) -> Unit,
     private val onRenderCrash: (tabId: String) -> Unit,
 ) : WebViewClient() {
@@ -58,7 +57,8 @@ class SerenadeWebViewClient(
         val color = EngineBootstrap.loadJsAsset(context, "dominant_color.js")
         val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
         val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
-        buildString(shield.length + color.length + spa.length + blob.length + 24) {
+        val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
+        buildString(shield.length + color.length + spa.length + blob.length + pip.length + 32) {
             if (shield.isNotBlank()) {
                 append(shield)
                 append('\n')
@@ -73,6 +73,10 @@ class SerenadeWebViewClient(
             }
             if (blob.isNotBlank()) {
                 append(blob)
+                append('\n')
+            }
+            if (pip.isNotBlank()) {
+                append(pip)
                 append('\n')
             }
         }

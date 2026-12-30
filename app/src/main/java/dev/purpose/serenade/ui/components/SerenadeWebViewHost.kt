@@ -49,7 +49,6 @@ import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.sereneGlass
-import dev.purpose.serenade.engine.AuthTabLauncher
 import dev.purpose.serenade.engine.BrowserTab
 import dev.purpose.serenade.engine.EngineBootstrap
 import dev.purpose.serenade.engine.HardenedWebSettings
@@ -176,6 +175,12 @@ fun SerenadeWebViewHost(
                                                     allowed = obj.optBoolean("allowed", true),
                                                 )
                                             }
+                                            "media_state" -> {
+                                                val playing = obj.optBoolean("playing", false)
+                                                webView.post {
+                                                    viewModel.onAudioPlayingChanged(activeTab.id, playing)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -228,9 +233,6 @@ fun SerenadeWebViewHost(
                             },
                             onExternalAppIntent = { label, targetSummary, intent, onStay ->
                                 viewModel.offerExternalApp(label, targetSummary, intent, onStay)
-                            },
-                            onOAuthDetected = { oauthUrl ->
-                                AuthTabLauncher.launch(context, oauthUrl)
                             },
                             onSslErrorPrompt = { err -> viewModel.setSslError(err) },
                             onRenderCrash = { id -> viewModel.onRenderProcessCrash(id) },
@@ -387,11 +389,13 @@ private fun installCoreDocumentStartScripts(
     val color = EngineBootstrap.loadJsAsset(context, "dominant_color.js")
     val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
     val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
-    val combined = buildString(shield.length + color.length + spa.length + blob.length + 24) {
+    val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
+    val combined = buildString(shield.length + color.length + spa.length + blob.length + pip.length + 32) {
         if (shield.isNotBlank()) { append(shield); append('\n') }
         if (color.isNotBlank()) { append(color); append('\n') }
         if (spa.isNotBlank()) { append(spa); append('\n') }
         if (blob.isNotBlank()) { append(blob); append('\n') }
+        if (pip.isNotBlank()) { append(pip); append('\n') }
     }
     if (combined.isBlank()) return false
     return runCatching {

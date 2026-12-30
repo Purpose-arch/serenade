@@ -162,6 +162,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(overlay = overlay) }
     }
 
+    fun setInPipMode(active: Boolean) {
+        _uiState.update { s -> if (s.isInPipMode == active) s else s.copy(isInPipMode = active, overlay = if (active) ActiveOverlay.NONE else s.overlay) }
+    }
+
+    fun onAudioPlayingChanged(tabId: String, playing: Boolean) {
+        if (_uiState.value.tabs.firstOrNull { it.id == tabId }?.isAudioPlaying == playing) return
+        updateTab(tabId) { it.copy(isAudioPlaying = playing) }
+    }
+
     fun closeTopOverlay(): Boolean {
         val current = _uiState.value.overlay
         return when (current) {
@@ -740,9 +749,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val bookmarked = repository.isBookmarked(url)
             if (_uiState.value.activeTab.url == url) {
-                _uiState.update {
-                    if (it.isCurrentBookmarked == bookmarked) it else it.copy(isCurrentBookmarked = bookmarked)
-                }
+                _uiState.update { if (it.isCurrentBookmarked == bookmarked) it else it.copy(isCurrentBookmarked = bookmarked) }
             }
         }
     }
@@ -751,31 +758,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         val protected = state.tabs.filter { it.isAudioPlaying || it.isPrivate }.map { it.id }.toSet()
         val hibernated = webViewPool.trimToLru(state.activeTabId, protected)
-        if (hibernated.isNotEmpty()) {
-            _uiState.update { s ->
-                s.copy(
-                    tabs = s.tabs.map { tab ->
-                        val bundle = hibernated[tab.id]
-                        if (bundle != null) tab.copy(isHibernated = true, savedState = bundle) else tab
-                    },
-                )
-            }
-        }
+        if (hibernated.isEmpty()) return
+        _uiState.update { s -> s.copy(tabs = s.tabs.map { t -> hibernated[t.id]?.let { b -> t.copy(isHibernated = true, savedState = b) } ?: t }) }
     }
 
     private fun updateTab(tabId: String, transform: (BrowserTab) -> BrowserTab) {
         _uiState.update { state ->
             var changed = false
-            val nextTabs = state.tabs.map { tab ->
-                if (tab.id == tabId) {
-                    val updated = transform(tab)
-                    if (updated !== tab) changed = true
-                    updated
-                } else {
-                    tab
-                }
-            }
-            if (changed) state.copy(tabs = nextTabs) else state
+            val next = state.tabs.map { t -> if (t.id == tabId) transform(t).also { if (it !== t) changed = true } else t }
+            if (changed) state.copy(tabs = next) else state
         }
     }
 

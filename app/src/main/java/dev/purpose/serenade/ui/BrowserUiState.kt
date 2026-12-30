@@ -34,6 +34,7 @@ data class BrowserUiState(
     val tabs: List<BrowserTab> = listOf(BrowserTab()),
     val activeTabId: String = "",
     val isPrivateMode: Boolean = false,
+    val isInPipMode: Boolean = false,
     val overlay: ActiveOverlay = ActiveOverlay.NONE,
     val isCurrentBookmarked: Boolean = false,
     val suggestions: List<OmniboxSuggestion> = emptyList(),

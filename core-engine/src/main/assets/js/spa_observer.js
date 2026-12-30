@@ -158,6 +158,12 @@
           if (node.getAttribute && node.getAttribute('aria-modal') === 'true') return true;
 
           var cs = getComputedStyle(node);
+          // Standard W3C signal: elements that claim vertical gestures (draggable overlays,
+          // lightboxes, sliders, canvases, maps, horizontal carousels) must never trigger PTR.
+          var ta = cs.touchAction || '';
+          if (ta === 'none' || ta === 'pinch-zoom' || (ta.indexOf('pan-x') !== -1 && ta.indexOf('pan-y') === -1)) {
+            return true;
+          }
           var oy = cs.overflowY;
           if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
             var scrollable = node.scrollHeight > node.clientHeight + 2;

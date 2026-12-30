@@ -19,13 +19,11 @@ data class BrowserSettings(
     val themePreset: String = "GRAPHITE",
     val animationPreset: String = "FULL",
     val addressBarPosition: AddressBarPosition = AddressBarPosition.TOP,
-    val autoHideBarOnScroll: Boolean = true,
     val suggestionsEnabled: Boolean = false,
     val httpsOnlyEnabled: Boolean = true,
     val blockThirdPartyCookies: Boolean = false,
     val adblockEnabled: Boolean = true,
     val prefetchEnabled: Boolean = false,
-    val quicEnabled: Boolean = true,
     val bfCacheEnabled: Boolean = true,
     val appLanguage: String = "en",
     val lastUpdateCheckAt: Long = 0L,
@@ -41,13 +39,11 @@ class BrowserPreferences(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ANIMATION_PRESET = stringPreferencesKey("animation_preset")
         val BAR_POSITION = stringPreferencesKey("address_bar_position")
-        val AUTO_HIDE_BAR = booleanPreferencesKey("auto_hide_bar")
         val SUGGESTIONS_ENABLED = booleanPreferencesKey("suggestions_enabled")
         val HTTPS_ONLY = booleanPreferencesKey("https_only_enabled")
         val BLOCK_3P_COOKIES = booleanPreferencesKey("block_third_party_cookies")
         val ADBLOCK_ENABLED = booleanPreferencesKey("adblock_enabled")
         val PREFETCH_ENABLED = booleanPreferencesKey("prefetch_enabled")
-        val QUIC_ENABLED = booleanPreferencesKey("quic_enabled")
         val BFCACHE_ENABLED = booleanPreferencesKey("bfcache_enabled")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check_at")
@@ -69,13 +65,11 @@ class BrowserPreferences(private val context: Context) {
             "BOTTOM" -> AddressBarPosition.BOTTOM
             else -> AddressBarPosition.TOP
         },
-        autoHideBarOnScroll = prefs[Keys.AUTO_HIDE_BAR] ?: true,
         suggestionsEnabled = prefs[Keys.SUGGESTIONS_ENABLED] ?: false,
         httpsOnlyEnabled = prefs[Keys.HTTPS_ONLY] ?: true,
         blockThirdPartyCookies = prefs[Keys.BLOCK_3P_COOKIES] ?: false,
         adblockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
         prefetchEnabled = prefs[Keys.PREFETCH_ENABLED] ?: false,
-        quicEnabled = prefs[Keys.QUIC_ENABLED] ?: true,
         bfCacheEnabled = prefs[Keys.BFCACHE_ENABLED] ?: true,
         appLanguage = prefs[Keys.APP_LANGUAGE] ?: "ru",
         lastUpdateCheckAt = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,
@@ -94,13 +88,11 @@ class BrowserPreferences(private val context: Context) {
             prefs[Keys.THEME_MODE] = if (normalizedPreset == "GLASS") "LIGHT" else "DARK"
             prefs[Keys.ANIMATION_PRESET] = next.animationPreset
             prefs[Keys.BAR_POSITION] = next.addressBarPosition.name
-            prefs[Keys.AUTO_HIDE_BAR] = next.autoHideBarOnScroll
             prefs[Keys.SUGGESTIONS_ENABLED] = next.suggestionsEnabled
             prefs[Keys.HTTPS_ONLY] = next.httpsOnlyEnabled
             prefs[Keys.BLOCK_3P_COOKIES] = next.blockThirdPartyCookies
             prefs[Keys.ADBLOCK_ENABLED] = next.adblockEnabled
             prefs[Keys.PREFETCH_ENABLED] = next.prefetchEnabled
-            prefs[Keys.QUIC_ENABLED] = next.quicEnabled
             prefs[Keys.BFCACHE_ENABLED] = next.bfCacheEnabled
             prefs[Keys.APP_LANGUAGE] = next.appLanguage
             prefs[Keys.LAST_UPDATE_CHECK] = next.lastUpdateCheckAt

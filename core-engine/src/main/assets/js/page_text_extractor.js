@@ -1,9 +1,9 @@
 (function () {
   'use strict';
 
-  var MAX_NODES = 18000;
-  var MAX_BLOCKS = 600;
-  var MAX_TOTAL_CHARS = 480000;
+  var MAX_NODES = 22000;
+  var MAX_BLOCKS = 700;
+  var MAX_TOTAL_CHARS = 500000;
 
   var SKIP_TAGS = {
     SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, MATH: 1,
@@ -23,6 +23,30 @@
     LABEL: 1, BUTTON: 1
   };
 
+  var HEADING_TAGS = {
+    H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1
+  };
+
+  var SEMANTIC_ROLES = {
+    heading: 'heading',
+    alert: 'text',
+    status: 'text',
+    note: 'text',
+    definition: 'text',
+    caption: 'text',
+    term: 'text',
+    listitem: 'list',
+    cell: 'table',
+    columnheader: 'table',
+    rowheader: 'table',
+    article: 'text'
+  };
+
+  var SUBTLE_INLINE_SEMANTIC_TAGS = {
+    TIME: 1, CODE: 1, KBD: 1, SAMP: 1, VAR: 1, DATA: 1,
+    OUTPUT: 1, MARK: 1, CITE: 1, Q: 1, ABBR: 1, SMALL: 1
+  };
+
   var PRE_TAGS = { PRE: 1, CODE: 1 };
 
   // At least one real word (2+ Unicode letters in any script) OR a CJK/Hangul ideograph/syllable.
@@ -39,6 +63,14 @@
   } catch (e) {
     LETTER_RE = /[A-Za-z\u0400-\u04FF\u00C0-\u024F\u0370-\u03FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/g;
   }
+
+  // Universal structured/compact tokens commonly placed in subtle/inline UI blocks:
+  // versions (v0.1.0-beta.44, 1.2.3), dates (2026-12-29), hashes/IDs (#1234, a1b2c3d),
+  // prices/currencies ($19.99, 490 ₽), sizes/units/percentages (14.2 MB, 99.9%).
+  var VERSION_RE = /\bv?\d+(?:\.\d+)+(?:[-+._][A-Za-z0-9]+)*\b/i;
+  var DATE_RE = /\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/;
+  var METRIC_RE = /(?:^|\s)[$€£¥₽₩₹]\s?\d+(?:[.,\s]\d+)*|\b\d+(?:[.,]\d+)?\s?(?:%(?!\w)|°[CF]?(?!\w)|(?:KB|MB|GB|TB|B|ms|fps|Hz|kHz|MHz|GHz|px|dp|km|kg|g|m|cm|mm|hr|min|sec)\b)/i;
+  var IDENTIFIER_RE = /^(?:#\d{1,10}|[0-9a-f]{7,64}|[A-Z]{2,}-\d+)$/i;
 
   var CODE_JUNK_RE = /(?:^|\s)(?:function\s*\(|const\s+\w+\s*=|let\s+\w+\s*=|var\s+\w+\s*=|window\.__|document\.querySelector|rgba?\(\s*\d|hsla?\(\s*\d|data:image\/|var\(--|@media\s|@keyframes\s)/i;
   var PURE_URL_RE = /^(?:https?:\/\/|www\.|mailto:|tel:)\S+$/i;
@@ -60,27 +92,52 @@
     return s;
   }
 
-  function isGarbage(text, isPreformatted) {
+  function isStructuredToken(text) {
+    if (!text || text.length > 96) return false;
+    return VERSION_RE.test(text) || DATE_RE.test(text) || METRIC_RE.test(text) || IDENTIFIER_RE.test(text);
+  }
+
+  function isGarbage(text, isPreformatted, isSemanticPriority) {
     if (!text) return true;
     if (text.length < 2) return true;
-    if (!HAS_WORD_RE.test(text)) return true;
     if (PURE_URL_RE.test(text)) return true;
 
-    if (!isPreformatted) {
-      if (CODE_JUNK_RE.test(text) && text.length < 400) return true;
-      var nonSpace = text.replace(/\s/g, '');
-      if (!nonSpace.length) return true;
-      var letters = nonSpace.match(LETTER_RE);
-      var letterCount = letters ? letters.length : 0;
-      if (letterCount < 2) return true;
-      // Reject dense symbol/punctuation/brace/hash noise
-      var symbolCount = (nonSpace.match(/[{};=<>\\|`^~@#$%*_]/g) || []).length;
-      if (symbolCount / nonSpace.length > 0.25) return true;
-      if (letterCount / nonSpace.length < 0.32 && text.length < 80) return true;
-      // Reject single repeated characters like "aaaaaaa"
-      if (text.length >= 6 && /^(.)\1+$/.test(nonSpace.toLowerCase())) return true;
+    if (isPreformatted) return false;
+
+    if (CODE_JUNK_RE.test(text) && text.length < 400) return true;
+
+    var structured = isStructuredToken(text);
+    // Semantic headings, roles, <time>, <data>, <code>/<kbd>, or structured version/date/metric tokens
+    // bypass strict letter-ratio checks so values like "v0.1.0-beta.44", "v1.2.3", "2026-12-29", "#412" survive.
+    if (structured && text.length <= 96) {
+      var badNoise = (text.match(/[{};=<>\\|`^~]/g) || []).length;
+      return badNoise > 0;
     }
+
+    if (!HAS_WORD_RE.test(text)) return true;
+
+    var nonSpace = text.replace(/\s/g, '');
+    if (!nonSpace.length) return true;
+    var letters = nonSpace.match(LETTER_RE);
+    var letterCount = letters ? letters.length : 0;
+    if (letterCount < 2) return true;
+    var symbolCount = (nonSpace.match(/[{};=<>\\|`^~@#$%*_]/g) || []).length;
+    if (!isSemanticPriority && symbolCount / nonSpace.length > 0.25) return true;
+    if (!isSemanticPriority && letterCount / nonSpace.length < 0.32 && text.length < 80) return true;
+    if (text.length >= 6 && /^(.)\1+$/.test(nonSpace.toLowerCase())) return true;
     return false;
+  }
+
+  function getRole(el) {
+    if (!el || !el.getAttribute) return '';
+    return (el.getAttribute('role') || '').trim().toLowerCase();
+  }
+
+  function isSemanticHeadingOrBlock(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (HEADING_TAGS[el.tagName] || SUBTLE_INLINE_SEMANTIC_TAGS[el.tagName]) return true;
+    var role = getRole(el);
+    return !!(role && SEMANTIC_ROLES[role]);
   }
 
   function isElementVisible(el, win) {
@@ -101,12 +158,11 @@
       return false;
     }
     if (parseFloat(style.opacity) === 0) return false;
-    // Allow elements with overflow visible or display contents even if rect is 0
     if (style.display === 'contents') return true;
     try {
       var rect = el.getBoundingClientRect();
-      if (rect && rect.width === 0 && rect.height === 0) {
-        // Still skip truly collapsed boxes
+      var hasClientRects = el.getClientRects ? el.getClientRects().length > 0 : false;
+      if (rect && rect.width === 0 && rect.height === 0 && !hasClientRects) {
         if (el.childElementCount === 0) return false;
         if (style.overflow === 'hidden' || style.overflow === 'clip') return false;
       }
@@ -119,9 +175,14 @@
   function isVisualBlock(el, win) {
     if (!el || el.nodeType !== 1) return false;
     if (BLOCK_TAGS[el.tagName]) return true;
+    var role = getRole(el);
+    if (role && SEMANTIC_ROLES[role]) return true;
     try {
       var d = win.getComputedStyle(el).display;
-      if (d === 'block' || d === 'flex' || d === 'grid' || d === 'list-item' || d === 'table-cell' || d === 'table-row') {
+      if (
+        d === 'block' || d === 'flex' || d === 'grid' ||
+        d === 'list-item' || d === 'table-cell' || d === 'table-row'
+      ) {
         return true;
       }
     } catch (e) {
@@ -130,23 +191,23 @@
     return false;
   }
 
-  function getDirectText(el, win) {
-    var parts = [];
-    var child = el.firstChild;
+  // Returns true if an element contains (within bounded depth) a visual block,
+  // semantic heading, iframe, or open shadow root — prevents dropping e.g. <a><h1 class="d-inline">v1.0</h1></a>.
+  function hasBlockDescendant(el, win, depth) {
+    if (!el || depth > 5) return false;
+    var child = el.firstElementChild;
     while (child) {
-      if (child.nodeType === 3) {
-        var t = child.nodeValue;
-        if (t && t.trim()) parts.push(t);
-      } else if (child.nodeType === 1 && !SKIP_TAGS[child.tagName] && child.tagName !== 'IFRAME') {
-        if (child.tagName === 'BR') {
-          parts.push('\n');
-        } else if (!isVisualBlock(child, win) && isElementVisible(child, win)) {
-          parts.push(collectInlineText(child, win, 0));
+      if (!SKIP_TAGS[child.tagName]) {
+        if (isVisualBlock(child, win) || child.tagName === 'IFRAME' || child.shadowRoot) {
+          return true;
+        }
+        if (child.firstElementChild && hasBlockDescendant(child, win, depth + 1)) {
+          return true;
         }
       }
-      child = child.nextSibling;
+      child = child.nextElementSibling;
     }
-    return parts.join(' ');
+    return false;
   }
 
   function collectInlineText(el, win, depth) {
@@ -161,9 +222,7 @@
       } else if (child.nodeType === 1) {
         if (child.tagName === 'BR') {
           parts.push('\n');
-        } else if (child.tagName === 'IMG') {
-          // ignore image alt noise unless explicitly meaningful? skip alt noise to avoid junk
-        } else if (!isVisualBlock(child, win)) {
+        } else if (child.tagName !== 'IMG' && !isVisualBlock(child, win) && !hasBlockDescendant(child, win, 0)) {
           parts.push(collectInlineText(child, win, depth + 1));
         }
       }
@@ -172,12 +231,27 @@
     return parts.join('');
   }
 
-  function hasBlockChild(el, win) {
-    var child = el.firstElementChild;
-    while (child) {
-      if (!SKIP_TAGS[child.tagName] && isVisualBlock(child, win)) return true;
-      child = child.nextElementSibling;
-    }
+  function kindForElement(el) {
+    var tag = el.tagName;
+    if (HEADING_TAGS[tag]) return 'heading';
+    var role = getRole(el);
+    if (role && SEMANTIC_ROLES[role]) return SEMANTIC_ROLES[role];
+    if (tag === 'BLOCKQUOTE') return 'quote';
+    if (tag === 'LI' || tag === 'DD' || tag === 'DT') return 'list';
+    if (tag === 'TD' || tag === 'TH' || tag === 'CAPTION') return 'table';
+    if (tag === 'CODE' || tag === 'KBD' || tag === 'SAMP') return 'code';
+    return 'text';
+  }
+
+  function isSubtleBadgeOrStandaloneInline(el, win) {
+    if (!el || el.nodeType !== 1) return false;
+    if (SUBTLE_INLINE_SEMANTIC_TAGS[el.tagName]) return true;
+    try {
+      var d = win.getComputedStyle(el).display;
+      if (d === 'inline-flex' || d === 'inline-grid' || d === 'inline-block') {
+        return true;
+      }
+    } catch (e) {}
     return false;
   }
 
@@ -187,7 +261,6 @@
     }
 
     var stack = [root];
-    // Traverse in document order (reverse push onto stack)
     while (stack.length > 0) {
       if (state.nodes >= MAX_NODES || state.blocks.length >= MAX_BLOCKS || state.totalChars >= MAX_TOTAL_CHARS) {
         break;
@@ -210,15 +283,22 @@
         }
         if (!isElementVisible(el, win)) continue;
 
-        // Always traverse open Shadow DOM
         if (el.shadowRoot) {
           extractFromRoot(el.shadowRoot, win, state);
         }
 
-        // Leaf-most PRE block: emit formatted text directly without splitting lines into children
+        // Closed <details> hides body children in browsers, but its <summary> is still visible.
+        if (el.tagName === 'DETAILS' && !el.hasAttribute('open')) {
+          var summary = el.querySelector(':scope > summary');
+          if (summary && isElementVisible(summary, win)) {
+            stack.push(summary);
+          }
+          continue;
+        }
+
         if (PRE_TAGS[el.tagName] && el.tagName === 'PRE') {
           var preText = normalizeText(el.innerText || el.textContent, true);
-          if (!isGarbage(preText, true)) {
+          if (!isGarbage(preText, true, true)) {
             pushBlock(state, preText, 'code');
           }
           continue;
@@ -226,45 +306,78 @@
 
         var isBlock = isVisualBlock(el, win);
         if (isBlock) {
-          if (!hasBlockChild(el, win)) {
+          var hasNestedBlock = hasBlockDescendant(el, win, 0);
+          var priority = isSemanticHeadingOrBlock(el);
+          if (!hasNestedBlock) {
             var leafRaw = el.innerText !== undefined ? el.innerText : el.textContent;
             var keepNl = (el.tagName === 'P' || el.tagName === 'BLOCKQUOTE' || el.tagName === 'LI' || el.tagName === 'ARTICLE');
             var clean = normalizeText(leafRaw, keepNl);
-            var isTinyUiControl = (el.tagName === 'BUTTON' || (el.getAttribute && el.getAttribute('role') === 'button')) && clean.split(/\s+/).length <= 2 && clean.length < 22;
-            if (!isTinyUiControl && !isGarbage(clean, false)) {
-              var tag = el.tagName;
-              var kind = (tag === 'H1' || tag === 'H2' || tag === 'H3' || tag === 'H4' || tag === 'H5' || tag === 'H6')
-                ? 'heading'
-                : (tag === 'BLOCKQUOTE'
-                  ? 'quote'
-                  : (tag === 'LI' || tag === 'DD' || tag === 'DT'
-                    ? 'list'
-                    : (tag === 'TD' || tag === 'TH' || tag === 'CAPTION' ? 'table' : 'text')));
-              pushBlock(state, clean, kind);
+            var isTinyUiControl = (el.tagName === 'BUTTON' || getRole(el) === 'button') &&
+              clean.split(/\s+/).length <= 2 &&
+              clean.length < 22 &&
+              !isStructuredToken(clean);
+            if (!isTinyUiControl && !isGarbage(clean, false, priority)) {
+              pushBlock(state, clean, kindForElement(el));
               continue;
             }
           } else {
-            // Container has block children: only capture its own direct non-block text (if any)
-            var direct = normalizeText(getDirectText(el, win), true);
-            if (!isGarbage(direct, false)) {
-              pushBlock(state, direct, 'text');
-            }
-            // Push block/relevant children in reverse document order
-            var children = el.children;
-            if (children) {
-              for (var i = children.length - 1; i >= 0; i--) {
-                var ch = children[i];
-                if (!SKIP_TAGS[ch.tagName] && (isVisualBlock(ch, win) || ch.tagName === 'IFRAME' || ch.shadowRoot)) {
-                  stack.push(ch);
+            var pendingInline = [];
+            var toPush = [];
+            var node = el.firstChild;
+            while (node) {
+              if (node.nodeType === 3) {
+                if (node.nodeValue && node.nodeValue.trim()) pendingInline.push(node.nodeValue);
+              } else if (node.nodeType === 1 && !SKIP_TAGS[node.tagName]) {
+                if (node.tagName === 'BR') {
+                  pendingInline.push('\n');
+                } else if (
+                  node.tagName === 'IFRAME' ||
+                  node.shadowRoot ||
+                  isVisualBlock(node, win) ||
+                  hasBlockDescendant(node, win, 0)
+                ) {
+                  if (pendingInline.length) {
+                    var flushed = normalizeText(pendingInline.join(' '), true);
+                    if (!isGarbage(flushed, false, false)) {
+                      pushBlock(state, flushed, 'text');
+                    }
+                    pendingInline = [];
+                  }
+                  toPush.push(node);
+                } else if (isElementVisible(node, win)) {
+                  if (isSubtleBadgeOrStandaloneInline(node, win)) {
+                    var badgeText = normalizeText(collectInlineText(node, win, 0), false);
+                    if (!isGarbage(badgeText, false, true)) {
+                      if (pendingInline.length) {
+                        var preBadge = normalizeText(pendingInline.join(' '), true);
+                        if (!isGarbage(preBadge, false, false)) {
+                          pushBlock(state, preBadge, 'text');
+                        }
+                        pendingInline = [];
+                      }
+                      pushBlock(state, badgeText, kindForElement(node));
+                    }
+                  } else {
+                    pendingInline.push(collectInlineText(node, win, 0));
+                  }
                 }
               }
+              node = node.nextSibling;
+            }
+            if (pendingInline.length) {
+              var tail = normalizeText(pendingInline.join(' '), true);
+              if (!isGarbage(tail, false, false)) {
+                pushBlock(state, tail, 'text');
+              }
+            }
+            for (var i = toPush.length - 1; i >= 0; i--) {
+              stack.push(toPush[i]);
             }
             continue;
           }
         }
       }
 
-      // ShadowRoot or non-block wrapper: push all element children
       var kids = el.children;
       if (kids) {
         for (var j = kids.length - 1; j >= 0; j--) {
@@ -276,7 +389,6 @@
 
   function pushBlock(state, text, kind) {
     if (!text) return;
-    // Truncate extremely massive single blobs cleanly
     if (text.length > 8000) {
       text = text.slice(0, 8000).trim();
     }
@@ -292,14 +404,13 @@
     if (document.body) {
       extractFromRoot(document.body, window, state);
     }
-    // Fallback if body yielded nothing (e.g. non-standard HTML or bare Shadow host)
     if (state.blocks.length === 0 && document.documentElement) {
       var fallback = normalizeText(document.body ? document.body.innerText : document.documentElement.innerText, true);
       if (fallback) {
         var chunks = fallback.split(/\n{2,}|\n(?=[A-Z\u0410-\u042F])/);
         for (var k = 0; k < chunks.length && state.blocks.length < MAX_BLOCKS; k++) {
           var c = normalizeText(chunks[k], true);
-          if (!isGarbage(c, false)) pushBlock(state, c, 'text');
+          if (!isGarbage(c, false, true)) pushBlock(state, c, 'text');
         }
       }
     }

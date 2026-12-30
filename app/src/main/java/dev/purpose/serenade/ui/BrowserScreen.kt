@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import dev.purpose.serenade.BuildConfig
+import dev.purpose.serenade.R
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.SereneGlassToastHost
 import dev.purpose.serenade.design.theme.LocalSerenePalette
@@ -62,6 +63,7 @@ import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.engine.HardenedWebSettings
 import dev.purpose.serenade.engine.SerenadeWebViewClient
+import dev.purpose.serenade.media.pip.PipController
 import dev.purpose.serenade.ui.components.AdaptiveAddressBar
 import dev.purpose.serenade.ui.components.ArchiveSheet
 import dev.purpose.serenade.ui.components.BookmarksSheet
@@ -375,14 +377,16 @@ fun BrowserScreen(
 
             // True Column shell: mathematically zero extra gap above or below the bar in TOP or BOTTOM mode.
             Column(modifier = Modifier.fillMaxSize()) {
-                if (!isBarBottom) addressBarContent()
+                if (!state.isInPipMode && !isBarBottom) addressBarContent()
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .then(
-                            if (isBarBottom) {
+                            if (state.isInPipMode) {
+                                Modifier
+                            } else if (isBarBottom) {
                                 Modifier.statusBarsPadding()
                             } else {
                                 // Restore IME inset dropped in a9b8823 so focused inputs lift above the keyboard.
@@ -498,7 +502,7 @@ fun BrowserScreen(
                     }
                 }
 
-                if (isBarBottom) addressBarContent()
+                if (!state.isInPipMode && isBarBottom) addressBarContent()
             }
         }
 
@@ -510,7 +514,6 @@ fun BrowserScreen(
             canGoForward = activeTab.canGoForward,
             isBookmarked = state.isCurrentBookmarked,
             isDesktopMode = activeTab.isDesktopMode,
-            isDarkModeOn = darkeningActive,
             isNewTab = activeTab.isNewTab,
             onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
             onBack = { viewModel.webViewPool.getExisting(activeTab.id)?.goBack() },
@@ -527,6 +530,17 @@ fun BrowserScreen(
                 }
             },
             onToggleDesktop = { viewModel.toggleDesktopMode() },
+            onEnterPip = {
+                val act = activity ?: return@PrismMorphMenu
+                val wv = viewModel.webViewPool.getExisting(activeTab.id)
+                if (wv == null || activeTab.isNewTab) {
+                    viewModel.showToast(context.getString(R.string.pip_no_video))
+                } else {
+                    PipController.enterPip(act, wv) {
+                        viewModel.showToast(context.getString(R.string.pip_no_video))
+                    }
+                }
+            },
             onOpenTabs = {
                 val wv = viewModel.webViewPool.getExisting(activeTab.id)
                 viewModel.captureThumbnail(activeTab.id, wv)
@@ -719,21 +733,23 @@ fun BrowserScreen(
             downloads.filter { it.status == "downloading" || it.status == "queued" }
         }
         val baseLiftBottom = if (activeTab.isNewTab || settings.addressBarPosition == AddressBarPosition.BOTTOM || state.overlay == ActiveOverlay.TABS) 72.dp else 0.dp
-        DownloadProgressPillHost(
-            activeDownloads = activeDownloads,
-            onClick = { viewModel.setOverlay(ActiveOverlay.DOWNLOADS) },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = baseLiftBottom),
-        )
+        if (!state.isInPipMode) {
+            DownloadProgressPillHost(
+                activeDownloads = activeDownloads,
+                onClick = { viewModel.setOverlay(ActiveOverlay.DOWNLOADS) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = baseLiftBottom),
+            )
 
-        val toastLiftBottom = if (activeDownloads.isNotEmpty()) baseLiftBottom + 66.dp else baseLiftBottom
-        SereneGlassToastHost(
-            toast = state.toast,
-            onDismiss = { viewModel.dismissToast() },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = toastLiftBottom),
-        )
+            val toastLiftBottom = if (activeDownloads.isNotEmpty()) baseLiftBottom + 66.dp else baseLiftBottom
+            SereneGlassToastHost(
+                toast = state.toast,
+                onDismiss = { viewModel.dismissToast() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = toastLiftBottom),
+            )
+        }
     }
 }

@@ -66,3 +66,5 @@ Thumbs.db
 *.bak
 *.orig
 .ref/
+*.zip
+icons_selected/

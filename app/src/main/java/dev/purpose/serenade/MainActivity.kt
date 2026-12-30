@@ -144,10 +144,24 @@ class MainActivity : ComponentActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        viewModel.setInPipMode(isInPictureInPictureMode)
         if (!isInPictureInPictureMode) {
             val activeId = viewModel.uiState.value.activeTabId
             PipController.restorePip(viewModel.webViewPool.getExisting(activeId))
         }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) return
+        if (customVideoView != null) {
+            PipController.enterPipDirect(this)
+            return
+        }
+        val state = viewModel.uiState.value
+        if (state.activeTab.isNewTab || state.activeTab.isCrashed) return
+        val webView = viewModel.webViewPool.getExisting(state.activeTabId) ?: return
+        PipController.enterPipIfPlaying(this, webView)
     }
 
     override fun onResume() {
