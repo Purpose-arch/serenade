@@ -28,4 +28,6 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.browser)
     implementation(libs.kotlinx.coroutines.android)
+
+    testImplementation(libs.junit)
 }

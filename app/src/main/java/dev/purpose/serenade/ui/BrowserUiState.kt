@@ -21,6 +21,7 @@ enum class ActiveOverlay {
     TEXT_BLOCKS,
     SETTINGS,
     FLAGS,
+    SITE_INFO,
 }
 
 data class PendingExternalAppPrompt(

@@ -1,79 +1,57 @@
-# Serenade — правила разработки и философия проекта
+# Serenade — актуальные правила разработки и архитектура
 
-Этот файл задаёт единые правила работы для всех агентов и разработчиков в репозитории `dev.purpose.serenade`.
+Этот файл задаёт рабочие правила для агентов и разработчиков в репозитории `dev.purpose.serenade`.
 
-## 1. Философия приложения
+## 1. Приоритет документов
 
-Serenade — минималистичный, быстрый и спокойный Android-браузер на базе `WebView` + `Rust adblock-jni`.
+**`TODO.md` — главный источник истины.** Если старые ограничения или привычки конфликтуют с `TODO.md`, побеждает `TODO.md`.
 
-- **Чистый экран без шума.** Никаких лент новостей, виджетов, рекламных счётчиков, бейджей блокировщика или лишних кнопок внутри адресной капсулы.
-- **Тихий adblock.** Блокировка рекламы, трекеров и фишинга работает полностью незаметно (4 слоя: `shouldInterceptRequest`, Service Worker, косметический CSS и uBO scriptlets в `WORLD_ISOLATED`).
-- **Адаптивный верх/низ без швов.** Адресная строка плавно окрашивается в цвет верхней полосы сайта (`animateColorAsState` с контрастными иконками статус-бара) и не имеет жёсткого `border-bottom`.
-- **Локальная приватность.** История и закладки (плоский список без папок) хранятся локально в Room 3.0. Приватная вкладка — одна, изолирована через `MULTI_PROFILE`, с полной очисткой при закрытии.
-- **Единая эстетика.** Тема по умолчанию — `pure monochrome` (`#E5E7EB` на `#000000` OLED) с поддержкой остальных пресетов Serenity. Подписи интерфейса — **только на английском языке**, строго в **нижнем регистре (`lowercase`)**, и хранятся в **одном файле локалей** (`app/src/main/res/values/strings.xml`). Не создавать `values-ru/` и не дублировать файлы переводов.
+## 2. Направление продукта
 
-### Жёсткие запреты (не нарушать)
+Serenade — быстрый, приватный и визуально цельный Android-браузер на базе `WebView` + `Rust adblock-jni` с полным набором современных возможностей:
 
-- Нет Gecko / GeckoView и нет форка Chromium.
-- Нет именованных сессий, контейнеров или пользовательских профилей (только 1 приватная вкладка `MULTI_PROFILE`).
-- Нет VPN-интерфейса / `ProxyController` внутри браузера.
-- Нет режима чтения, встроенного переводчика, собственного хранилища паролей (только Autofill / Credential Manager) и конструктора тулбара.
-- Нет счётчика/щита/бейджа блокировщика и лишних кнопок внутри адресной капсулы (только иконка TLS + домен по центру).
-- Нет папок закладок (только плоский список избранного).
-- Нет текстовой подписи на кнопке `+` в переключателе вкладок (только круглая кнопка-иконка).
-- Нет кнопки архива в меню `⋯` и на `serenade://newtab` (архив живёт только внутри `DepthStackTabSwitcher`).
-- Подсказки омнибокса выключены по умолчанию (`suggestionsEnabled = false`).
-- Иконки рисуются единой монолинией (`24.dp`, rounded caps/joins) — без эмодзи и временных SVG.
+- **Только универсальные решения.** Запрещён хардкод под конкретные домены/сайты — любые фиксы WebView, adblock, косметики, медиа и совместимости должны работать универсально для всех сайтов.
+- **Сильная многоуровневая защита:** `shouldInterceptRequest`, Service Worker interception, `list_preparser.rs` (uBO `!#if`/`!#else`/`!#endif`, BOM, hosts→ABP), типизированные `BlockedResponse` (`200 OK` + 1×1 GIF), косметические правила и scriptlets в `scriptletGlobals`-замыкании, `ContentBridge` (origin-aware `WebMessageListener`), `SitePolicy`, `AuthCookieAllowedDomain`, `CookiesControlStore`, `FingerprintSeedManager`, `AutoconsentReloadLoopDetector`, `DownloadRedirectInterceptor`, `FilterListContentValidator`.
+- **Полноценные возможности браузера (из `TODO.md`):**
+  - Изолированные профили/контейнеры поверх `androidx.webkit` `MULTI_PROFILE`.
+  - Элемент-пикер, Element Zapper, Element Unpicker и управление правилами `domain##selector`.
+  - Извлечение текста (Readability + `JSON-LD` `articleBody`), Reader Mode, экспорт в Markdown/PDF.
+  - Встроенный перевод страниц/абзацев (`text_node_monitor.js`), PDF-просмотрщик, озвучка (TTS).
+  - `MediaHub`, `grabber_scan.js`, запрет автовоспроизведения, фоновое воспроизведение (`background_playback.js`), PiP.
+  - Поиск по странице (`find_scan.js`), DevTools (`devtools_network.js` и др.) за флагом, кастомные поисковики/`!bang`, кастомизация тулбара.
+  - Импорт/экспорт закладок (Netscape HTML) и правил.
+  - `UserscriptMetadataParser` (`@match`, `@include`, `@exclude`, `@run-at`, `@grant`, `@require`).
+- **Локализация:** поддерживаются английский (`app/src/main/res/values/strings.xml`) и русский (`app/src/main/res/values-ru/strings.xml`) с учётом `settings.appLanguage`. Существующая сдержанная типографика и единая монолинейная иконография сохраняются.
+- **Настоящий Liquid Glass и плавная физика:** AGSL-шейдеры (`RuntimeShaderCache`, `LiquidGlassLens`), пружинная физика (`SereneMotion`, `PrismPopupPhysics`), обновления анимаций в `graphicsLayer` и уважение `rememberPrefersReducedMotion()`.
+- **Без движка Gecko/Chromium fork:** основой остаётся системный Android `WebView` + `androidx.webkit`.
 
-## 2. Дизайн-код и анимации
+## 3. Архитектура и модули
 
-- **Концентрическая геометрия.** Вложенные скругления считаются по формуле `R_inner = max(minRadius, R_outer - padding)` с симметричными отступами.
-- **Liquid Glass без артефактов.** Стеклянные поверхности рисуются через `Modifier.sereneGlass` (`drawWithCache`) без тяжёлого `RenderEffect`. Списки группируются через `expressiveGroupShape` (`24.dp` снаружи, `6.dp` внутри, зазор `3.dp`).
-- **Живая физика.** Все интерактивные переходы строятся на непрерывных пружинах (`DockSpring`, `PrismPopupPhysics`, `SereneMotion`):
-  - Мягкое ускорение, ощутимая, но благородная упругость (`ζ ≈ 0.72–0.84` на входе, без мультяшного «желе»), быстрый собранный выход (`ζ ≈ 0.88–0.94`).
-  - Непрерывные анимации и жесты обновляются **внутри `graphicsLayer`**, без лишних рекомпозиций на кадр.
-  - Всегда учитывать `rememberPrefersReducedMotion()` — если анимации уменьшены или выключены пользователем, переходы мгновенные или предельно спокойные.
-- **Тактильный отклик.** Капсулы, кнопки и переключение карточек в стеке используют `SereneHaptics` (`performSereneSegmentTick` и т. д.).
+- `app/` — Compose UI (`BrowserScreen`, `SiteInfoSheet`, `PrismMorphMenu`, `DepthStackTabSwitcher`, `SettingsScreen`, `FlagsDebugScreen`) и изолированные контроллеры в `app/.../ui/controllers/` (`TabSessionController`, `DownloadsController`, `SitePolicyController`, `PageToolsController`, `UpdateController`, `BrowserDialogQueue`). `BrowserViewModel` держится тонким фасадом.
+- `core-adblock/` — `AdblockManager`, `BlockedResponse`, `BlockedEventLog`, `FilterListContentValidator`, `FilterUpdateWorker`.
+- `core-data/` — Room 3.0 (`exportSchema = true`), `SitePolicy`, `CookiesControlStore`, `AutoconsentReloadLoopDetector`, `FingerprintSeedManager`, `UserElementRuleCodec`, `UrlTrackingCleaner`, `BookmarkHtmlCodec`, `SearchResolver`.
+- `core-design/` — палитры, `SereneMotion`, `SereneGlass`, `RuntimeShaderCache`, `LiquidGlassLens`, иконки и тактильный отклик (`SereneHaptics`).
+- `core-engine/` — `WebViewPool`, `HardenedWebSettings`, `SerenadeWebViewClient`, `SerenadeWebChromeClient`, `ContentBridge`, `ContentScopeConfig`, `LocalCrashLog`, `UserscriptInjector`, `UserscriptMetadataParser`, `EngineBootstrap` и JS-модули в `assets/js/`.
+- `feature-media/` — `MediaHub`, `DownloadWorker`, `DownloadRedirectInterceptor`, `DownloadOpener`, `BlobDownloadSaver`, `ImageActionHelper`, `PipController`, `BackgroundMediaService`, `GitHubUpdateChecker`.
+- `rust/adblock-jni/` — нативный движок `adblock-rust` (`arc-swap`, `list_preparser.rs`, `panic::catch_unwind` на всех JNI-входах, `scriptletGlobals`).
 
-## 3. Как работать с кодом
+## 4. Правила кода и безопасности
 
-- **Никаких заглушек и полумер.** Не оставлять `TODO`, mock-логику или частично работающий код — каждая задача доводится до конца.
-- **Без монолитов.** Любой `.kt` файл должен быть строго **`< 800` строк** (проверяется в `ship.sh` и CI). Разбивать крупные экраны и логику на сфокусированные файлы с одной зоной ответственности.
-- **Kotlin Coding Conventions.** 4 пробела, `val` по умолчанию, именованные аргументы при большом числе параметров, trailing commas в многострочных списках.
-- **Без неподтверждённых заявлений.** Не писать, что «всё исправлено и компилируется без ошибок», если не запускались реальный компилятор, тесты или CI.
-- **Логика безопасности WebView.** Никогда не вызывать `handler.proceed()` на SSL-ошибках молча, не выдавать camera/mic/geo permissions без подтверждения, держать `allowFileAccess = false` и `allowContentAccess = false`.
-- **Чистый репозиторий.** Не коммитить ключи/keystore (`.jks`, `.keystore`, `.b64`), `.apk`, временные логи, `TASKS.md` и `SERENADE_MASTER_SPEC.md`.
+- **Чистая декомпозиция вместо искусственного лимита строк.** Жёсткое правило `< 800` строк снято (по `TODO.md`): файлы делятся по зонам ответственности и читаемости, а не ради сжатия.
+- **Никаких заглушек и скрытых багов.** Каждая интеграция доводится до рабочего состояния и подключается в рантайм, а не остаётся мёртвым файлом.
+- **Безопасность WebView и сети:**
+  - Никогда не вызывать `handler.proceed()` на SSL-ошибках молча.
+  - Не выдавать camera/mic/geo permissions без явного подтверждения.
+  - Держать `allowFileAccess = false` и `allowContentAccess = false`.
+  - В `ContentBridge` проверять `isMainFrame`, лимит размера и rate-limit; в `evaluateJavascript` экранировать строки через `JSONObject.quote` / `JSONArray`.
+  - При редиректах загрузок снимать чувствительные заголовки (`Cookie`, `Authorization`, `Referer`) при downgrade/смене домена (`DownloadRedirectInterceptor`).
+  - В `app/proguard-rules.pro` сохранять `@JavascriptInterface`, `WebMessageListener`, `$$serializer` и системные entry points.
+- **Rust / JNI:** оборачивать все `Java_*` функции в `panic::catch_unwind(AssertUnwindSafe(...))`, сохранять 16 KB ELF page alignment.
+- **Kotlin Conventions:** 4 пробела, `val` по умолчанию, именованные аргументы, trailing commas.
+- **Чистый репозиторий:** не коммитить ключи/keystore (`.jks`, `.keystore`, `.b64`), `.apk`, `dist/`, `.cxx/`.
 
-## 4. Правила `ship.sh` и релиза
+## 5. Проверка, честность и релиз (`ship.sh`)
 
-Скрипт `./ship.sh` запускается строго из корня репозитория:
-
-```bash
-./ship.sh beta "краткое описание изменений"
-./ship.sh patch "краткое описание изменений"
-./ship.sh minor "краткое описание изменений"
-./ship.sh major "краткое описание изменений"
-./ship.sh release "краткое описание изменений" # алиас для patch
-```
-
-Что делает `./ship.sh`:
-1. Автоматически инкрементирует `versionCode` и вычисляет следующий `versionName` / тег `vX.Y.Z[-beta.N]` в `app/build.gradle.kts` (при ошибке откатывает файл).
-2. Проверяет лимит `< 800` строк для всех `.kt` файлов.
-3. Проверяет отсутствие запрещённых файлов (ключей, `.apk`, `dist/`, `.cxx/`, `TASKS.md`, `SERENADE_MASTER_SPEC.md`).
-4. При наличии Java и Android SDK запускает `./gradlew testDebugUnitTest --no-daemon`.
-5. При наличии `cargo` проверяет или собирает `rust/adblock-jni` (`arm64-v8a`, 16 KB ELF page size) и запускает `scripts/check_16kb_alignment.py`.
-6. Индексирует изменения, делает коммит `<message> (<TAG>)`, ставит аннотированный тег `<TAG>` и пушит ветку и тег в `origin`, запуская сборку в GitHub Actions.
-
-**Правило для агентов:** после внесения изменений в проект не забывать проверять лимит строк и чистоту `git status`, а в конце ответа при необходимости напоминать команду `./ship.sh beta "<commit message>"` (либо запускать её, если пользователь прямо попросил зашипить/выпустить билд).
-
-## 5. Режим критика (обязательный самоаудит перед каждым ответом)
-
-Даже без явного запроса пользователя агент обязан прогонять свои правки через жёсткий самокритический чек-лист:
-
-- **Изоляция жестов и событий касания.** Проверять, не протекают ли `PointerEventPass.Initial` / `awaitPointerEvent` из дочерней кнопки в родительский `detectDragGestures` (и наоборот). Если элемент интерактивно тянется сам (например, `⋯` или капсула), его drag не должен двигать родительский бар или экран целиком.
-- **Границы `graphicsLayer` и `clipPath`.** Проверять, что transform/scale/translation/clip применяется ровно к тому слою, который должен двигаться: никогда не оборачивать фиксированный тулбар/адресную строку в `clipPath` или `translationX/Y` превью-слоя страницы — иначе появляется «призрак бара» или дёрганье всего хедера.
-- **Согласованность парных переходов.** Если один экран выходит (например, `DepthStackTabSwitcher`), а другой входит (`NewTabScreen`), мысленно прокрутить каждый момент `0ms → 100ms → 200ms → end`: нет ли обрезанного бара, наслоения полупрозрачных копий, скачка `alpha` или конфликта двух независимых `Animatable`.
-- **WebView и реальная среда.** При жалобах на вёрстку/схлопывание сайтов сначала проверять фактическую версию `com.google.android.webview` из `qa_logs/latest_debug.log`, специфичные баги этой версии (например, `min-height: stretch` / `-webkit-fill-available` → `0px` в WebView 159+), тайминги Turnstile/SPA и вложенные контейнеры (`react-virtuoso` и т. п.), а не ограничиваться поверхностным патчем `#root`.
-- **Симметрия и тактильная целостность.** Все интерактивные кнопки должны давать чистый центрированный отклик (grow-on-press с асимметричной пружиной) без плоских «мёртвых» участков и без рывков на диагоналях.
-- **Честность проверки.** Если сборка Gradle/CI или тест на устройстве не запускались, прямо указывать это и перечислять, какие именно визуальные/тактильные сценарии пользователь должен проверить вживую.
-
+- **Честность верификации:** никогда не заявлять, что «сборка и тесты прошли», если `gradlew`, `cargo`, `node` или тест на устройстве фактически не запускались. Всегда явно перечислять, что проверено, а что нет.
+- **Выпуск билдов:** `./ship.sh <beta|patch|minor|major|release> "<commit message>"` из корня репозитория. Скрипт инкрементирует версию, проверяет отсутствие запрещённых файлов, при наличии инструментов гоняет `./gradlew testDebugUnitTest --no-daemon` и `cargo check` / `cargo ndk`, коммитит, ставит тег и пушит в `origin`.
+- **Контроль жестов и слоёв UI:** следить за изоляцией `pointerInput`, границами `graphicsLayer`/`clipPath`, отсутствием рывков в парных переходах и поддержкой `rememberPrefersReducedMotion()`.

@@ -13,7 +13,7 @@ name = "build_snapshot"
 path = "src/bin/build_snapshot.rs"
 
 [dependencies]
-adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "resource-assembler", "css-validation"] }
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "resource-assembler", "css-validation", "full-regex-handling"] }
 arc-swap = "1.7"
 jni = "0.21"
 once_cell = "1.20"

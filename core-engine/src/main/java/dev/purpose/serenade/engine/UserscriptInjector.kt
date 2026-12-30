@@ -42,10 +42,23 @@ object UserscriptInjector {
         webView: WebView,
         url: String,
         scripts: List<UserscriptEntity>,
+        runAtFilter: String? = null,
     ) {
         if (scripts.isEmpty()) return
         if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return
-        val enabledScripts = scripts.filter { it.enabled && matches(url, it.matchPatterns) }
+        val enabledScripts = scripts.filter { script ->
+            if (!script.enabled) return@filter false
+            val meta = UserscriptMetadataParser.parse(script.source)
+            if (runAtFilter != null && meta.runAt != runAtFilter) return@filter false
+            val matchText = buildString {
+                append(script.matchPatterns)
+                if (meta.matches.isNotEmpty()) { append('\n'); append(meta.matches.joinToString("\n")) }
+                if (meta.includes.isNotEmpty()) { append('\n'); append(meta.includes.joinToString("\n")) }
+            }
+            if (!matches(url, matchText)) return@filter false
+            if (meta.excludes.isNotEmpty() && matches(url, meta.excludes.joinToString("\n"))) return@filter false
+            true
+        }
         if (enabledScripts.isEmpty()) return
         val polyfill = getPolyfill(context)
         val combined = buildString {

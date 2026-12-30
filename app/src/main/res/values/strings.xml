@@ -41,4 +41,7 @@
     <string name="update_now">update</string>
     <string name="install">install</string>
     <string name="later">later</string>
+    <string name="shortcut_new_tab">new tab</string>
+    <string name="shortcut_private_tab">private tab</string>
+    <string name="shortcut_search">search</string>
 </resources>

@@ -399,10 +399,60 @@
     state.totalChars += text.length;
   }
 
+  function extractJsonLdArticleBody() {
+    var ARTICLE_TYPES = {
+      NewsArticle: 1, Article: 1, BlogPosting: 1, ReportageNewsArticle: 1,
+      OpinionNewsArticle: 1, ReviewArticle: 1, TechArticle: 1,
+      ScholarlyArticle: 1, BackgroundNewsArticle: 1, AnalysisNewsArticle: 1
+    };
+    function matchesType(t) {
+      if (!t) return false;
+      var arr = Array.isArray(t) ? t : [t];
+      for (var i = 0; i < arr.length; i++) {
+        if (ARTICLE_TYPES[String(arr[i])]) return true;
+      }
+      return false;
+    }
+    var scripts = document.querySelectorAll('script[type="application/ld+json"]');
+    for (var i = 0; i < scripts.length; i++) {
+      var data;
+      try {
+        data = JSON.parse(scripts[i].textContent || '');
+      } catch (e) {
+        continue;
+      }
+      var items = Array.isArray(data) ? data : (data && data['@graph'] ? data['@graph'] : [data]);
+      for (var j = 0; j < items.length; j++) {
+        var it = items[j];
+        if (it && typeof it === 'object' && matchesType(it['@type']) && typeof it.articleBody === 'string' && it.articleBody.trim().length > 40) {
+          return {
+            headline: typeof it.headline === 'string' ? it.headline : '',
+            body: it.articleBody
+          };
+        }
+      }
+    }
+    return null;
+  }
+
   try {
     var state = { nodes: 0, blocks: [], seen: Object.create(null), totalChars: 0 };
     if (document.body) {
       extractFromRoot(document.body, window, state);
+    }
+    if (state.totalChars < 120) {
+      var jsonLd = extractJsonLdArticleBody();
+      if (jsonLd) {
+        if (jsonLd.headline) {
+          var hClean = normalizeText(jsonLd.headline, false);
+          if (!isGarbage(hClean, false, true)) pushBlock(state, hClean, 'heading');
+        }
+        var bodyParts = normalizeText(jsonLd.body, true).split(/\n{2,}/);
+        for (var m = 0; m < bodyParts.length && state.blocks.length < MAX_BLOCKS; m++) {
+          var p = normalizeText(bodyParts[m], true);
+          if (!isGarbage(p, false, true)) pushBlock(state, p, 'text');
+        }
+      }
     }
     if (state.blocks.length === 0 && document.documentElement) {
       var fallback = normalizeText(document.body ? document.body.innerText : document.documentElement.innerText, true);

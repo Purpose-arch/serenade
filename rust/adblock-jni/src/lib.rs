@@ -1,4 +1,8 @@
+mod list_preparser;
+
 use std::fs;
+use std::io::Write;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -31,6 +35,20 @@ struct EngineStats {
     loaded: bool,
     checked: u64,
     blocked: u64,
+}
+
+/// Prevents Rust panics from unwinding across the JNI FFI boundary and crashing the JVM.
+fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
+}
+
+/// Wraps uBO scriptlets in a shared `scriptletGlobals` closure so multiple scriptlets
+/// on the same page can coordinate state without polluting `window`.
+fn wrap_scriptlet_script(script: String) -> String {
+    if script.trim().is_empty() {
+        return String::new();
+    }
+    format!("(function(){{\nconst scriptletGlobals = {{}};\n{script}\n}})();")
 }
 
 fn read_jstring(env: &mut JNIEnv, input: &JString) -> Option<String> {
@@ -84,18 +102,20 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     snapshot_path: JString,
     resources_json: JString,
 ) -> jboolean {
-    let Some(path_str) = read_jstring(&mut env, &snapshot_path) else {
-        return JNI_FALSE;
-    };
-    let res_opt = read_jstring(&mut env, &resources_json);
-    let path = Path::new(&path_str);
-    match build_engine_from_snapshot(path, res_opt.as_deref()) {
-        Some(engine) => {
-            ENGINE.store(Arc::new(Some(engine)));
-            JNI_TRUE
+    guard(JNI_FALSE, || {
+        let Some(path_str) = read_jstring(&mut env, &snapshot_path) else {
+            return JNI_FALSE;
+        };
+        let res_opt = read_jstring(&mut env, &resources_json);
+        let path = Path::new(&path_str);
+        match build_engine_from_snapshot(path, res_opt.as_deref()) {
+            Some(engine) => {
+                ENGINE.store(Arc::new(Some(engine)));
+                JNI_TRUE
+            }
+            None => JNI_FALSE,
         }
-        None => JNI_FALSE,
-    }
+    })
 }
 
 #[no_mangle]
@@ -106,58 +126,62 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     resources_json: JString,
     out_path: JString,
 ) -> jboolean {
-    let Some(out_path_str) = read_jstring(&mut env, &out_path) else {
-        return JNI_FALSE;
-    };
-
-    let mut filter_set = FilterSet::new(false);
-    let parse_opts = ParseOptions::default();
-
-    let count = env.get_array_length(&raw_lists).unwrap_or(0);
-    for idx in 0..count {
-        let Ok(elem) = env.get_object_array_element(&raw_lists, idx) else {
-            continue;
+    guard(JNI_FALSE, || {
+        let Some(out_path_str) = read_jstring(&mut env, &out_path) else {
+            return JNI_FALSE;
         };
-        let jstr = JString::from(elem);
-        if let Some(content) = read_jstring(&mut env, &jstr) {
-            filter_set.add_filter_list(content, parse_opts);
+
+        let mut filter_set = FilterSet::new(false);
+        let parse_opts = ParseOptions::default();
+
+        let count = env.get_array_length(&raw_lists).unwrap_or(0);
+        for idx in 0..count {
+            let Ok(elem) = env.get_object_array_element(&raw_lists, idx) else {
+                continue;
+            };
+            let jstr = JString::from(elem);
+            if let Some(content) = read_jstring(&mut env, &jstr) {
+                let prepared = list_preparser::prepare(&content);
+                if prepared.rule_lines > 0 {
+                    filter_set.add_filter_list(prepared.text, parse_opts);
+                }
+            }
         }
-    }
 
-    let mut engine = Engine::new_with_filter_set(filter_set);
+        let mut engine = Engine::new_with_filter_set(filter_set);
 
-    if let Some(json_str) = read_jstring(&mut env, &resources_json) {
-        apply_resources(&mut engine, &json_str);
-    }
+        if let Some(json_str) = read_jstring(&mut env, &resources_json) {
+            apply_resources(&mut engine, &json_str);
+        }
 
-    let bytes = engine.serialize();
-    if bytes.is_empty() {
-        return JNI_FALSE;
-    }
+        let bytes = engine.serialize();
+        if bytes.is_empty() {
+            return JNI_FALSE;
+        }
 
-    let target = Path::new(&out_path_str);
-    if let Some(parent) = target.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let tmp_path = format!("{out_path_str}.tmp");
-    let write_ok = (|| -> std::io::Result<()> {
-        use std::io::Write;
-        let mut file = fs::File::create(&tmp_path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if write_ok.is_err() {
-        let _ = fs::remove_file(&tmp_path);
-        return JNI_FALSE;
-    }
-    if fs::rename(&tmp_path, target).is_err() {
-        let _ = fs::remove_file(&tmp_path);
-        return JNI_FALSE;
-    }
+        let target = Path::new(&out_path_str);
+        if let Some(parent) = target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let tmp_path = format!("{out_path_str}.tmp");
+        let write_ok = (|| -> std::io::Result<()> {
+            let mut file = fs::File::create(&tmp_path)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if write_ok.is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            return JNI_FALSE;
+        }
+        if fs::rename(&tmp_path, target).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            return JNI_FALSE;
+        }
 
-    ENGINE.store(Arc::new(Some(engine)));
-    JNI_TRUE
+        ENGINE.store(Arc::new(Some(engine)));
+        JNI_TRUE
+    })
 }
 
 #[no_mangle]
@@ -168,32 +192,35 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     source_url: JString,
     request_type: JString,
 ) -> jstring {
-    let guard = ENGINE.load();
-    let Some(engine) = guard.as_ref() else {
-        return std::ptr::null_mut();
-    };
-    CHECKED_COUNT.fetch_add(1, Ordering::Relaxed);
+    guard(std::ptr::null_mut(), || {
+        let guard_ref = ENGINE.load();
+        let Some(engine) = guard_ref.as_ref() else {
+            return std::ptr::null_mut();
+        };
+        CHECKED_COUNT.fetch_add(1, Ordering::Relaxed);
 
-    let Some(url_str) = read_jstring(&mut env, &url) else {
-        return std::ptr::null_mut();
-    };
-    let source_str = read_jstring(&mut env, &source_url).unwrap_or_default();
-    let type_str = read_jstring(&mut env, &request_type).unwrap_or_else(|| "other".to_string());
+        let Some(url_str) = read_jstring(&mut env, &url) else {
+            return std::ptr::null_mut();
+        };
+        let source_str = read_jstring(&mut env, &source_url).unwrap_or_default();
+        let type_str =
+            read_jstring(&mut env, &request_type).unwrap_or_else(|| "other".to_string());
 
-    let Ok(request) = Request::new(&url_str, &source_str, &type_str, "GET") else {
-        return std::ptr::null_mut();
-    };
+        let Ok(request) = Request::new(&url_str, &source_str, &type_str, "GET") else {
+            return std::ptr::null_mut();
+        };
 
-    let result = engine.check_network_request(&request);
-    let is_blocked = result.filter.is_some() && (result.exception.is_none() || result.important);
-    if is_blocked {
-        BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
-        if let Some(redirect) = result.redirect {
-            return to_jstring(&mut env, &redirect);
+        let result = engine.check_network_request(&request);
+        let is_blocked = result.filter.is_some() && (result.exception.is_none() || result.important);
+        if is_blocked {
+            BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
+            if let Some(redirect) = result.redirect {
+                return to_jstring(&mut env, &redirect);
+            }
+            return to_jstring(&mut env, "__BLOCK__");
         }
-        return to_jstring(&mut env, "__BLOCK__");
-    }
-    std::ptr::null_mut()
+        std::ptr::null_mut()
+    })
 }
 
 #[no_mangle]
@@ -202,26 +229,28 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     _class: JClass,
     url: JString,
 ) -> jstring {
-    let guard = ENGINE.load();
-    let Some(engine) = guard.as_ref() else {
-        return std::ptr::null_mut();
-    };
-    let Some(url_str) = read_jstring(&mut env, &url) else {
-        return std::ptr::null_mut();
-    };
+    guard(std::ptr::null_mut(), || {
+        let guard_ref = ENGINE.load();
+        let Some(engine) = guard_ref.as_ref() else {
+            return std::ptr::null_mut();
+        };
+        let Some(url_str) = read_jstring(&mut env, &url) else {
+            return std::ptr::null_mut();
+        };
 
-    let resources = engine.url_cosmetic_resources(&url_str);
-    let payload = CosmeticPayload {
-        hide_selectors: resources.hide_selectors.into_iter().collect(),
-        style_injections: Vec::new(),
-        injected_script: resources.injected_script,
-        generichide: resources.generichide,
-    };
+        let resources = engine.url_cosmetic_resources(&url_str);
+        let payload = CosmeticPayload {
+            hide_selectors: resources.hide_selectors.into_iter().collect(),
+            style_injections: Vec::new(),
+            injected_script: wrap_scriptlet_script(resources.injected_script),
+            generichide: resources.generichide,
+        };
 
-    match serde_json::to_string(&payload) {
-        Ok(json) => to_jstring(&mut env, &json),
-        Err(_) => std::ptr::null_mut(),
-    }
+        match serde_json::to_string(&payload) {
+            Ok(json) => to_jstring(&mut env, &json),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
 }
 
 #[no_mangle]
@@ -229,14 +258,140 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let loaded = ENGINE.load().is_some();
-    let stats = EngineStats {
-        loaded,
-        checked: CHECKED_COUNT.load(Ordering::Relaxed),
-        blocked: BLOCKED_COUNT.load(Ordering::Relaxed),
-    };
-    match serde_json::to_string(&stats) {
-        Ok(json) => to_jstring(&mut env, &json),
-        Err(_) => std::ptr::null_mut(),
+    guard(std::ptr::null_mut(), || {
+        let loaded = ENGINE.load().is_some();
+        let stats = EngineStats {
+            loaded,
+            checked: CHECKED_COUNT.load(Ordering::Relaxed),
+            blocked: BLOCKED_COUNT.load(Ordering::Relaxed),
+        };
+        match serde_json::to_string(&stats) {
+            Ok(json) => to_jstring(&mut env, &json),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
+}
+
+/// Strips scriptlet/redirect injection directives from untrusted custom filter lists
+/// (`PermissionMask` pattern from `ClintBrowser/native/quiverguard-jni/src/lib.rs`).
+fn strip_untrusted_directives(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.contains("##+js(")
+            || trimmed.contains("#@#+js(")
+            || trimmed.contains("redirect=")
+            || trimmed.contains("redirect-rule=")
+        {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
     }
+    out
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nativeCompileAndSaveWithTrust(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw_lists: JObjectArray,
+    trusted_flags: jni::objects::JBooleanArray,
+    resources_json: JString,
+    out_path: JString,
+) -> jboolean {
+    guard(JNI_FALSE, || {
+        let Some(out_path_str) = read_jstring(&mut env, &out_path) else {
+            return JNI_FALSE;
+        };
+        let count = env.get_array_length(&raw_lists).unwrap_or(0).max(0) as usize;
+        let mut trust_buf = vec![0u8; count];
+        let _ = env.get_boolean_array_region(&trusted_flags, 0, &mut trust_buf);
+
+        let mut filter_set = FilterSet::new(false);
+        let parse_opts = ParseOptions::default();
+
+        for idx in 0..count {
+            let Ok(elem) = env.get_object_array_element(&raw_lists, idx as i32) else {
+                continue;
+            };
+            let jstr = JString::from(elem);
+            if let Some(content) = read_jstring(&mut env, &jstr) {
+                let prepared = list_preparser::prepare(&content);
+                if prepared.rule_lines > 0 {
+                    let is_trusted = trust_buf.get(idx).copied().unwrap_or(0) != 0;
+                    let text = if is_trusted {
+                        prepared.text
+                    } else {
+                        strip_untrusted_directives(&prepared.text)
+                    };
+                    filter_set.add_filter_list(text, parse_opts);
+                }
+            }
+        }
+
+        let mut engine = Engine::new_with_filter_set(filter_set);
+        if let Some(json_str) = read_jstring(&mut env, &resources_json) {
+            apply_resources(&mut engine, &json_str);
+        }
+
+        let bytes = engine.serialize();
+        if bytes.is_empty() {
+            return JNI_FALSE;
+        }
+        let target = Path::new(&out_path_str);
+        if let Some(parent) = target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let tmp_path = format!("{out_path_str}.tmp");
+        let write_ok = (|| -> std::io::Result<()> {
+            let mut file = fs::File::create(&tmp_path)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if write_ok.is_err() || fs::rename(&tmp_path, target).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            return JNI_FALSE;
+        }
+        ENGINE.store(Arc::new(Some(engine)));
+        JNI_TRUE
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nativeShouldBlockDebug(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    source_url: JString,
+    request_type: JString,
+) -> jstring {
+    guard(std::ptr::null_mut(), || {
+        let guard_ref = ENGINE.load();
+        let Some(engine) = guard_ref.as_ref() else {
+            return std::ptr::null_mut();
+        };
+        let Some(url_str) = read_jstring(&mut env, &url) else {
+            return std::ptr::null_mut();
+        };
+        let source_str = read_jstring(&mut env, &source_url).unwrap_or_default();
+        let type_str =
+            read_jstring(&mut env, &request_type).unwrap_or_else(|| "other".to_string());
+        let Ok(request) = Request::new(&url_str, &source_str, &type_str, "GET") else {
+            return std::ptr::null_mut();
+        };
+        let result = engine.check_network_request(&request);
+        let payload = serde_json::json!({
+            "blocked": result.filter.is_some() && (result.exception.is_none() || result.important),
+            "filter": result.filter,
+            "exception": result.exception,
+            "important": result.important,
+            "redirect": result.redirect,
+        });
+        match serde_json::to_string(&payload) {
+            Ok(json) => to_jstring(&mut env, &json),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
 }

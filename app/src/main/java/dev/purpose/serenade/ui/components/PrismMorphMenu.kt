@@ -95,6 +95,7 @@ fun PrismMorphMenu(
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSiteInfo: () -> Unit = {},
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
@@ -416,6 +417,10 @@ fun PrismMorphMenu(
                             onReload()
                             onDismiss()
                         },
+                        onLongClick = {
+                            view.performSereneSegmentTick()
+                            onOpenSiteInfo()
+                        },
                     )
                     SheetHairlineDivider(hairlineColor)
                     SheetNavButton(
@@ -500,6 +505,7 @@ private fun SheetIconTile(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SheetNavButton(
     icon: ImageVector,
@@ -507,6 +513,7 @@ private fun SheetNavButton(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val palette = LocalSerenePalette.current
     val reducedMotion = rememberPrefersReducedMotion()
@@ -525,11 +532,12 @@ private fun SheetNavButton(
         modifier = modifier
             .fillMaxHeight()
             .graphicsLayer { alpha = if (enabled) 1f else 0.28f }
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick,
+                onLongClick = onLongClick,
             ),
         contentAlignment = Alignment.Center,
     ) {

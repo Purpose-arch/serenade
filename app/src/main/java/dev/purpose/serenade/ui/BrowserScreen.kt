@@ -83,6 +83,8 @@ import dev.purpose.serenade.ui.components.PrismMorphMenu
 import dev.purpose.serenade.ui.components.SerenadeWebViewHost
 import dev.purpose.serenade.ui.components.SettingsScreen
 import dev.purpose.serenade.ui.components.SheetNavigationHost
+import dev.purpose.serenade.ui.components.SiteInfoSheet
+import dev.purpose.serenade.data.search.UrlTrackingCleaner
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
@@ -177,6 +179,7 @@ fun BrowserScreen(
         ActiveOverlay.TEXT_BLOCKS,
         ActiveOverlay.SETTINGS,
         ActiveOverlay.FLAGS,
+        ActiveOverlay.SITE_INFO,
         -> true
         else -> false
     }
@@ -522,9 +525,10 @@ fun BrowserScreen(
             onToggleBookmark = { viewModel.toggleBookmarkCurrent() },
             onShare = {
                 if (!activeTab.isNewTab && activeTab.url.isNotBlank()) {
+                    val cleanUrl = UrlTrackingCleaner.clean(activeTab.url)
                     val share = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, activeTab.url)
+                        putExtra(Intent.EXTRA_TEXT, cleanUrl)
                     }
                     runCatching { context.startActivity(Intent.createChooser(share, "share")) }
                 }
@@ -553,6 +557,7 @@ fun BrowserScreen(
             onOpenHistory = { viewModel.setOverlay(ActiveOverlay.HISTORY) },
             onOpenDownloads = { viewModel.setOverlay(ActiveOverlay.DOWNLOADS) },
             onOpenSettings = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
+            onOpenSiteInfo = { viewModel.setOverlay(ActiveOverlay.SITE_INFO) },
         )
 
         // Animated keyboard-anchored Omnibox with single-back dismissal
@@ -628,6 +633,7 @@ fun BrowserScreen(
             ActiveOverlay.TEXT_BLOCKS,
             ActiveOverlay.SETTINGS,
             ActiveOverlay.FLAGS,
+            ActiveOverlay.SITE_INFO,
             -> state.overlay
             else -> null
         }
@@ -697,6 +703,23 @@ fun BrowserScreen(
                     onUpdateSettings = { t -> viewModel.updateSettings(t) },
                     onClose = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
                 )
+                ActiveOverlay.SITE_INFO -> {
+                    val host = activeTab.displayDomain
+                    SiteInfoSheet(
+                        host = host,
+                        isHttps = activeTab.isSecure,
+                        blockedCount = viewModel.blockedCountForActiveTab(),
+                        recentBlocked = viewModel.recentBlockedForActiveTab(),
+                        userRuleCount = viewModel.getElementRulesForHostSync(host).size,
+                        isRelaxed = viewModel.isCurrentSiteRelaxed(),
+                        onToggleRelaxation = { viewModel.toggleSiteRelaxationForCurrentSite() },
+                        onOpenPicker = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementPicker() },
+                        onOpenZapper = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementZapper() },
+                        onOpenUnpicker = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementUnpicker() },
+                        onClearUserRules = { viewModel.clearElementRulesForCurrentSite() },
+                        onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
+                    )
+                }
                 else -> Unit
             }
         }

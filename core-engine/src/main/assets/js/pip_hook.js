@@ -350,8 +350,8 @@
       if (active === lastMediaState) return;
       lastMediaState = active;
       try {
-        if (window.SerenadePageBridge && typeof window.SerenadePageBridge.postMessage === 'function') {
-          window.SerenadePageBridge.postMessage(JSON.stringify({ type: 'media_state', playing: active }));
+        var __sb = (window.SerenadeContentBridge && typeof window.SerenadeContentBridge.postMessage === 'function') ? window.SerenadeContentBridge : window.SerenadePageBridge; if (__sb && typeof __sb.postMessage === 'function') {
+          __sb.postMessage(JSON.stringify({ type: 'media_state', playing: active }));
         }
       } catch (e) {}
     }, 180);

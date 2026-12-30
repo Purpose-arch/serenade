@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_tab"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_tab">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.purpose.serenade"
+            android:targetClass="dev.purpose.serenade.MainActivity"
+            android:data="serenade://newtab" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="private_tab"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_private_tab">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.purpose.serenade"
+            android:targetClass="dev.purpose.serenade.MainActivity"
+            android:data="serenade://private" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="android.intent.action.WEB_SEARCH"
+            android:targetPackage="dev.purpose.serenade"
+            android:targetClass="dev.purpose.serenade.MainActivity" />
+    </shortcut>
+</shortcuts>

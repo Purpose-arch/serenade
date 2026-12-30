@@ -6,14 +6,19 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.purpose.serenade.adblock.CosmeticResources
+import java.util.UUID
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Registers per-origin cosmetic CSS + uBO scriptlets via `DOCUMENT_START_SCRIPT`
  * so Blink applies hiding styles and anti-adblock scriptlets *before first paint*
  * on reloads and subsequent navigations to the same origin.
  *
- * Uses a bounded LRU map (max [MAX_ORIGINS]) to avoid unbounded `ScriptHandler` retention.
+ * Uses:
+ * - per-instance randomized `scriptKey` so pages cannot probe predictable IDs
+ * - bounded LRU map (max [MAX_ORIGINS]) to avoid unbounded `ScriptHandler` retention
+ * - self-healing `MutationObserver` to restore the `<style>` node if a page removes it
  */
 class CosmeticScriptInstaller(
     private val maxOrigins: Int = MAX_ORIGINS,
@@ -23,12 +28,13 @@ class CosmeticScriptInstaller(
         val handler: ScriptHandler,
     )
 
+    private val scriptKey = "__sg" + UUID.randomUUID().toString().replace("-", "").take(12)
     private val entries = LinkedHashMap<String, InstalledEntry>(maxOrigins + 1, 0.75f, true)
 
-    fun buildPayload(resources: CosmeticResources): String {
-        val validSelectors = resources.hideSelectors
+    fun buildPayload(resources: CosmeticResources, extraUserSelectors: List<String> = emptyList()): String {
+        val validSelectors = (resources.hideSelectors + extraUserSelectors)
             .asSequence()
-            .filter { it.isNotBlank() && !it.contains('{') && !it.contains('}') }
+            .filter { isSafeSelector(it) }
             .distinct()
             .toList()
         if (validSelectors.isEmpty() && resources.injectedScript.isBlank()) return ""
@@ -37,18 +43,22 @@ class CosmeticScriptInstaller(
             if (validSelectors.isNotEmpty()) {
                 val jsonArray = JSONArray()
                 for (sel in validSelectors) jsonArray.put(sel)
-                // Insert rules in small chunks via CSSStyleSheet.insertRule() with per-selector
-                // fallback on error so one invalid/unsupported selector never drops the whole sheet.
-                append("(function(){try{var s=document.getElementById('__serenade_cosmetic');")
-                append("if(!s){s=document.createElement('style');s.id='__serenade_cosmetic';")
-                append("(document.head||document.documentElement).appendChild(s);}")
-                append("var sh=s.sheet;if(!sh)return;")
+                val qKey = JSONObject.quote(scriptKey)
+                append("(function(__k){try{")
                 append("var list=")
                 append(jsonArray.toString())
-                append(";for(var i=0;i<list.length;i+=24){var ch=list.slice(i,i+24);")
+                append(";function ensure(){var s=document.getElementById(__k);")
+                append("if(!s){s=document.createElement('style');s.id=__k;s.setAttribute('data-s','1');")
+                append("var root=document.head||document.documentElement;if(!root)return false;root.appendChild(s);}")
+                append("var sh=s.sheet;if(!sh)return false;if(sh.cssRules.length>0)return true;")
+                append("for(var i=0;i<list.length;i+=24){var ch=list.slice(i,i+24);")
                 append("try{sh.insertRule(ch.join(',')+'{display:none!important;}',sh.cssRules.length);}catch(_){")
-                append("for(var j=0;j<ch.length;j++){try{sh.insertRule(ch[j]+'{display:none!important;}',sh.cssRules.length);}catch(__){}}")
-                append("}}}catch(_){}})();\n")
+                append("for(var j=0;j<ch.length;j++){try{sh.insertRule(ch[j]+'{display:none!important;}',sh.cssRules.length);}catch(__){}}}}")
+                append("return true;}ensure();")
+                append("if(typeof MutationObserver==='function'){")
+                append("var t=0;new MutationObserver(function(){if(t)return;t=setTimeout(function(){t=0;if(!document.getElementById(__k))ensure();},100);})")
+                append(".observe(document.documentElement||document,{childList:true,subtree:true});}")
+                append("}catch(_){}})($qKey);\n")
             }
             if (resources.injectedScript.isNotBlank()) {
                 append(resources.injectedScript)
@@ -113,5 +123,13 @@ class CosmeticScriptInstaller(
 
     companion object {
         private const val MAX_ORIGINS = 16
+        private const val MAX_SELECTOR_LENGTH = 512
+
+        fun isSafeSelector(selector: String): Boolean {
+            if (selector.isBlank() || selector.length > MAX_SELECTOR_LENGTH) return false
+            if (selector.contains('{') || selector.contains('}') || selector.contains(';')) return false
+            if (selector.contains('\u0000') || selector.contains("/*") || selector.contains("*/")) return false
+            return true
+        }
     }
 }

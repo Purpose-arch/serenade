@@ -2,6 +2,21 @@
 -keep class dev.purpose.serenade.adblock.AdblockNativeBridge { *; }
 -keep class dev.purpose.serenade.adblock.FilterUpdateWorker { *; }
 
+# Keep @JavascriptInterface bridges & methods (prevents R8 stripping/renaming in release builds)
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class dev.purpose.serenade.ui.components.SerenadeWebViewHost* {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Keep WebViewCompat WebMessageListener & Android entry points
+-keep class * implements androidx.webkit.WebViewCompat$WebMessageListener { *; }
+-keep class dev.purpose.serenade.SerenadeCustomTabsService { *; }
+-keep class dev.purpose.serenade.IntentReceiverActivity { *; }
+-keep class dev.purpose.serenade.IncomingLinkExtractor { *; }
+
 # Keep Media3 & WorkManager services/workers
 -keep class dev.purpose.serenade.media.audio.BackgroundMediaService { *; }
 -keep class dev.purpose.serenade.media.download.DownloadWorker { *; }
@@ -12,3 +27,4 @@
 # Keep Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class **$$serializer { *; }

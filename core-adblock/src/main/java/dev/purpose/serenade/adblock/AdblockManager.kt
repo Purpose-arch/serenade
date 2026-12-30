@@ -53,6 +53,7 @@ class AdblockManager(context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val debugLog = (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     private val cosmeticCache = LruCache<String, CosmeticResources>(96)
+    val eventLog = BlockedEventLog()
 
     @Volatile
     var enabled: Boolean = true
@@ -256,7 +257,7 @@ class AdblockManager(context: Context) {
         return blocked
     }
 
-    fun intercept(request: WebResourceRequest, sourceUrl: String): WebResourceResponse? {
+    fun intercept(request: WebResourceRequest, sourceUrl: String, tabId: String = ""): WebResourceResponse? {
         if (!enabled || !AdblockNativeBridge.isLibraryLoaded) return null
         syncSnapshotIfUpdated()
         if (!initialized.get()) return null
@@ -290,8 +291,12 @@ class AdblockManager(context: Context) {
             null
         } ?: return null
 
+        val isRedirect = verdict.startsWith("data:")
+        if (tabId.isNotEmpty()) {
+            request.url?.host?.let { host -> eventLog.record(tabId, host, type, isRedirect) }
+        }
         if (debugLog) {
-            val kind = if (verdict.startsWith("data:")) "REDIRECT" else "BLOCK"
+            val kind = if (isRedirect) "REDIRECT" else "BLOCK"
             Log.w(TAG, "$kind type=$type method=${method?.ifBlank { "GET" } ?: "GET"} url=$url source=$sourceUrl")
         }
 
@@ -309,36 +314,7 @@ class AdblockManager(context: Context) {
                 }
                 WebResourceResponse(mime, "utf-8", 200, "OK", REDIRECT_HEADERS, ByteArrayInputStream(payload))
             }
-            type == "script" -> {
-                WebResourceResponse(
-                    "application/javascript",
-                    "utf-8",
-                    200,
-                    "OK",
-                    SCRIPT_STUB_HEADERS,
-                    ByteArrayInputStream(emptyBytes),
-                )
-            }
-            type == "main_frame" -> {
-                WebResourceResponse(
-                    "text/plain",
-                    "utf-8",
-                    403,
-                    "Forbidden",
-                    BLOCKED_HEADERS,
-                    ByteArrayInputStream(emptyBytes),
-                )
-            }
-            else -> {
-                WebResourceResponse(
-                    "text/plain",
-                    "utf-8",
-                    204,
-                    "No Content",
-                    NO_CONTENT_HEADERS,
-                    ByteArrayInputStream(emptyBytes),
-                )
-            }
+            else -> BlockedResponse.forResourceType(type)
         }
     }
 
@@ -412,17 +388,6 @@ class AdblockManager(context: Context) {
                 ?.takeIf { it.isNotBlank() }
         }
 
-        private val SCRIPT_STUB_HEADERS = mapOf(
-            "Access-Control-Allow-Origin" to "*",
-            "Cache-Control" to "public, max-age=3600",
-        )
-        private val NO_CONTENT_HEADERS = mapOf(
-            "Access-Control-Allow-Origin" to "*",
-            "Cache-Control" to "no-store",
-        )
-        private val BLOCKED_HEADERS = mapOf(
-            "Cache-Control" to "no-store",
-        )
         private val REDIRECT_HEADERS = mapOf(
             "Access-Control-Allow-Origin" to "*",
         )

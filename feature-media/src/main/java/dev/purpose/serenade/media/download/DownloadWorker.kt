@@ -15,6 +15,7 @@ import androidx.work.WorkerParameters
 import dev.purpose.serenade.data.repository.BrowserRepository
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,7 +24,10 @@ import okhttp3.Request
 
 /**
  * Custom OkHttp + WorkManager background downloader persisting files into Downloads/MediaStore
- * and updating progress inside Room 3.0 with throttled DB writes and 64KB streaming buffer.
+ * with:
+ * - Cookie / Referer / User-Agent forwarding (stripped safely by `DownloadRedirectInterceptor`)
+ * - RFC 5987 `filename*=UTF-8''...` Content-Disposition decoding
+ * - 64KB streaming buffer and throttled Room 3.0 progress updates
  */
 class DownloadWorker(
     appContext: Context,
@@ -44,9 +48,13 @@ class DownloadWorker(
         val fileName = sanitizeFileName(rawName)
         val mimeType = inputData.getString(KEY_MIME_TYPE)?.ifBlank { null } ?: "application/octet-stream"
         val userAgent = inputData.getString(KEY_USER_AGENT)
+        val cookie = inputData.getString(KEY_COOKIE)
+        val referer = inputData.getString(KEY_REFERER)
 
         val reqBuilder = Request.Builder().url(url)
         if (!userAgent.isNullOrBlank()) reqBuilder.header("User-Agent", userAgent)
+        if (!cookie.isNullOrBlank()) reqBuilder.header("Cookie", cookie)
+        if (!referer.isNullOrBlank()) reqBuilder.header("Referer", referer)
 
         return@withContext runCatching {
             sharedClient.newCall(reqBuilder.build()).execute().use { response ->
@@ -55,11 +63,13 @@ class DownloadWorker(
                     return@use Result.failure()
                 }
                 val body = response.body ?: return@use Result.failure()
+                val headerFileName = parseContentDispositionFilename(response.header("Content-Disposition"))
+                val effectiveName = if (!headerFileName.isNullOrBlank()) sanitizeFileName(headerFileName) else fileName
                 val total = body.contentLength()
                 if (downloadId >= 0) {
                     runCatching { repo.updateDownload(downloadId, 0L, total, "downloading") }
                 }
-                val (savedUri, downloadedBytes) = saveStream(fileName, mimeType, body.byteStream()) { bytes ->
+                val (savedUri, downloadedBytes) = saveStream(effectiveName, mimeType, body.byteStream()) { bytes ->
                     if (downloadId >= 0) {
                         runCatching { repo.updateDownload(downloadId, bytes, total, "downloading") }
                     }
@@ -194,18 +204,33 @@ class DownloadWorker(
         private const val PROGRESS_STEP_MS = 180L
         private const val MAX_FILE_NAME_LENGTH = 120
         private val INVALID_FILE_CHARS_REGEX = Regex("[/\\\\:*?\"<>|\\u0000]")
+        private val RFC5987_REGEX = Regex("""filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\r\n]+)""")
+        private val PLAIN_FILENAME_REGEX = Regex("""filename\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
 
         const val KEY_URL = "url"
         const val KEY_FILE_NAME = "file_name"
         const val KEY_MIME_TYPE = "mime_type"
         const val KEY_DOWNLOAD_ID = "download_id"
         const val KEY_USER_AGENT = "user_agent"
+        const val KEY_COOKIE = "cookie"
+        const val KEY_REFERER = "referer"
+
+        fun parseContentDispositionFilename(header: String?): String? {
+            if (header.isNullOrBlank()) return null
+            RFC5987_REGEX.find(header)?.groupValues?.getOrNull(1)?.let { encoded ->
+                val decoded = runCatching { URLDecoder.decode(encoded.trim(), "UTF-8") }.getOrNull()
+                if (!decoded.isNullOrBlank()) return decoded
+            }
+            return PLAIN_FILENAME_REGEX.find(header)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+        }
 
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
-                .followRedirects(true)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .addInterceptor(DownloadRedirectInterceptor())
                 .build()
         }
 
@@ -216,6 +241,8 @@ class DownloadWorker(
             fileName: String,
             mimeType: String,
             userAgent: String? = null,
+            cookie: String? = null,
+            referer: String? = null,
         ) {
             val data = Data.Builder()
                 .putLong(KEY_DOWNLOAD_ID, downloadId)
@@ -223,6 +250,8 @@ class DownloadWorker(
                 .putString(KEY_FILE_NAME, fileName)
                 .putString(KEY_MIME_TYPE, mimeType)
                 .putString(KEY_USER_AGENT, userAgent)
+                .putString(KEY_COOKIE, cookie)
+                .putString(KEY_REFERER, referer)
                 .build()
             val req = OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setInputData(data)

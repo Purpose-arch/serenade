@@ -30,8 +30,8 @@
         lastHref = location.href;
         var color = sampleEdge();
         if (color) lastEdgeColor = color;
-        if (window.SerenadePageBridge && typeof window.SerenadePageBridge.postMessage === 'function') {
-          window.SerenadePageBridge.postMessage(JSON.stringify({
+        var __sb = (window.SerenadeContentBridge && typeof window.SerenadeContentBridge.postMessage === 'function') ? window.SerenadeContentBridge : window.SerenadePageBridge; if (__sb && typeof __sb.postMessage === 'function') {
+          __sb.postMessage(JSON.stringify({
             type: 'spa_route',
             url: lastHref,
             color: color,
@@ -50,8 +50,8 @@
         var color = sampleEdge();
         if (color && color !== lastEdgeColor) {
           lastEdgeColor = color;
-          if (window.SerenadePageBridge && typeof window.SerenadePageBridge.postMessage === 'function') {
-            window.SerenadePageBridge.postMessage(JSON.stringify({
+          var __sb = (window.SerenadeContentBridge && typeof window.SerenadeContentBridge.postMessage === 'function') ? window.SerenadeContentBridge : window.SerenadePageBridge; if (__sb && typeof __sb.postMessage === 'function') {
+            __sb.postMessage(JSON.stringify({
               type: 'edge_color',
               color: color,
             }));
@@ -183,8 +183,8 @@
 
   function postPtrState(allowed) {
     try {
-      if (window.SerenadePageBridge && typeof window.SerenadePageBridge.postMessage === 'function') {
-        window.SerenadePageBridge.postMessage(JSON.stringify({
+      var __sb = (window.SerenadeContentBridge && typeof window.SerenadeContentBridge.postMessage === 'function') ? window.SerenadeContentBridge : window.SerenadePageBridge; if (__sb && typeof __sb.postMessage === 'function') {
+        __sb.postMessage(JSON.stringify({
           type: 'ptr_state',
           allowed: !!allowed,
         }));

@@ -5,26 +5,37 @@ import android.os.Bundle
 import androidx.browser.customtabs.CustomTabsService
 import androidx.browser.customtabs.CustomTabsSessionToken
 import dev.purpose.serenade.engine.EngineBootstrap
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Minimal exported CustomTabsService so Telegram and other apps that bind
- * CustomTabsHelper recognize Serenade as a full Custom Tabs-capable browser.
+ * Exported CustomTabsService with session tracking and `mayLaunchUrl` engine pre-warming
+ * so links opened from messengers start instantaneously.
  */
 class SerenadeCustomTabsService : CustomTabsService() {
+    private val sessions = ConcurrentHashMap<CustomTabsSessionToken, Uri?>()
 
     override fun warmup(flags: Long): Boolean {
         runCatching { EngineBootstrap.warmUp(applicationContext) }
         return true
     }
 
-    override fun newSession(sessionToken: CustomTabsSessionToken): Boolean = true
+    override fun newSession(sessionToken: CustomTabsSessionToken): Boolean {
+        sessions[sessionToken] = null
+        return true
+    }
 
     override fun mayLaunchUrl(
         sessionToken: CustomTabsSessionToken,
         url: Uri?,
         extras: Bundle?,
         otherLikelyBundles: List<Bundle>?,
-    ): Boolean = true
+    ): Boolean {
+        if (url != null) {
+            sessions[sessionToken] = url
+            runCatching { EngineBootstrap.warmUp(applicationContext) }
+        }
+        return true
+    }
 
     override fun extraCommand(commandName: String, args: Bundle?): Bundle? = null
 

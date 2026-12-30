@@ -94,13 +94,14 @@ class FilterUpdateWorker(
                         sb.toString()
                     }
                     if (!body.isNullOrBlank()) {
+                        val validation = FilterListContentValidator.validate(body)
+                        if (!validation.valid) {
+                            Log.w(TAG, "Rejected filter list ${list.name}: ${validation.rejectionReason}")
+                            return@use
+                        }
                         downloaded.add(body)
                         combinedChars += body.length
-                        val ruleCount = body.lineSequence().count { line ->
-                            val t = line.trim()
-                            t.isNotEmpty() && !t.startsWith("!") && !t.startsWith("[")
-                        }
-                        pendingMeta.add(list.id to ruleCount)
+                        pendingMeta.add(list.id to validation.ruleCount)
                     }
                 }
             }.onFailure { err ->

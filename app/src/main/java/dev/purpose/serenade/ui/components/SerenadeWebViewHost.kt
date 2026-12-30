@@ -129,78 +129,102 @@ fun SerenadeWebViewHost(
                             webView = webView,
                             hasEnabledScripts = viewModel.userscripts.value.any { it.enabled },
                         )
-                        webView.addJavascriptInterface(
-                            object {
-                                @JavascriptInterface
-                                fun postMessage(payload: String) {
-                                    runCatching {
-                                        val obj = JSONObject(payload)
-                                        val name = obj.optString("name", "download.bin")
-                                        val mime = obj.optString("mime", "application/octet-stream")
-                                        val dataUrl = obj.optString("dataUrl", "")
-                                        if (dataUrl.isNotBlank()) {
-                                            viewModel.saveBlobDownload(name, mime, dataUrl)
+                        val handlePageMessage: (JSONObject) -> Unit = { obj ->
+                            when (obj.optString("type")) {
+                                "spa_route" -> {
+                                    val url = obj.optString("url", "")
+                                    val color = obj.optString("color", "")
+                                    webView.post {
+                                        viewModel.onSpaRoute(activeTab.id, url, color)
+                                    }
+                                }
+                                "edge_color" -> {
+                                    val color = obj.optString("color", "").lowercase()
+                                    if (color.startsWith("#") && color.length == 7) {
+                                        webView.post {
+                                            viewModel.onDominantColor(activeTab.id, color)
                                         }
                                     }
                                 }
-                            },
-                            "SerenadeBlobBridge",
-                        )
-                        webView.addJavascriptInterface(
-                            object {
-                                @JavascriptInterface
-                                fun postMessage(payload: String) {
-                                    if (payload.length > 65_536) return
-                                    runCatching {
-                                        val obj = JSONObject(payload)
-                                        when (obj.optString("type")) {
-                                            "spa_route" -> {
-                                                val url = obj.optString("url", "")
-                                                val color = obj.optString("color", "")
-                                                webView.post {
-                                                    viewModel.onSpaRoute(activeTab.id, url, color)
-                                                }
-                                            }
-                                            "edge_color" -> {
-                                                val color = obj.optString("color", "").lowercase()
-                                                if (color.startsWith("#") && color.length == 7) {
-                                                    webView.post {
-                                                        viewModel.onDominantColor(activeTab.id, color)
-                                                    }
-                                                }
-                                            }
-                                            "ptr_state" -> {
-                                                PullToReloadContainer.setPageAllowsPull(
-                                                    webView = webView,
-                                                    allowed = obj.optBoolean("allowed", true),
-                                                )
-                                            }
-                                            "media_state" -> {
-                                                val playing = obj.optBoolean("playing", false)
-                                                webView.post {
-                                                    viewModel.onAudioPlayingChanged(activeTab.id, playing)
-                                                }
-                                            }
-                                            "element_rule_add" -> {
-                                                val host = obj.optString("host", "").lowercase().trim()
-                                                val selector = obj.optString("selector", "").trim()
-                                                if (host.isNotEmpty() && selector.isNotEmpty()) {
-                                                    webView.post {
-                                                        viewModel.addElementRule(host, selector)
-                                                    }
-                                                }
-                                            }
+                                "ptr_state" -> {
+                                    PullToReloadContainer.setPageAllowsPull(
+                                        webView = webView,
+                                        allowed = obj.optBoolean("allowed", true),
+                                    )
+                                }
+                                "media_state" -> {
+                                    val playing = obj.optBoolean("playing", false)
+                                    webView.post {
+                                        viewModel.onAudioPlayingChanged(activeTab.id, playing)
+                                    }
+                                }
+                                "element_rule_add" -> {
+                                    val host = obj.optString("host", "").lowercase().trim()
+                                    val selector = obj.optString("selector", "").trim()
+                                    if (host.isNotEmpty() && selector.isNotEmpty()) {
+                                        webView.post {
+                                            viewModel.addElementRule(host, selector)
                                         }
                                     }
                                 }
-                            },
-                            "SerenadePageBridge",
-                        )
+                                "element_rule_remove" -> {
+                                    val host = obj.optString("host", "").lowercase().trim()
+                                    val selector = obj.optString("selector", "").trim()
+                                    if (host.isNotEmpty() && selector.isNotEmpty()) {
+                                        webView.post {
+                                            viewModel.removeElementRule(host, selector)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val contentBridgeInstalled = dev.purpose.serenade.engine.ContentBridge { type, obj, _, isMainFrame, _ ->
+                            if (type == "blob_download") {
+                                if (!isMainFrame) return@ContentBridge
+                                val name = obj.optString("name", "download.bin")
+                                val mime = obj.optString("mime", "application/octet-stream")
+                                val dataUrl = obj.optString("dataUrl", "")
+                                if (dataUrl.isNotBlank()) viewModel.saveBlobDownload(name, mime, dataUrl)
+                            } else {
+                                handlePageMessage(obj)
+                            }
+                        }.install(webView)
+                        if (!contentBridgeInstalled) {
+                            webView.addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun postMessage(payload: String) {
+                                        runCatching {
+                                            val obj = JSONObject(payload)
+                                            val name = obj.optString("name", "download.bin")
+                                            val mime = obj.optString("mime", "application/octet-stream")
+                                            val dataUrl = obj.optString("dataUrl", "")
+                                            if (dataUrl.isNotBlank()) {
+                                                viewModel.saveBlobDownload(name, mime, dataUrl)
+                                            }
+                                        }
+                                    }
+                                },
+                                "SerenadeBlobBridge",
+                            )
+                            webView.addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun postMessage(payload: String) {
+                                        if (payload.length > 65_536) return
+                                        runCatching { handlePageMessage(JSONObject(payload)) }
+                                    }
+                                },
+                                "SerenadePageBridge",
+                            )
+                        }
                         webView.addJavascriptInterface(
                             object {
                                 @JavascriptInterface
                                 fun shouldBlockWebSocket(wsUrl: String, pageUrl: String): Boolean {
                                     if (HardenedWebSettings.isAuthOrChallengeUrl(pageUrl)) return false
+                                    val host = dev.purpose.serenade.data.search.SearchResolver.extractHost(pageUrl).orEmpty()
+                                    if (host.isNotEmpty() && viewModel.sitePolicy.isTemporarilyRelaxed(host)) return false
                                     return viewModel.adblockManager.shouldBlockWebSocket(wsUrl, pageUrl)
                                 }
                             },
@@ -221,8 +245,18 @@ fun SerenadeWebViewHost(
                                     ?: false
                             },
                             getUserRulesForHost = { host -> viewModel.getElementRulesForHostSync(host) },
+                            isSiteRelaxed = { host -> viewModel.sitePolicy.isTemporarilyRelaxed(host) },
                             coreScriptsInstalledAtStart = coreScriptsInstalledAtStart,
-                            onPageStartedCallback = { u -> viewModel.onPageStarted(activeTab.id, u) },
+                            onPageStartedCallback = { u ->
+                                viewModel.onPageStarted(activeTab.id, u)
+                                UserscriptInjector.injectMatching(
+                                    context,
+                                    webView,
+                                    u,
+                                    viewModel.userscripts.value,
+                                    runAtFilter = "document-start",
+                                )
+                            },
                             onPageFinishedCallback = { u, t ->
                                 viewModel.onPageFinished(activeTab.id, u, t)
                                 UserscriptInjector.injectMatching(
@@ -230,6 +264,14 @@ fun SerenadeWebViewHost(
                                     webView,
                                     u,
                                     viewModel.userscripts.value,
+                                    runAtFilter = "document-end",
+                                )
+                                UserscriptInjector.injectMatching(
+                                    context,
+                                    webView,
+                                    u,
+                                    viewModel.userscripts.value,
+                                    runAtFilter = "document-idle",
                                 )
                             },
                             onDominantColorSampled = { c -> viewModel.onDominantColor(activeTab.id, c) },
@@ -401,13 +443,24 @@ private fun installCoreDocumentStartScripts(
     val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
     val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
     val picker = EngineBootstrap.loadJsAsset(context, "element_picker.js")
-    val combined = buildString(shield.length + color.length + spa.length + blob.length + pip.length + picker.length + 40) {
+    val fsGuard = EngineBootstrap.loadJsAsset(context, "fullscreen_popup_guard.js")
+    val unpicker = EngineBootstrap.loadJsAsset(context, "unpicker.js")
+    val findScan = EngineBootstrap.loadJsAsset(context, "find_scan.js")
+    val bgPlayback = EngineBootstrap.loadJsAsset(context, "background_playback.js")
+    val combined = buildString(
+        shield.length + color.length + spa.length + blob.length + pip.length +
+            picker.length + fsGuard.length + unpicker.length + findScan.length + bgPlayback.length + 72,
+    ) {
         if (shield.isNotBlank()) { append(shield); append('\n') }
         if (color.isNotBlank()) { append(color); append('\n') }
         if (spa.isNotBlank()) { append(spa); append('\n') }
         if (blob.isNotBlank()) { append(blob); append('\n') }
         if (pip.isNotBlank()) { append(pip); append('\n') }
         if (picker.isNotBlank()) { append(picker); append('\n') }
+        if (fsGuard.isNotBlank()) { append(fsGuard); append('\n') }
+        if (unpicker.isNotBlank()) { append(unpicker); append('\n') }
+        if (findScan.isNotBlank()) { append(findScan); append('\n') }
+        if (bgPlayback.isNotBlank()) { append(bgPlayback); append('\n') }
     }
     if (combined.isBlank()) return false
     return runCatching {

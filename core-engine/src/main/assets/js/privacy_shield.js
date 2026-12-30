@@ -1,6 +1,16 @@
 (function () {
-  if (window.__serenadePrivacyShieldInstalled) return;
-  window.__serenadePrivacyShieldInstalled = true;
+  var GUARD = '__serenadePrivacyShieldInstalled';
+  if (window[GUARD]) return;
+  try {
+    Object.defineProperty(window, GUARD, {
+      value: true,
+      configurable: true,
+      enumerable: false,
+      writable: false,
+    });
+  } catch (_) {
+    return;
+  }
 
   // 1. Global Privacy Control (GPC) signal matching Brave/Firefox.
   try {

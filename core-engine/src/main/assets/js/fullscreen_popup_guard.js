@@ -1,0 +1,54 @@
+(function () {
+    'use strict';
+    var FLAG = '__serenadeFsPopupGuard';
+    if (window[FLAG]) return;
+    try {
+        Object.defineProperty(window, FLAG, {
+            value: true,
+            configurable: true,
+            enumerable: false,
+            writable: false
+        });
+    } catch (_) {
+        return;
+    }
+
+    function isFullscreen() {
+        return !!(
+            document.fullscreenElement ||
+            document.webkitFullscreenElement ||
+            document.mozFullScreenElement ||
+            document.msFullscreenElement
+        );
+    }
+
+    var nativeOpen = window.open;
+    if (typeof nativeOpen === 'function') {
+        window.open = function () {
+            if (isFullscreen()) return null;
+            return nativeOpen.apply(window, arguments);
+        };
+    }
+
+    document.addEventListener('click', function (e) {
+        if (!isFullscreen()) return;
+        var el = e.target;
+        while (el && el !== document) {
+            if (el.tagName === 'A' && el.target === '_blank') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                return;
+            }
+            el = el.parentNode;
+        }
+    }, true);
+
+    document.addEventListener('submit', function (e) {
+        if (!isFullscreen()) return;
+        var form = e.target;
+        if (form && form.target === '_blank') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
+    }, true);
+})();

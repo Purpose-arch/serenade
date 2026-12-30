@@ -30,7 +30,22 @@ object AdblockNativeBridge {
     ): Boolean
 
     @JvmStatic
+    external fun nativeCompileAndSaveWithTrust(
+        rawLists: Array<String>,
+        trustedFlags: BooleanArray,
+        resourcesJson: String?,
+        outPath: String,
+    ): Boolean
+
+    @JvmStatic
     external fun nativeShouldBlock(
+        url: String,
+        sourceUrl: String,
+        requestType: String,
+    ): String?
+
+    @JvmStatic
+    external fun nativeShouldBlockDebug(
         url: String,
         sourceUrl: String,
         requestType: String,

@@ -109,12 +109,11 @@ perl -i -pe "s/^(\s*versionName\s*=\s*\")[^\"]+(\")/\${1}${NEW_NAME}\${2}/" app/
 
 echo "Версия обновлена: ${CUR_NAME} (${CUR_CODE}) -> ${NEW_NAME} (${NEW_CODE})"
 
-# 3. Проверка лимита 800 строк для всех Kotlin-файлов монорепозитория
-BAD=$(find . -name '*.kt' -not -path '*/build/*' -not -path '*/.*' -exec wc -l {} + 2>/dev/null | awk '$1 >= 800 && $2 != "total" {print}')
-if [[ -n "$BAD" ]]; then
-  echo "Ошибка: найдены Kotlin-файлы >= 800 строк:"
-  echo "$BAD"
-  exit 1
+# 3. Мягкое предупреждение по длине Kotlin-файлов (жёсткий лимит 800 строк снят согласно TODO.md)
+LARGE_KT=$(find . -name '*.kt' -not -path '*/build/*' -not -path '*/.*' -exec wc -l {} + 2>/dev/null | awk '$1 >= 800 && $2 != "total" {print}')
+if [[ -n "$LARGE_KT" ]]; then
+  echo "Примечание: крупные Kotlin-файлы (>= 800 строк, проверьте декомпозицию):"
+  echo "$LARGE_KT"
 fi
 
 # 3.1. Запрет секретов, внутренних заметок и кэша сборки в git

@@ -28,6 +28,7 @@ class SerenadeWebViewClient(
     private val isBarAtBottom: () -> Boolean = { false },
     private val isDarkeningEnabled: () -> Boolean = { false },
     private val getUserRulesForHost: (host: String) -> List<String> = { emptyList() },
+    private val isSiteRelaxed: (host: String) -> Boolean = { false },
     private val coreScriptsInstalledAtStart: Boolean = false,
     private val onPageStartedCallback: (url: String) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String) -> Unit,
@@ -52,6 +53,8 @@ class SerenadeWebViewClient(
     private var pendingSampleRunnable: Runnable? = null
     private val allowedInBrowserOnce = mutableSetOf<String>()
     private val cosmeticInstaller = CosmeticScriptInstaller()
+    private val httpsUpgradeCache = HttpsUpgradeCache()
+    private val interferenceDetector = WebInterferenceDetector()
 
     private val combinedCoreJs: String by lazy {
         val shield = EngineBootstrap.loadJsAsset(context, "privacy_shield.js")
@@ -110,6 +113,11 @@ class SerenadeWebViewClient(
             return null
         }
 
+        val pageHost = SearchResolver.extractHost(currentPageUrl.ifBlank { uri.toString() }).orEmpty()
+        if (pageHost.isNotEmpty() && isSiteRelaxed(pageHost)) {
+            return null
+        }
+
         if (request.isForMainFrame) {
             val mainUrl = uri.toString()
             if (mainUrl.startsWith("https://", ignoreCase = true) || mainUrl.startsWith("http://", ignoreCase = true)) {
@@ -117,7 +125,11 @@ class SerenadeWebViewClient(
             }
         }
 
-        return adblockManager.intercept(request, sourceUrl = currentPageUrl.ifBlank { uri.toString() })
+        return adblockManager.intercept(
+            request = request,
+            sourceUrl = currentPageUrl.ifBlank { uri.toString() },
+            tabId = tabId,
+        )
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -142,13 +154,16 @@ class SerenadeWebViewClient(
             return true
         }
 
-        // HTTPS-Only upgrade for non-LAN HTTP hosts.
+        // HTTPS-Only upgrade for non-LAN HTTP hosts (skip known HTTP-only hosts cached for 6h).
         if (scheme == "http" && isHttpsOnlyEnabled()) {
-            val upgraded = SearchResolver.maybeUpgradeHttps(url)
-            if (upgraded != url) {
-                lastUpgradedHttpUrl = url
-                view.loadUrl(upgraded)
-                return true
+            val reqHost = uri.host?.lowercase().orEmpty()
+            if (reqHost.isNotEmpty() && !httpsUpgradeCache.isHttpOnly(reqHost)) {
+                val upgraded = SearchResolver.maybeUpgradeHttps(url)
+                if (upgraded != url) {
+                    lastUpgradedHttpUrl = url
+                    view.loadUrl(upgraded)
+                    return true
+                }
             }
         }
 
@@ -282,9 +297,12 @@ class SerenadeWebViewClient(
             webView = view,
             enabled = isDarkeningEnabled(),
         )
-        if (!hasActiveChallenge && isHttpUrl(url)) {
+        val startHost = SearchResolver.extractHost(url).orEmpty()
+        val startRelaxed = startHost.isNotEmpty() && isSiteRelaxed(startHost)
+        if (!hasActiveChallenge && !startRelaxed && isHttpUrl(url)) {
             val resources = adblockManager.getCosmeticResources(url)
-            val payload = cosmeticInstaller.buildPayload(resources)
+            val userRules = if (startHost.isNotEmpty()) getUserRulesForHost(startHost) else emptyList()
+            val payload = cosmeticInstaller.buildPayload(resources, userRules)
             if (payload.isNotEmpty()) {
                 cosmeticInstaller.installForOrigin(view, url, payload)
             }
@@ -335,7 +353,9 @@ class SerenadeWebViewClient(
                 view.evaluateJavascript(combinedCoreJs, null)
             }
         }
-        if (lastCosmeticUrl != url && !HardenedWebSettings.isAuthOrChallengeUrl(url)) {
+        val host = SearchResolver.extractHost(url).orEmpty()
+        val relaxed = host.isNotEmpty() && isSiteRelaxed(host)
+        if (!relaxed && lastCosmeticUrl != url && !HardenedWebSettings.isAuthOrChallengeUrl(url)) {
             lastCosmeticUrl = url
             val resources = adblockManager.getCosmeticResources(url)
             val payload = cosmeticInstaller.buildPayload(resources)
@@ -344,8 +364,7 @@ class SerenadeWebViewClient(
                 view.evaluateJavascript(payload, null)
             }
         }
-        val host = SearchResolver.extractHost(url).orEmpty()
-        if (host.isNotEmpty()) {
+        if (host.isNotEmpty() && !relaxed) {
             val rules = getUserRulesForHost(host)
             if (rules.isNotEmpty()) {
                 val arr = org.json.JSONArray(rules).toString()
@@ -387,6 +406,7 @@ class SerenadeWebViewClient(
         if (fallback != null && failedUrl.startsWith("https://", ignoreCase = true) &&
             SearchResolver.extractHost(fallback) == SearchResolver.extractHost(failedUrl)
         ) {
+            SearchResolver.extractHost(failedUrl)?.let { httpsUpgradeCache.markHttpOnly(it) }
             lastUpgradedHttpUrl = null
             onHttpsUpgradeFailed(fallback)
         }

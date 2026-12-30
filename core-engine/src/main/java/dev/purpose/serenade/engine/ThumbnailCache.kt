@@ -65,12 +65,51 @@ class ThumbnailCache(context: Context) {
             val canvas = Canvas(bitmap)
             canvas.scale(scale, scale)
             webView.draw(canvas)
+            if (isMostlyBlank(bitmap)) {
+                bitmap.recycle()
+                return null
+            }
             memoryCache.put(tabId, bitmap)
             if (persistToDisk) {
                 saveToDiskAsync(tabId, bitmap)
             }
             bitmap
         }.getOrNull()
+    }
+
+    /**
+     * Deletes orphaned `.webp` thumbnails on disk whose tab IDs are no longer open.
+     */
+    fun pruneOrphans(activeTabIds: Set<String>) {
+        if (diskExecutor.isShutdown) return
+        val allowedNames = activeTabIds.map { id ->
+            val safeKey = id.replace(SAFE_KEY_REGEX, "_")
+            "$safeKey.webp"
+        }.toSet()
+        diskExecutor.execute {
+            runCatching {
+                diskDir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name.endsWith(".webp") && file.name !in allowedNames) {
+                        file.delete()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isMostlyBlank(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 8 || h < 8) return true
+        val sampleX = intArrayOf(w / 6, w / 2, (w * 5) / 6)
+        val sampleY = intArrayOf(h / 6, h / 2, (h * 5) / 6)
+        val first = bitmap.getPixel(sampleX[0], sampleY[0])
+        for (x in sampleX) {
+            for (y in sampleY) {
+                if (bitmap.getPixel(x, y) != first) return false
+            }
+        }
+        return true
     }
 
     fun remove(tabId: String) {

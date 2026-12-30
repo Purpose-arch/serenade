@@ -48,3 +48,33 @@ fun View.performSereneSegmentFrequentTick() {
     }
     performHapticFeedback(constant)
 }
+
+/** Tactile detent when the element picker locks onto a DOM node. */
+fun View.performSerenePickerLock() {
+    performSereneSegmentTick()
+}
+
+/** Subtle pulse when pull-to-refresh crosses its commit threshold. */
+fun View.performSereneRefreshThreshold() {
+    val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        HapticFeedbackConstants.GESTURE_START
+    } else {
+        HapticFeedbackConstants.CLOCK_TICK
+    }
+    performHapticFeedback(constant)
+}
+
+/** Crisp snap when a tab card is dismissed or closed. */
+fun View.performSereneTabClose() {
+    val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        HapticFeedbackConstants.GESTURE_END
+    } else {
+        HapticFeedbackConstants.CLOCK_TICK
+    }
+    performHapticFeedback(constant)
+}
+
+/** Distinct toggle haptic when switching between Normal and Private profile. */
+fun View.performSerenePrivateSwitch(isPrivate: Boolean) {
+    performSereneToggle(checked = isPrivate)
+}
