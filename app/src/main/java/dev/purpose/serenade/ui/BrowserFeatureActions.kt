@@ -4,7 +4,9 @@ import android.app.Application
 import android.webkit.URLUtil
 import android.webkit.WebView
 import dev.purpose.serenade.adblock.FilterUpdateWorker
+import dev.purpose.serenade.data.db.OpenTabEntity
 import dev.purpose.serenade.data.repository.BrowserRepository
+import dev.purpose.serenade.engine.BrowserTab
 import dev.purpose.serenade.engine.EngineBootstrap
 import dev.purpose.serenade.media.download.ImageActionHelper
 import dev.purpose.serenade.media.download.TextFileSaver
@@ -148,4 +150,62 @@ object BrowserFeatureActions {
         output.getInt(FilterUpdateWorker.KEY_RESULT_RULES, 0),
         output.getBoolean(FilterUpdateWorker.KEY_KEPT_BUNDLED, false),
     )
+
+    fun buildOpenTabEntities(tabs: List<BrowserTab>, activeTabId: String): List<OpenTabEntity> =
+        tabs.filterNot { it.isPrivate }.mapIndexed { index, tab ->
+            OpenTabEntity(
+                id = tab.id,
+                url = tab.url,
+                title = tab.title,
+                isDesktopMode = tab.isDesktopMode,
+                isActive = tab.id == activeTabId,
+                sortOrder = index,
+                lastActiveAtMs = tab.lastActiveAtMs,
+            )
+        }
+
+    fun restoreBrowserTabs(entities: List<OpenTabEntity>): Pair<List<BrowserTab>, String>? {
+        if (entities.isEmpty()) return null
+        val sorted = entities.sortedBy { it.sortOrder }
+        val restored = sorted.map { e ->
+            BrowserTab(
+                id = e.id,
+                url = e.url,
+                title = e.title,
+                isPrivate = false,
+                isDesktopMode = e.isDesktopMode,
+                lastActiveAtMs = e.lastActiveAtMs,
+            )
+        }
+        val activeId = sorted.firstOrNull { it.isActive }?.id ?: restored.last().id
+        return restored to activeId
+    }
+
+    fun applyElementRulesToWebView(webView: WebView?, rules: List<String>) {
+        if (webView == null) return
+        val arr = JSONArray(rules).toString()
+        webView.post {
+            webView.evaluateJavascript(
+                "if(typeof window.__serenadeApplyUserRules==='function'){window.__serenadeApplyUserRules($arr);}",
+                null,
+            )
+        }
+    }
+
+    fun startElementPicker(app: Application, webView: WebView) {
+        val script = EngineBootstrap.loadJsAsset(app, "element_picker.js")
+        webView.post {
+            if (script.isNotBlank()) {
+                webView.evaluateJavascript(
+                    "if(typeof window.__serenadeStartElementPicker!=='function'){$script};if(typeof window.__serenadeStartElementPicker==='function'){window.__serenadeStartElementPicker();}",
+                    null,
+                )
+            } else {
+                webView.evaluateJavascript(
+                    "if(typeof window.__serenadeStartElementPicker==='function'){window.__serenadeStartElementPicker();}",
+                    null,
+                )
+            }
+        }
+    }
 }

@@ -87,6 +87,8 @@ fun PrismMorphMenu(
     onShare: () -> Unit,
     onToggleDesktop: () -> Unit,
     onEnterPip: () -> Unit,
+    onStartElementPicker: () -> Unit,
+    onClearElementRules: () -> Unit,
     onOpenTabs: () -> Unit,
     onOpenTextBlocks: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -242,7 +244,7 @@ fun PrismMorphMenu(
                     },
                 verticalArrangement = Arrangement.spacedBy(MenuItemGap),
             ) {
-                // Row 1: 3 symmetrical icon-only library buttons (bookmarks opened via long-press on add/remove bookmark)
+                // Row 1: symmetrical icon-only library + picker buttons (bookmarks opened via long-press on bookmark tile)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(MenuItemGap),
@@ -278,6 +280,25 @@ fun PrismMorphMenu(
                         modifier = Modifier.weight(1f),
                         onClick = onOpenDownloads,
                     )
+                    if (!isNewTab) {
+                        SheetIconTile(
+                            icon = SerenadeIcons.Picker,
+                            contentDescription = "hide element",
+                            fillColor = tileFill,
+                            rimTop = tileRimTop,
+                            rimBottom = tileRimBottom,
+                            glowColor = adaptiveGlow,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onStartElementPicker()
+                                onDismiss()
+                            },
+                            onLongClick = {
+                                onClearElementRules()
+                                onDismiss()
+                            },
+                        )
+                    }
                 }
 
                 // Row 2: 4 symmetrical icon-only page action buttons (only on a webpage)

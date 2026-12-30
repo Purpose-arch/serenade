@@ -1,20 +1,33 @@
 package dev.purpose.serenade.media.pip
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Log
 import android.util.Rational
 import android.webkit.WebView
+import androidx.annotation.RequiresApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.json.JSONTokener
+import kotlin.math.abs
 
 @Serializable
 private data class PipPrepareResult(
     val ok: Boolean = false,
     val width: Int = 16,
     val height: Int = 9,
+    val playing: Boolean = true,
+    val rate: Float = 1f,
     val reason: String? = null,
 )
 
@@ -25,17 +38,40 @@ private data class PipPlayingResult(
     val height: Int = 9,
 )
 
+@Serializable
+private data class PipControlResult(
+    val ok: Boolean = false,
+    val playing: Boolean = false,
+    val rate: Float = 1f,
+)
+
 /**
  * Coordinates Android Picture-in-Picture with the universal `pip_hook.js`:
- * 1. Invokes `__serenadePreparePip()` (finds best `<video>` across DOM / open Shadow DOM /
- *    same-origin iframes, strips `disablePictureInPicture`, promotes video & ancestors top-layer)
- * 2. Clamps aspect ratio to Android's strict `[1:2.39 .. 2.39:1]` range
- * 3. Enters PiP mode (guarding against finishing/destroyed Activity)
- * 4. Calls `__serenadeRestorePip()` on exit so DOM returns cleanly to original state.
+ * 1. Finds best `<video>` across DOM / open Shadow DOM / same-origin iframes and promotes it top-layer
+ * 2. Enables smooth resizing (`setSeamlessResizeEnabled(true)` on API 31+)
+ * 3. Attaches Play/Pause and Playback Speed (`1x`..`2x`) RemoteActions inside the PiP window
+ * 4. Restores DOM cleanly on PiP exit.
  */
 object PipController {
     private const val TAG = "serenade.pip"
+    const val ACTION_PIP_PLAY_PAUSE = "dev.purpose.serenade.action.PIP_PLAY_PAUSE"
+    const val ACTION_PIP_SPEED = "dev.purpose.serenade.action.PIP_SPEED"
+    private const val REQ_PLAY_PAUSE = 401
+    private const val REQ_SPEED = 402
+
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var lastWidth: Int = 16
+
+    @Volatile
+    private var lastHeight: Int = 9
+
+    @Volatile
+    private var lastPlaying: Boolean = true
+
+    @Volatile
+    private var lastRate: Float = 1f
 
     private fun decodeEvaluateJson(raw: String?): String {
         if (raw.isNullOrBlank() || raw == "null") return ""
@@ -71,14 +107,14 @@ object PipController {
                 return@evaluateJavascript
             }
 
-            enterPipWithAspect(activity, result.width, result.height, webView)
+            lastWidth = result.width
+            lastHeight = result.height
+            lastPlaying = result.playing
+            lastRate = result.rate
+            enterPipWithAspect(activity, result.width, result.height, result.playing, result.rate, webView)
         }
     }
 
-    /**
-     * Used by `MainActivity.onUserLeaveHint()` to automatically enter PiP when a video
-     * is actively playing and the user leaves the app.
-     */
     fun enterPipIfPlaying(
         activity: Activity,
         webView: WebView,
@@ -97,30 +133,71 @@ object PipController {
         }
     }
 
-    /**
-     * Enters PiP directly (e.g. while a WebView fullscreen custom video view is already active).
-     */
     fun enterPipDirect(
         activity: Activity,
         width: Int = 16,
         height: Int = 9,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        enterPipWithAspect(activity, width, height, webView = null)
+        lastWidth = width
+        lastHeight = height
+        enterPipWithAspect(activity, width, height, lastPlaying, lastRate, webView = null)
     }
 
+    fun togglePlayPause(activity: Activity, webView: WebView?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || webView == null) return
+        webView.evaluateJavascript(
+            "typeof window.__serenadePipTogglePlay==='function'?window.__serenadePipTogglePlay():'{\"ok\":false}'",
+        ) { raw ->
+            val decoded = decodeEvaluateJson(raw)
+            val result = runCatching { json.decodeFromString<PipControlResult>(decoded) }
+                .getOrNull() ?: return@evaluateJavascript
+            lastPlaying = result.playing
+            lastRate = result.rate
+            updatePipActions(activity, result.playing, result.rate)
+        }
+    }
+
+    fun cycleSpeed(activity: Activity, webView: WebView?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || webView == null) return
+        webView.evaluateJavascript(
+            "typeof window.__serenadePipCycleSpeed==='function'?window.__serenadePipCycleSpeed():'{\"ok\":false}'",
+        ) { raw ->
+            val decoded = decodeEvaluateJson(raw)
+            val result = runCatching { json.decodeFromString<PipControlResult>(decoded) }
+                .getOrNull() ?: return@evaluateJavascript
+            lastPlaying = result.playing
+            lastRate = result.rate
+            updatePipActions(activity, result.playing, result.rate)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    fun updatePipActions(
+        activity: Activity,
+        isPlaying: Boolean,
+        rate: Float,
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        runCatching {
+            val params = buildParams(activity, lastWidth, lastHeight, isPlaying, rate)
+            activity.setPictureInPictureParams(params)
+        }.onFailure { err ->
+            Log.w(TAG, "setPictureInPictureParams failed: ${err.message}")
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun enterPipWithAspect(
         activity: Activity,
         width: Int,
         height: Int,
+        isPlaying: Boolean,
+        rate: Float,
         webView: WebView?,
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (activity.isFinishing || activity.isDestroyed) return
-        val ratio = clampAspectRatio(width, height)
-        val params = PictureInPictureParams.Builder()
-            .setAspectRatio(ratio)
-            .build()
+        val params = buildParams(activity, width, height, isPlaying, rate)
         runCatching {
             val entered = activity.enterPictureInPictureMode(params)
             if (!entered) {
@@ -131,6 +208,73 @@ object PipController {
             Log.w(TAG, "enterPictureInPictureMode failed: ${err.message}")
             restorePip(webView)
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildParams(
+        activity: Activity,
+        width: Int,
+        height: Int,
+        isPlaying: Boolean,
+        rate: Float,
+    ): PictureInPictureParams {
+        val ratio = clampAspectRatio(width, height)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+        val playPauseIntent = PendingIntent.getBroadcast(
+            activity,
+            REQ_PLAY_PAUSE,
+            Intent(ACTION_PIP_PLAY_PAUSE).setPackage(activity.packageName),
+            flags,
+        )
+        val playPauseIcon = Icon.createWithResource(
+            activity,
+            if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+        )
+        val playPauseTitle = if (isPlaying) "Pause" else "Play"
+        val playPauseAction = RemoteAction(playPauseIcon, playPauseTitle, playPauseTitle, playPauseIntent)
+
+        val speedLabel = formatRate(rate)
+        val speedIntent = PendingIntent.getBroadcast(
+            activity,
+            REQ_SPEED,
+            Intent(ACTION_PIP_SPEED).setPackage(activity.packageName),
+            flags,
+        )
+        val speedIcon = Icon.createWithBitmap(createSpeedBadgeBitmap(speedLabel))
+        val speedAction = RemoteAction(speedIcon, "Speed $speedLabel", "Playback speed $speedLabel", speedIntent)
+
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(ratio)
+            .setActions(listOf(playPauseAction, speedAction))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setSeamlessResizeEnabled(true)
+            builder.setAutoEnterEnabled(false)
+        }
+        return builder.build()
+    }
+
+    private fun formatRate(rate: Float): String = when {
+        abs(rate - 1f) < 0.05f -> "1x"
+        abs(rate - 1.25f) < 0.05f -> "1.25"
+        abs(rate - 1.5f) < 0.05f -> "1.5x"
+        abs(rate - 2f) < 0.05f -> "2x"
+        else -> String.format("%.1fx", rate)
+    }
+
+    private fun createSpeedBadgeBitmap(label: String): Bitmap {
+        val size = 96
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = if (label.length >= 4) 34f else 42f
+        }
+        val y = size / 2f - (paint.descent() + paint.ascent()) / 2f
+        canvas.drawText(label, size / 2f, y, paint)
+        return bmp
     }
 
     fun restorePip(webView: WebView?) {

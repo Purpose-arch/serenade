@@ -27,6 +27,7 @@ class SerenadeWebViewClient(
     private val isHttpsOnlyEnabled: () -> Boolean,
     private val isBarAtBottom: () -> Boolean = { false },
     private val isDarkeningEnabled: () -> Boolean = { false },
+    private val getUserRulesForHost: (host: String) -> List<String> = { emptyList() },
     private val coreScriptsInstalledAtStart: Boolean = false,
     private val onPageStartedCallback: (url: String) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String) -> Unit,
@@ -58,7 +59,8 @@ class SerenadeWebViewClient(
         val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
         val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
         val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
-        buildString(shield.length + color.length + spa.length + blob.length + pip.length + 32) {
+        val picker = EngineBootstrap.loadJsAsset(context, "element_picker.js")
+        buildString(shield.length + color.length + spa.length + blob.length + pip.length + picker.length + 40) {
             if (shield.isNotBlank()) {
                 append(shield)
                 append('\n')
@@ -77,6 +79,10 @@ class SerenadeWebViewClient(
             }
             if (pip.isNotBlank()) {
                 append(pip)
+                append('\n')
+            }
+            if (picker.isNotBlank()) {
+                append(picker)
                 append('\n')
             }
         }
@@ -336,6 +342,17 @@ class SerenadeWebViewClient(
             if (payload.isNotEmpty()) {
                 cosmeticInstaller.installForOrigin(view, url, payload)
                 view.evaluateJavascript(payload, null)
+            }
+        }
+        val host = SearchResolver.extractHost(url).orEmpty()
+        if (host.isNotEmpty()) {
+            val rules = getUserRulesForHost(host)
+            if (rules.isNotEmpty()) {
+                val arr = org.json.JSONArray(rules).toString()
+                view.evaluateJavascript(
+                    "if(typeof window.__serenadeApplyUserRules==='function'){window.__serenadeApplyUserRules($arr);}",
+                    null,
+                )
             }
         }
     }

@@ -148,3 +148,36 @@ interface DownloadDao {
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
+
+@Dao
+interface OpenTabDao {
+    @Query("SELECT * FROM open_tabs ORDER BY sortOrder ASC")
+    suspend fun getAll(): List<OpenTabEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(tabs: List<OpenTabEntity>)
+
+    @Query("DELETE FROM open_tabs")
+    suspend fun clearAll()
+}
+
+@Dao
+interface UserElementRuleDao {
+    @Query("SELECT * FROM user_element_rules ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<UserElementRuleEntity>>
+
+    @Query("SELECT * FROM user_element_rules")
+    suspend fun getAll(): List<UserElementRuleEntity>
+
+    @Query("SELECT * FROM user_element_rules WHERE host = :host ORDER BY createdAt ASC")
+    suspend fun getForHost(host: String): List<UserElementRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(rule: UserElementRuleEntity): Long
+
+    @Query("DELETE FROM user_element_rules WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM user_element_rules WHERE host = :host")
+    suspend fun clearHost(host: String)
+}

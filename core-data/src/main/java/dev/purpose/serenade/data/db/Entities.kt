@@ -119,3 +119,31 @@ data class DownloadEntity(
     val localUri: String? = null,
     val createdAt: Long,
 )
+
+/**
+ * Persisted open non-private tabs restored across restarts and app updates.
+ */
+@Entity(tableName = "open_tabs")
+data class OpenTabEntity(
+    @PrimaryKey val id: String,
+    val url: String,
+    val title: String,
+    val isDesktopMode: Boolean = false,
+    val isActive: Boolean = false,
+    val sortOrder: Int = 0,
+    val lastActiveAtMs: Long = 0L,
+)
+
+/**
+ * User-picked CSS element hiding rules (uBlock-style element picker), scoped per host.
+ */
+@Entity(
+    tableName = "user_element_rules",
+    indices = [Index(value = ["host", "selector"], unique = true), Index(value = ["host"])],
+)
+data class UserElementRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val host: String,
+    val selector: String,
+    val createdAt: Long,
+)

@@ -251,7 +251,60 @@
       }
     } catch (e) {}
 
-    return JSON.stringify({ ok: true, width: dims.width, height: dims.height });
+    return JSON.stringify({
+      ok: true,
+      width: dims.width,
+      height: dims.height,
+      playing: !video.paused && !video.ended,
+      rate: Number(video.playbackRate || 1),
+    });
+  }
+
+  var SPEED_STEPS = [1, 1.25, 1.5, 2];
+
+  function getActivePipVideo() {
+    if (state && state.video) return state.video;
+    var best = findBestVideo();
+    return best ? best.video : null;
+  }
+
+  function pipTogglePlay() {
+    var v = getActivePipVideo();
+    if (!v) return JSON.stringify({ ok: false, playing: false, rate: 1 });
+    try {
+      if (v.paused || v.ended) {
+        var p = v.play();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+        return JSON.stringify({ ok: true, playing: true, rate: Number(v.playbackRate || 1) });
+      } else {
+        v.pause();
+        return JSON.stringify({ ok: true, playing: false, rate: Number(v.playbackRate || 1) });
+      }
+    } catch (e) {
+      return JSON.stringify({ ok: false, playing: !v.paused, rate: Number(v.playbackRate || 1) });
+    }
+  }
+
+  function pipCycleSpeed() {
+    var v = getActivePipVideo();
+    if (!v) return JSON.stringify({ ok: false, playing: false, rate: 1 });
+    var cur = Number(v.playbackRate || 1);
+    var nextIdx = 0;
+    for (var i = 0; i < SPEED_STEPS.length; i++) {
+      if (Math.abs(cur - SPEED_STEPS[i]) < 0.05) {
+        nextIdx = (i + 1) % SPEED_STEPS.length;
+        break;
+      }
+      if (cur < SPEED_STEPS[i]) {
+        nextIdx = i;
+        break;
+      }
+    }
+    var next = SPEED_STEPS[nextIdx];
+    try {
+      v.playbackRate = next;
+    } catch (e) {}
+    return JSON.stringify({ ok: true, playing: !v.paused && !v.ended, rate: Number(v.playbackRate || next) });
   }
 
   function hasPlayingVideo() {
@@ -315,4 +368,6 @@
   window.__serenadePreparePip = preparePip;
   window.__serenadeRestorePip = restorePip;
   window.__serenadeHasPlayingVideo = hasPlayingVideo;
+  window.__serenadePipTogglePlay = pipTogglePlay;
+  window.__serenadePipCycleSpeed = pipCycleSpeed;
 })();

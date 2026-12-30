@@ -541,6 +541,8 @@ fun BrowserScreen(
                     }
                 }
             },
+            onStartElementPicker = { viewModel.startElementPicker() },
+            onClearElementRules = { viewModel.clearElementRulesForCurrentSite() },
             onOpenTabs = {
                 val wv = viewModel.webViewPool.getExisting(activeTab.id)
                 viewModel.captureThumbnail(activeTab.id, wv)

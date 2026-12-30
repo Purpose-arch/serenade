@@ -181,6 +181,15 @@ fun SerenadeWebViewHost(
                                                     viewModel.onAudioPlayingChanged(activeTab.id, playing)
                                                 }
                                             }
+                                            "element_rule_add" -> {
+                                                val host = obj.optString("host", "").lowercase().trim()
+                                                val selector = obj.optString("selector", "").trim()
+                                                if (host.isNotEmpty() && selector.isNotEmpty()) {
+                                                    webView.post {
+                                                        viewModel.addElementRule(host, selector)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -211,6 +220,7 @@ fun SerenadeWebViewHost(
                                     ?.darkModeOverride
                                     ?: false
                             },
+                            getUserRulesForHost = { host -> viewModel.getElementRulesForHostSync(host) },
                             coreScriptsInstalledAtStart = coreScriptsInstalledAtStart,
                             onPageStartedCallback = { u -> viewModel.onPageStarted(activeTab.id, u) },
                             onPageFinishedCallback = { u, t ->
@@ -390,12 +400,14 @@ private fun installCoreDocumentStartScripts(
     val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
     val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
     val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
-    val combined = buildString(shield.length + color.length + spa.length + blob.length + pip.length + 32) {
+    val picker = EngineBootstrap.loadJsAsset(context, "element_picker.js")
+    val combined = buildString(shield.length + color.length + spa.length + blob.length + pip.length + picker.length + 40) {
         if (shield.isNotBlank()) { append(shield); append('\n') }
         if (color.isNotBlank()) { append(color); append('\n') }
         if (spa.isNotBlank()) { append(spa); append('\n') }
         if (blob.isNotBlank()) { append(blob); append('\n') }
         if (pip.isNotBlank()) { append(pip); append('\n') }
+        if (picker.isNotBlank()) { append(picker); append('\n') }
     }
     if (combined.isBlank()) return false
     return runCatching {

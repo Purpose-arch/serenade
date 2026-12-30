@@ -7,7 +7,9 @@ import dev.purpose.serenade.data.db.DownloadEntity
 import dev.purpose.serenade.data.db.FilterListEntity
 import dev.purpose.serenade.data.db.HistoryEntryEntity
 import dev.purpose.serenade.data.db.SerenadeDatabase
+import dev.purpose.serenade.data.db.OpenTabEntity
 import dev.purpose.serenade.data.db.SitePreferenceEntity
+import dev.purpose.serenade.data.db.UserElementRuleEntity
 import dev.purpose.serenade.data.db.UserscriptEntity
 import dev.purpose.serenade.data.db.UserscriptValueEntity
 import dev.purpose.serenade.data.prefs.BrowserPreferences
@@ -35,6 +37,7 @@ class BrowserRepository(context: Context) {
     val userscripts: Flow<List<UserscriptEntity>> = db.userscriptDao().observeAll()
     val filterLists: Flow<List<FilterListEntity>> = db.filterListDao().observeAll()
     val downloads: Flow<List<DownloadEntity>> = db.downloadDao().observeAll()
+    val userElementRules: Flow<List<UserElementRuleEntity>> = db.userElementRuleDao().observeAll()
 
     suspend fun ensureDefaultFilterLists() = filterInitMutex.withLock {
         if (db.filterListDao().count() > 0) return@withLock
@@ -233,6 +236,42 @@ class BrowserRepository(context: Context) {
     ) = db.downloadDao().updateProgress(id, downloaded, total, status, localUri)
 
     suspend fun deleteDownload(id: Long) = db.downloadDao().deleteById(id)
+
+    suspend fun getOpenTabs(): List<OpenTabEntity> = db.openTabDao().getAll()
+
+    suspend fun saveOpenTabs(tabs: List<OpenTabEntity>) {
+        db.openTabDao().clearAll()
+        if (tabs.isNotEmpty()) db.openTabDao().insertAll(tabs)
+    }
+
+    suspend fun getAllElementRules(): List<UserElementRuleEntity> =
+        db.userElementRuleDao().getAll()
+
+    suspend fun getElementRulesForHost(host: String): List<UserElementRuleEntity> =
+        if (host.isBlank()) emptyList() else db.userElementRuleDao().getForHost(host.lowercase())
+
+    suspend fun addElementRule(host: String, selector: String) {
+        val cleanHost = host.trim().lowercase()
+        val cleanSel = selector.trim()
+        if (cleanHost.isEmpty() || cleanSel.isEmpty()) return
+        db.userElementRuleDao().insert(
+            UserElementRuleEntity(
+                host = cleanHost,
+                selector = cleanSel,
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun deleteElementRule(id: Long) = db.userElementRuleDao().deleteById(id)
+
+    suspend fun clearElementRulesForHost(host: String): Int {
+        val cleanHost = host.trim().lowercase()
+        if (cleanHost.isEmpty()) return 0
+        val count = db.userElementRuleDao().getForHost(cleanHost).size
+        db.userElementRuleDao().clearHost(cleanHost)
+        return count
+    }
 
     companion object {
         private val filterInitMutex = Mutex()

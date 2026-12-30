@@ -55,49 +55,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val webViewPool = WebViewPool(application)
     val thumbnailCache = ThumbnailCache(application)
 
-    val settings: StateFlow<BrowserSettings> = repository.settings.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = BrowserSettings(),
-    )
-    val bookmarks: StateFlow<List<BookmarkEntity>> = repository.bookmarks.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        emptyList(),
-    )
-    val history: StateFlow<List<HistoryEntryEntity>> = repository.history.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        emptyList(),
-    )
-    val closedTabs: StateFlow<List<ClosedTabEntity>> = repository.closedTabs.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        emptyList(),
-    )
-    val downloads: StateFlow<List<DownloadEntity>> = repository.downloads.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        emptyList(),
-    )
-    val filterLists: StateFlow<List<FilterListEntity>> = repository.filterLists.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        emptyList(),
-    )
-    val userscripts: StateFlow<List<UserscriptEntity>> = repository.userscripts.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        emptyList(),
-    )
+    val settings: StateFlow<BrowserSettings> = repository.settings.stateIn(viewModelScope, SharingStarted.Eagerly, BrowserSettings())
+    val bookmarks: StateFlow<List<BookmarkEntity>> = repository.bookmarks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val history: StateFlow<List<HistoryEntryEntity>> = repository.history.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val closedTabs: StateFlow<List<ClosedTabEntity>> = repository.closedTabs.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val downloads: StateFlow<List<DownloadEntity>> = repository.downloads.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val filterLists: StateFlow<List<FilterListEntity>> = repository.filterLists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val userscripts: StateFlow<List<UserscriptEntity>> = repository.userscripts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val initialTab = BrowserTab()
-    private val _uiState = MutableStateFlow(
-        BrowserUiState(
-            tabs = listOf(initialTab),
-            activeTabId = initialTab.id,
-        ),
-    )
+    private val _uiState = MutableStateFlow(BrowserUiState(tabs = listOf(initialTab), activeTabId = initialTab.id))
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     private val knownCompletedDownloadIds = mutableSetOf<Long>()
@@ -107,6 +74,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var pendingUpdateApk: File? = null
     private var lastNormalTabId: String = initialTab.id
     private var lastPrivateTabId: String? = null
+    private var persistTabsJob: kotlinx.coroutines.Job? = null
+    private val elementRulesCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
     init {
         EngineBootstrap.warmUp(application)
@@ -115,12 +84,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             adblockManager.initialize()
             repository.ensureDefaultFilterLists()
             FilterUpdateWorker.schedulePeriodic(application)
-        }
-        viewModelScope.launch {
-            settings.collect { s ->
-                adblockManager.enabled = s.adblockEnabled
+            repository.getAllElementRules().groupBy { it.host.lowercase() }.forEach { (h, list) ->
+                elementRulesCache[h] = list.map { it.selector }
+            }
+            val savedTabs = BrowserFeatureActions.restoreBrowserTabs(repository.getOpenTabs())
+            if (savedTabs != null) {
+                val (tabs, activeId) = savedTabs
+                val cur = _uiState.value
+                if (cur.tabs.size == 1 && cur.tabs[0].id == initialTab.id && cur.tabs[0].isNewTab) {
+                    lastNormalTabId = activeId
+                    _uiState.update { it.copy(tabs = tabs, activeTabId = activeId, isPrivateMode = false) }
+                    refreshBookmarkState()
+                }
             }
         }
+        viewModelScope.launch { settings.collect { s -> adblockManager.enabled = s.adblockEnabled } }
         viewModelScope.launch {
             repository.downloads.collect { list ->
                 if (!downloadsInitialized) {
@@ -174,26 +152,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun closeTopOverlay(): Boolean {
         val current = _uiState.value.overlay
         return when (current) {
-            ActiveOverlay.PRISM_MENU,
-            ActiveOverlay.OMNIBOX,
-            ActiveOverlay.TABS,
-            ActiveOverlay.BOOKMARKS,
-            ActiveOverlay.HISTORY,
-            ActiveOverlay.DOWNLOADS,
-            ActiveOverlay.TEXT_BLOCKS,
-            ActiveOverlay.SETTINGS,
-            -> {
-                setOverlay(ActiveOverlay.NONE)
-                true
-            }
-            ActiveOverlay.ARCHIVE -> {
-                setOverlay(ActiveOverlay.TABS)
-                true
-            }
-            ActiveOverlay.FLAGS -> {
-                setOverlay(ActiveOverlay.SETTINGS)
-                true
-            }
+            ActiveOverlay.PRISM_MENU, ActiveOverlay.OMNIBOX, ActiveOverlay.TABS,
+            ActiveOverlay.BOOKMARKS, ActiveOverlay.HISTORY, ActiveOverlay.DOWNLOADS,
+            ActiveOverlay.TEXT_BLOCKS, ActiveOverlay.SETTINGS -> { setOverlay(ActiveOverlay.NONE); true }
+            ActiveOverlay.ARCHIVE -> { setOverlay(ActiveOverlay.TABS); true }
+            ActiveOverlay.FLAGS -> { setOverlay(ActiveOverlay.SETTINGS); true }
             ActiveOverlay.NONE -> false
         }
     }
@@ -218,10 +181,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         setOverlay(ActiveOverlay.NONE)
-        if (resolved != SearchResolver.NEW_TAB_URL) {
-            webViewPool.getExisting(tabId)?.loadUrl(resolved)
-        }
-        refreshBookmarkState()
+        if (resolved != SearchResolver.NEW_TAB_URL) webViewPool.getExisting(tabId)?.loadUrl(resolved)
+        refreshBookmarkState(); persistOpenTabs()
     }
     fun openExternalLink(rawInput: String) {
         val resolved = SearchResolver.resolve(rawInput, settings.value.appLanguage, settings.value.httpsOnlyEnabled)
@@ -241,8 +202,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 overlay = ActiveOverlay.NONE,
             )
         }
-        trimPool()
-        refreshBookmarkState()
+        trimPool(); refreshBookmarkState(); persistOpenTabs()
     }
 
     fun selectTab(tabId: String) {
@@ -261,8 +221,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 },
             )
         }
-        trimPool()
-        refreshBookmarkState()
+        trimPool(); refreshBookmarkState(); persistOpenTabs()
     }
 
     private fun captureActiveThumbnail() {
@@ -332,7 +291,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             lastNormalTabId = fresh.id
             _uiState.update { it.copy(tabs = remaining + fresh, activeTabId = fresh.id, isPrivateMode = false) }
         }
-        refreshBookmarkState()
+        refreshBookmarkState(); persistOpenTabs()
     }
 
     fun togglePrivateTab() {
@@ -411,10 +370,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val tab = _uiState.value.activeTab
         val next = !tab.isDesktopMode
         updateTab(tab.id) { it.copy(isDesktopMode = next) }
-        webViewPool.getExisting(tab.id)?.let { wv ->
-            HardenedWebSettings.applyDesktopMode(wv, next)
-            wv.reload()
-        }
+        webViewPool.getExisting(tab.id)?.let { wv -> HardenedWebSettings.applyDesktopMode(wv, next); wv.reload() }
+        persistOpenTabs()
     }
 
     fun toggleBookmarkCurrent() {
@@ -429,11 +386,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun removeBookmark(url: String, showFeedback: Boolean = false) {
         viewModelScope.launch {
-            repository.removeBookmark(url)
-            refreshBookmarkState()
-            if (showFeedback) {
-                showToast("removed from bookmarks")
-            }
+            repository.removeBookmark(url); refreshBookmarkState()
+            if (showFeedback) showToast("removed from bookmarks")
         }
     }
 
@@ -464,7 +418,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (cleaned.isEmpty()) return
         val prev = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
         if (prev.title == cleaned) return
-        updateTab(tabId) { it.copy(title = cleaned) }
+        updateTab(tabId) { it.copy(title = cleaned) }; persistOpenTabs()
     }
 
     fun onPageFinished(tabId: String, url: String, title: String) {
@@ -479,11 +433,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId }
-        val isHttp = url.startsWith("http://", ignoreCase = true) ||
-            url.startsWith("https://", ignoreCase = true)
-        if (tab != null && !tab.isPrivate && !tab.isNewTab && isHttp) {
-            viewModelScope.launch { repository.recordVisit(url, title.ifBlank { tab.title }) }
-        }
+        val isHttp = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        if (tab != null && !tab.isPrivate && !tab.isNewTab && isHttp) viewModelScope.launch { repository.recordVisit(url, title.ifBlank { tab.title }) }
         if (tab != null && !tab.isNewTab && isHttp) {
             webViewPool.getExisting(tabId)?.let { wv ->
                 wv.postDelayed({
@@ -491,7 +442,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }, 180L)
             }
         }
-        refreshBookmarkState()
+        refreshBookmarkState(); persistOpenTabs()
     }
 
     fun onSpaRoute(tabId: String, url: String, colorHex: String) {
@@ -508,7 +459,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         webViewPool.getExisting(tabId)?.let { wv ->
             onHistoryState(tabId, wv.canGoBack(), wv.canGoForward())
         }
-        refreshBookmarkState()
+        refreshBookmarkState(); persistOpenTabs()
     }
 
     fun saveBlobDownload(fileName: String, mimeType: String, dataUrl: String) {
@@ -678,15 +629,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         onTap: (() -> Unit)? = null,
     ) {
         _uiState.update {
-            it.copy(
-                toast = SereneToastData(
-                    id = System.nanoTime(),
-                    message = message.lowercase(),
-                    actionLabel = actionLabel?.lowercase(),
-                    onAction = onAction,
-                    onTap = onTap,
-                ),
-            )
+            it.copy(toast = SereneToastData(id = System.nanoTime(), message = message.lowercase(), actionLabel = actionLabel?.lowercase(), onAction = onAction, onTap = onTap))
         }
     }
 
@@ -776,6 +719,36 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }, onStay))
     }
 
+    fun getElementRulesForHostSync(host: String): List<String> = elementRulesCache[host.lowercase().trim()].orEmpty()
+    fun addElementRule(host: String, selector: String) {
+        val h = host.lowercase().trim(); val s = selector.trim()
+        if (h.isEmpty() || s.isEmpty()) return
+        val cur = elementRulesCache[h].orEmpty()
+        if (s !in cur) elementRulesCache[h] = cur + s
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repository.addElementRule(h, s) }
+        showToast("block hidden for $h")
+    }
+    fun clearElementRulesForCurrentSite() {
+        val tab = _uiState.value.activeTab; val h = SearchResolver.extractHost(tab.url)?.lowercase().orEmpty()
+        if (h.isEmpty()) return
+        elementRulesCache.remove(h)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repository.clearElementRulesForHost(h) }
+        BrowserFeatureActions.applyElementRulesToWebView(webViewPool.getExisting(tab.id), emptyList())
+        showToast("cleared rules for $h")
+    }
+    fun startElementPicker() {
+        val tab = _uiState.value.activeTab; val wv = webViewPool.getExisting(tab.id)
+        if (tab.isNewTab || wv == null) { showToast("open a website first"); return }
+        BrowserFeatureActions.startElementPicker(getApplication(), wv)
+    }
+    private fun persistOpenTabs() {
+        persistTabsJob?.cancel()
+        persistTabsJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(250L)
+            val s = _uiState.value
+            repository.saveOpenTabs(BrowserFeatureActions.buildOpenTabEntities(s.tabs, s.activeTabId))
+        }
+    }
     override fun onCleared() {
         _uiState.value.tabs.forEach { webViewPool.destroyTab(it.id, it.isPrivate) }
         thumbnailCache.shutdown()

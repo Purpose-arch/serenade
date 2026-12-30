@@ -1,7 +1,11 @@
 package dev.purpose.serenade
 
 import android.app.SearchManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
@@ -40,6 +44,16 @@ class MainActivity : ComponentActivity() {
     private var customVideoView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val activeId = viewModel.uiState.value.activeTabId
+            val webView = viewModel.webViewPool.getExisting(activeId)
+            when (intent?.action) {
+                PipController.ACTION_PIP_PLAY_PAUSE -> PipController.togglePlayPause(this@MainActivity, webView)
+                PipController.ACTION_PIP_SPEED -> PipController.cycleSpeed(this@MainActivity, webView)
+            }
+        }
+    }
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -130,6 +144,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        val pipFilter = IntentFilter().apply {
+            addAction(PipController.ACTION_PIP_PLAY_PAUSE)
+            addAction(PipController.ACTION_PIP_SPEED)
+        }
+        ContextCompat.registerReceiver(this, pipActionReceiver, pipFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
         handleIncomingIntent(intent)
     }
 
@@ -175,6 +194,7 @@ class MainActivity : ComponentActivity() {
         viewModel.webViewPool.detachFromActivity(activeId, keepAliveForMedia = isMedia)
         fileUploadCallback?.onReceiveValue(null)
         fileUploadCallback = null
+        runCatching { unregisterReceiver(pipActionReceiver) }
         super.onDestroy()
     }
 

@@ -34,6 +34,7 @@ object EngineBootstrap {
         loadJsAsset(appContext, "spa_observer.js")
         loadJsAsset(appContext, "blob_download_hook.js")
         loadJsAsset(appContext, "pip_hook.js")
+        loadJsAsset(appContext, "element_picker.js")
 
         val startupSupported = runCatching {
             WebViewFeature.isStartupFeatureSupported(

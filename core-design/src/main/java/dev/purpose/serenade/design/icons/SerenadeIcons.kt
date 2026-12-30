@@ -402,4 +402,18 @@ object SerenadeIcons {
             )
         }
     }
+
+    /** Picker — minimal crosshair icon for uBlock-style element hiding. */
+    val Picker: ImageVector by lazy {
+        symbol("picker") {
+            stroke(width = 1.9f) {
+                circle(12f, 12f, 6.4f)
+                moveTo(12f, 2.8f); lineTo(12f, 6.4f)
+                moveTo(12f, 17.6f); lineTo(12f, 21.2f)
+                moveTo(2.8f, 12f); lineTo(6.4f, 12f)
+                moveTo(17.6f, 12f); lineTo(21.2f, 12f)
+            }
+            fill { circle(12f, 12f, 1.8f) }
+        }
+    }
 }
