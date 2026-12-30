@@ -1,23 +1,14 @@
 package dev.purpose.serenade.design.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,7 +64,8 @@ private val StackDepthAlphas = floatArrayOf(1.0f, 0.86f, 0.68f)
 
 /**
  * Floating iOS-style toast host supporting a Sonner-inspired stack of up to 3 visible toasts
- * with depth scaling (`1.0 / 0.95 / 0.90`), tap-to-expand, and velocity-handoff swipe dismiss.
+ * with centered text, real enter/exit collapse animations, depth scaling, tap-to-expand,
+ * and velocity-handoff swipe dismiss.
  */
 @Composable
 fun SereneGlassToastHost(
@@ -110,48 +103,50 @@ fun SereneGlassToastStackHost(
         contentAlignment = Alignment.BottomCenter,
     ) {
         visible.forEachIndexed { index, item ->
-            val targetScale = if (expanded) 1f else StackDepthScales.getOrElse(index) { 0.90f }
-            val targetOffsetDp = if (expanded) {
-                -(index * 58f)
-            } else {
-                StackDepthOffsetsDp.getOrElse(index) { -19f }
-            }
-            val targetAlpha = if (expanded) 1f else StackDepthAlphas.getOrElse(index) { 0.68f }
-            val animScale by animateFloatAsState(
-                targetValue = targetScale,
-                animationSpec = if (motionMode == SereneMotionMode.FULL) {
-                    SereneMotion.MorphSpring
+            key(item.id) {
+                val targetScale = if (expanded) 1f else StackDepthScales.getOrElse(index) { 0.90f }
+                val targetOffsetDp = if (expanded) {
+                    -(index * 58f)
                 } else {
-                    SereneMotion.modeAwareFade(motionMode)
-                },
-                label = "toastStackScale",
-            )
-            val animOffsetPx by animateFloatAsState(
-                targetValue = with(density) { targetOffsetDp.dp.toPx() },
-                animationSpec = if (motionMode == SereneMotionMode.FULL) {
-                    SereneMotion.SpatialSpring
-                } else {
-                    SereneMotion.modeAwareFade(motionMode)
-                },
-                label = "toastStackOffset",
-            )
-            val animAlpha by animateFloatAsState(
-                targetValue = targetAlpha,
-                animationSpec = SereneMotion.modeAwareFade(motionMode),
-                label = "toastStackAlpha",
-            )
+                    StackDepthOffsetsDp.getOrElse(index) { -19f }
+                }
+                val targetAlpha = if (expanded) 1f else StackDepthAlphas.getOrElse(index) { 0.68f }
+                val animScale by animateFloatAsState(
+                    targetValue = targetScale,
+                    animationSpec = if (motionMode == SereneMotionMode.FULL) {
+                        SereneMotion.MorphSpring
+                    } else {
+                        SereneMotion.modeAwareFade(motionMode)
+                    },
+                    label = "toastStackScale",
+                )
+                val animOffsetPx by animateFloatAsState(
+                    targetValue = with(density) { targetOffsetDp.dp.toPx() },
+                    animationSpec = if (motionMode == SereneMotionMode.FULL) {
+                        SereneMotion.SpatialSpring
+                    } else {
+                        SereneMotion.modeAwareFade(motionMode)
+                    },
+                    label = "toastStackOffset",
+                )
+                val animAlpha by animateFloatAsState(
+                    targetValue = targetAlpha,
+                    animationSpec = SereneMotion.modeAwareFade(motionMode),
+                    label = "toastStackAlpha",
+                )
 
-            SereneToastPill(
-                toast = item,
-                isFront = index == 0,
-                motionMode = motionMode,
-                stackScale = animScale,
-                stackOffsetY = animOffsetPx,
-                stackAlpha = animAlpha,
-                canExpandStack = !expanded && visible.size > 1 && index == 0,
-                onExpandStack = { expanded = true },
-                onDismiss = { onDismiss(item.id) },
-            )
+                SereneToastPill(
+                    toast = item,
+                    isFront = index == 0,
+                    motionMode = motionMode,
+                    stackScale = animScale,
+                    stackOffsetY = animOffsetPx,
+                    stackAlpha = animAlpha,
+                    canExpandStack = !expanded && visible.size > 1 && index == 0,
+                    onExpandStack = { expanded = true },
+                    onDismiss = { onDismiss(item.id) },
+                )
+            }
         }
     }
 }
@@ -173,188 +168,193 @@ private fun SereneToastPill(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dragOffsetY = remember(toast.id) { Animatable(0f) }
+    val presence = remember(toast.id) { Animatable(if (motionMode == SereneMotionMode.OFF) 1f else 0f) }
+    var isDismissing by remember(toast.id) { mutableStateOf(false) }
     val velocityTracker = remember(toast.id) { VelocityTracker() }
     val dismissThresholdPx = with(density) { 36.dp.toPx() }
     val dismissVelocityThreshold = with(density) { 420.dp.toPx() }
     val fadeDistancePx = with(density) { 96.dp.toPx() }
     val maxUpRubberPx = with(density) { 28.dp.toPx() }
+    val exitSlidePx = with(density) { 26.dp.toPx() }
+
+    val triggerDismiss: ((() -> Unit)?) -> Unit = { after ->
+        if (!isDismissing) {
+            isDismissing = true
+            scope.launch {
+                when (motionMode) {
+                    SereneMotionMode.OFF -> presence.snapTo(0f)
+                    SereneMotionMode.REDUCED -> presence.animateTo(0f, SereneMotion.modeAwareFade(motionMode))
+                    SereneMotionMode.FULL -> presence.animateTo(0f, SereneMotion.SettleSpring)
+                }
+                after?.invoke()
+                onDismiss()
+            }
+        }
+    }
 
     LaunchedEffect(toast.id) {
         dragOffsetY.snapTo(0f)
         if (isFront) {
             view.performSereneSegmentTick()
         }
+        when (motionMode) {
+            SereneMotionMode.OFF -> presence.snapTo(1f)
+            SereneMotionMode.REDUCED -> presence.animateTo(1f, SereneMotion.modeAwareFade(motionMode))
+            SereneMotionMode.FULL -> presence.animateTo(1f, SereneMotion.MorphSpring)
+        }
         delay(toast.durationMs)
-        onDismiss()
+        triggerDismiss(null)
     }
 
-    AnimatedVisibility(
-        visible = true,
-        enter = when (motionMode) {
-            SereneMotionMode.OFF -> fadeIn(tween(0))
-            SereneMotionMode.REDUCED -> fadeIn(SereneMotion.modeAwareFade(motionMode))
-            SereneMotionMode.FULL -> fadeIn(SereneMotion.MorphSpring) +
-                scaleIn(initialScale = 0.92f, animationSpec = SereneMotion.MorphSpring) +
-                slideInVertically(
-                    animationSpec = SereneMotion.SearchOpenOffsetSpring,
-                    initialOffsetY = { it },
-                )
+    val pillTapAction = toast.onTap
+    val pillInteraction = remember(toast.id) { MutableInteractionSource() }
+    val pillPressed by pillInteraction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pillPressed && motionMode == SereneMotionMode.FULL) 0.975f else 1f,
+        animationSpec = when {
+            motionMode == SereneMotionMode.OFF -> snap()
+            pillPressed -> SereneMotion.TouchSpring
+            else -> SereneMotion.SettleSpring
         },
-        exit = when (motionMode) {
-            SereneMotionMode.OFF -> fadeOut(tween(0))
-            SereneMotionMode.REDUCED -> fadeOut(SereneMotion.modeAwareFade(motionMode))
-            SereneMotionMode.FULL -> fadeOut(SereneMotion.SettleSpring) +
-                scaleOut(targetScale = 0.95f, animationSpec = SereneMotion.SettleSpring) +
-                slideOutVertically(
-                    animationSpec = SereneMotion.SearchCloseOffsetSpring,
-                    targetOffsetY = { it },
-                )
-        },
-    ) {
-        val pillTapAction = toast.onTap
-        val pillInteraction = remember(toast.id) { MutableInteractionSource() }
-        val pillPressed by pillInteraction.collectIsPressedAsState()
-        val pressScale by animateFloatAsState(
-            targetValue = if (pillPressed && motionMode == SereneMotionMode.FULL) 0.975f else 1f,
-            animationSpec = when {
-                motionMode == SereneMotionMode.OFF -> snap()
-                pillPressed -> SereneMotion.TouchSpring
-                else -> SereneMotion.SettleSpring
-            },
-            label = "toastPillPressScale",
-        )
-        Column(
-            modifier = Modifier
-                .heightIn(min = 42.dp)
-                .graphicsLayer {
-                    translationY = stackOffsetY + dragOffsetY.value
-                    scaleX = stackScale * pressScale
-                    scaleY = stackScale * pressScale
-                    val downProgress = (dragOffsetY.value / fadeDistancePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    alpha = stackAlpha * (1f - downProgress * 0.65f)
-                }
-                .pointerInput(toast.id, dismissThresholdPx) {
-                    detectVerticalDragGestures(
-                        onDragStart = { velocityTracker.resetTracking() },
-                        onDragCancel = {
-                            scope.launch {
-                                dragOffsetY.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
-                            }
-                        },
-                        onDragEnd = {
-                            val vy = velocityTracker.calculateVelocity().y
-                            val projected = dragOffsetY.value + vy * SereneDockPhysics.FlingProjectionSec
-                            if (projected >= dismissThresholdPx || vy >= dismissVelocityThreshold) {
-                                view.performSereneSegmentTick()
-                                scope.launch {
-                                    dragOffsetY.animateRetargetable(
-                                        targetValue = fadeDistancePx * 1.4f,
-                                        archetype = MotionArchetype.SETTLE,
-                                        mode = motionMode,
-                                        velocityOverride = vy,
-                                    )
-                                    onDismiss()
-                                }
-                            } else {
-                                scope.launch {
-                                    dragOffsetY.animateRetargetable(
-                                        targetValue = 0f,
-                                        archetype = MotionArchetype.SETTLE,
-                                        mode = motionMode,
-                                        velocityOverride = vy,
-                                    )
-                                }
-                            }
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            val next = dragOffsetY.value + dragAmount
-                            val damped = if (next < 0f) {
-                                SereneDockPhysics.rubberBand(next, maxUpRubberPx)
-                            } else {
-                                next
-                            }
-                            change.consume()
-                            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                dragOffsetY.snapTo(damped)
-                            }
-                        },
-                    )
-                }
-                .shadow(
-                    elevation = 10.dp,
-                    shape = SereneShapes.Capsule,
-                    ambientColor = Color.Black.copy(alpha = 0.25f),
-                    spotColor = Color.Black.copy(alpha = 0.25f),
-                )
-                .sereneGlass(
-                    shape = SereneShapes.Capsule,
-                    fillColor = palette.surfaceElevated.copy(alpha = 0.95f),
-                    rimTop = palette.rimTop,
-                    rimBottom = palette.rimBottom,
-                    rimWidth = 0.65.dp,
-                    specularTopAlpha = 0.08f,
-                )
-                .clickable(
-                    interactionSource = pillInteraction,
-                    indication = null,
-                    onClick = {
-                        if (canExpandStack) {
-                            view.performSereneSegmentTick()
-                            onExpandStack()
-                        } else if (pillTapAction != null) {
-                            view.performSereneSegmentTick()
-                            pillTapAction.invoke()
-                            onDismiss()
-                        } else {
-                            onDismiss()
+        label = "toastPillPressScale",
+    )
+
+    Box(
+        modifier = Modifier
+            .heightIn(min = 42.dp)
+            .graphicsLayer {
+                val p = presence.value.coerceIn(0f, 1.15f)
+                val clamped = p.coerceIn(0f, 1f)
+                val enterExitOffsetY = if (motionMode == SereneMotionMode.FULL) (1f - p) * exitSlidePx else 0f
+                val enterExitScale = if (motionMode == SereneMotionMode.FULL) (0.90f + 0.10f * p) else 1f
+                translationY = stackOffsetY + dragOffsetY.value + enterExitOffsetY
+                scaleX = stackScale * pressScale * enterExitScale
+                scaleY = stackScale * pressScale * enterExitScale
+                val downProgress = (dragOffsetY.value / fadeDistancePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                alpha = stackAlpha * clamped * (1f - downProgress * 0.65f)
+            }
+            .pointerInput(toast.id, dismissThresholdPx) {
+                detectVerticalDragGestures(
+                    onDragStart = { velocityTracker.resetTracking() },
+                    onDragCancel = {
+                        scope.launch {
+                            dragOffsetY.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
                         }
                     },
-                ),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = toast.message.lowercase(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    onDragEnd = {
+                        val vy = velocityTracker.calculateVelocity().y
+                        val projected = dragOffsetY.value + vy * SereneDockPhysics.FlingProjectionSec
+                        if (projected >= dismissThresholdPx || vy >= dismissVelocityThreshold) {
+                            view.performSereneSegmentTick()
+                            isDismissing = true
+                            scope.launch {
+                                dragOffsetY.animateRetargetable(
+                                    targetValue = fadeDistancePx * 1.4f,
+                                    archetype = MotionArchetype.SETTLE,
+                                    mode = motionMode,
+                                    velocityOverride = vy,
+                                )
+                                presence.snapTo(0f)
+                                onDismiss()
+                            }
+                        } else {
+                            scope.launch {
+                                dragOffsetY.animateRetargetable(
+                                    targetValue = 0f,
+                                    archetype = MotionArchetype.SETTLE,
+                                    mode = motionMode,
+                                    velocityOverride = vy,
+                                )
+                            }
+                        }
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val next = dragOffsetY.value + dragAmount
+                        val damped = if (next < 0f) {
+                            SereneDockPhysics.rubberBand(next, maxUpRubberPx)
+                        } else {
+                            next
+                        }
+                        change.consume()
+                        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                            dragOffsetY.snapTo(damped)
+                        }
+                    },
                 )
-                if (toast.actionLabel != null && toast.onAction != null) {
-                    Text(
-                        text = "·",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.textSecondary,
-                    )
-                    Text(
-                        text = toast.actionLabel.lowercase(),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.accent,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .sereneTactileCapsule(
-                                shape = SereneShapes.Capsule,
-                                pressScale = 1.06f,
-                                maxDragDp = 4f,
-                                glowColor = palette.accent,
-                                glowAlpha = 0.16f,
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {
-                                    view.performSereneSegmentTick()
-                                    toast.onAction.invoke()
-                                    onDismiss()
-                                },
-                            ),
-                    )
-                }
+            }
+            .shadow(
+                elevation = 10.dp,
+                shape = SereneShapes.Capsule,
+                ambientColor = Color.Black.copy(alpha = 0.25f),
+                spotColor = Color.Black.copy(alpha = 0.25f),
+            )
+            .sereneGlass(
+                shape = SereneShapes.Capsule,
+                fillColor = palette.surfaceElevated.copy(alpha = 0.95f),
+                rimTop = palette.rimTop,
+                rimBottom = palette.rimBottom,
+                rimWidth = 0.65.dp,
+                specularTopAlpha = 0.08f,
+            )
+            .clickable(
+                interactionSource = pillInteraction,
+                indication = null,
+                onClick = {
+                    if (canExpandStack) {
+                        view.performSereneSegmentTick()
+                        onExpandStack()
+                    } else if (pillTapAction != null) {
+                        view.performSereneSegmentTick()
+                        triggerDismiss { pillTapAction.invoke() }
+                    } else {
+                        triggerDismiss(null)
+                    }
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = toast.message.lowercase(),
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (toast.actionLabel != null && toast.onAction != null) {
+                Text(
+                    text = "·",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.textSecondary,
+                )
+                Text(
+                    text = toast.actionLabel.lowercase(),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.accent,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .sereneTactileCapsule(
+                            shape = SereneShapes.Capsule,
+                            pressScale = 1.06f,
+                            maxDragDp = 4f,
+                            glowColor = palette.accent,
+                            glowAlpha = 0.16f,
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                view.performSereneSegmentTick()
+                                triggerDismiss { toast.onAction.invoke() }
+                            },
+                        ),
+                )
             }
         }
     }

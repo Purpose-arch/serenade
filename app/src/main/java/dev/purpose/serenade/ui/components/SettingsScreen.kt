@@ -227,13 +227,6 @@ fun SettingsScreen(
                                 onSelect = { pos -> onUpdateSettings { it.copy(addressBarPosition = pos) } },
                             )
                         }
-                        SereneInsetDivider()
-                        AnimationPresetPreviewRow(
-                            selectedPreset = settings.animationPreset,
-                            onSelectPreset = { preset ->
-                                onUpdateSettings { it.copy(animationPreset = preset) }
-                            },
-                        )
                     }
                 }
             }

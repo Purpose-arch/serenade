@@ -350,24 +350,18 @@ class SerenadeWebViewClient(
         }
         val host = SearchResolver.extractHost(url).orEmpty()
         val relaxed = host.isNotEmpty() && isSiteRelaxed(host)
+        val userRules = if (host.isNotEmpty() && !relaxed) getUserRulesForHost(host) else emptyList()
         if (!relaxed && lastCosmeticUrl != url && !HardenedWebSettings.isAuthOrChallengeUrl(url)) {
             lastCosmeticUrl = url
             val resources = adblockManager.getCosmeticResources(url)
-            val payload = cosmeticInstaller.buildPayload(resources)
+            val payload = cosmeticInstaller.buildPayload(resources, userRules)
             if (payload.isNotEmpty()) {
                 cosmeticInstaller.installForOrigin(view, url, payload)
                 view.evaluateJavascript(payload, null)
             }
         }
-        if (host.isNotEmpty() && !relaxed) {
-            val rules = getUserRulesForHost(host)
-            if (rules.isNotEmpty()) {
-                val arr = org.json.JSONArray(rules).toString()
-                view.evaluateJavascript(
-                    "if(typeof window.__serenadeApplyUserRules==='function'){window.__serenadeApplyUserRules($arr);}",
-                    null,
-                )
-            }
+        if (host.isNotEmpty() && !relaxed && userRules.isNotEmpty()) {
+            view.evaluateJavascript(CosmeticScriptInstaller.buildUserRulesScript(userRules), null)
         }
     }
 

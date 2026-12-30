@@ -124,12 +124,28 @@ class CosmeticScriptInstaller(
     companion object {
         private const val MAX_ORIGINS = 16
         private const val MAX_SELECTOR_LENGTH = 512
+        const val USER_RULES_STYLE_ID = "__serenade_user_rules"
 
         fun isSafeSelector(selector: String): Boolean {
             if (selector.isBlank() || selector.length > MAX_SELECTOR_LENGTH) return false
             if (selector.contains('{') || selector.contains('}') || selector.contains(';')) return false
             if (selector.contains('\u0000') || selector.contains("/*") || selector.contains("*/")) return false
             return true
+        }
+
+        fun buildUserRulesScript(selectors: List<String>): String {
+            val valid = selectors.asSequence()
+                .filter { isSafeSelector(it) }
+                .distinct()
+                .toList()
+            val arr = JSONArray(valid).toString()
+            return "(function(){try{var id='$USER_RULES_STYLE_ID';var s=document.getElementById(id);" +
+                "var list=$arr;if(!list.length){if(s)s.remove();return;}" +
+                "if(!s){s=document.createElement('style');s.id=id;s.setAttribute('data-s','1');" +
+                "var r=document.head||document.documentElement;if(!r)return;r.appendChild(s);}" +
+                "s.textContent='';var sh=s.sheet;if(sh){for(var i=0;i<list.length;i++){try{sh.insertRule(list[i]+'{display:none!important;}',sh.cssRules.length);}catch(_){}}}" +
+                "else{s.textContent=list.map(function(x){return x+'{display:none!important;}';}).join('\\n');}" +
+                "}catch(_){}})();"
         }
     }
 }

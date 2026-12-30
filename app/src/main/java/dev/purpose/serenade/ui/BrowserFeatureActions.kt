@@ -183,12 +183,9 @@ object BrowserFeatureActions {
 
     fun applyElementRulesToWebView(webView: WebView?, rules: List<String>) {
         if (webView == null) return
-        val arr = JSONArray(rules).toString()
+        val script = dev.purpose.serenade.engine.CosmeticScriptInstaller.buildUserRulesScript(rules)
         webView.post {
-            webView.evaluateJavascript(
-                "if(typeof window.__serenadeApplyUserRules==='function'){window.__serenadeApplyUserRules($arr);}",
-                null,
-            )
+            webView.evaluateJavascript(script, null)
         }
     }
 
