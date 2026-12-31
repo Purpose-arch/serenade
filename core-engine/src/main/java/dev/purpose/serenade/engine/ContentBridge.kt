@@ -85,13 +85,17 @@ class ContentBridge(
 
     private fun allowRate(): Boolean {
         val now = System.currentTimeMillis()
-        val start = windowStartMs.get()
-        if (now - start >= RATE_WINDOW_MS) {
-            windowStartMs.set(now)
-            windowCount.set(1)
-            return true
+        while (true) {
+            val start = windowStartMs.get()
+            if (now - start >= RATE_WINDOW_MS) {
+                if (windowStartMs.compareAndSet(start, now)) {
+                    windowCount.set(1)
+                    return true
+                }
+            } else {
+                return windowCount.incrementAndGet() <= MAX_MESSAGES_PER_WINDOW
+            }
         }
-        return windowCount.incrementAndGet() <= MAX_MESSAGES_PER_WINDOW
     }
 
     companion object {

@@ -215,3 +215,23 @@
 - [x] **[P0]** Аудит жизненного цикла: остановка всех `LaunchedEffect` / `rememberInfiniteTransition` / `Choreographer` / JS `requestAnimationFrame` при `ON_STOP`, смене вкладки и уничтожении WebView.
 - [x] **[P1]** Полный прогон матрицы `FULL` / `REDUCED` / `OFF` и системного `ANIMATOR_DURATION_SCALE = 0` на каждом экране, шите, диалоге, тосте, иконке и JS-оверлее (0 зависших в `alpha = 0` или сдвинутых элементов).
 - [x] **[P1]** Проверка `clip = false` для теней и бликов, отсутствие артефактов на вырезах, скруглённых углах, в ландшафте и split-screen.
+
+---
+
+## 12. Инженерный и продуктовый план v0.2 / v1.0 (аудит 2026-12-31)
+
+- [x] **[P0]** Поднять `targetSdk` с `35` до `36` (Android 16) и отключить `dependenciesInfo` (`includeInApk = false`, `includeInBundle = false`) в `app/build.gradle.kts` для воспроизводимых APK.
+- [x] **[P0]** Включить `validateDistributionUrl=true` и `retries=3` в `gradle/wrapper/gradle-wrapper.properties`.
+- [x] **[P0]** Исправить гонку потоков (CAS) в `ContentBridge.allowRate()`.
+- [x] **[P0]** Усилить CI: `repo-quality` (`lint_no_hardcoded_domains.py` + `check_repo_quality.py`), `cargo test --lib`, advisory `cargo clippy` в `ci.yml`, SLSA provenance (`actions/attest-build-provenance@v2`) в `build.yml`, `.github/renovate.json` (cooldown 7 дней).
+- [x] **[P1]** Добавить современный `onTrimMemory()` (`TRIM_MEMORY_UI_HIDDEN` / `TRIM_MEMORY_BACKGROUND`) в `MainActivity.kt` и `WebViewPool.trimUnderMemoryPressure()`.
+- [x] **[P1]** Добавить локальную диагностику сбоев и ANR без телеметрии `AppExitDiagnostics.kt` (`ApplicationExitInfo`, API 30+) + unit-тесты `AppExitDiagnosticsTest.kt`.
+- [x] **[P1]** Добавить поддержку резервных зеркал фильтров через `SERENADE_FILTER_MIRRORS_JSON` в `scripts/bundle_adblock_filters.py`.
+- [x] **[P1]** Добавить `core-engine/src/main/assets/js/tsconfig.json` (`checkJs`, `noEmit`) и единый `scripts/check_repo_quality.py`.
+- [x] **[P2]** Добавить корневые `README.md`, `THREAT_MODEL.md`, `SECURITY.md`, `CONTRIBUTING.md` и `CHANGELOG.md`.
+- [ ] **[P0 — требуется Gradle/CI]** Перевести `ContentBridge`, `UserscriptInjector`, `CosmeticScriptInstaller` на `WebViewCompat.WORLD_ISOLATED` и сократить fallback `addJavascriptInterface` (особенно `SerenadeShieldBridge`).
+- [ ] **[P0 — требуется Cargo/CI]** Обновить `rust/adblock-jni/Cargo.toml` на `jni = "0.22.4"` (`JString::mutf8_chars`, RAII) и `adblock = "0.13.9"`; добавить `cargo-audit` / `cargo-deny`.
+- [ ] **[P0 — требуется CI]** Запинить все внешние GitHub Actions на 40-символьные SHA-коммиты.
+- [ ] **[P1 — требуется Gradle/CI]** Подключить `WebViewCompat.startUpWebView()` для асинхронной инициализации WebView (проверить совместимость с `androidx.webkit:1.18.0` в CI).
+- [ ] **[P1 — требуется Gradle/CI]** Добавить unit/UI тесты для `app`, `core-design`, `feature-media` (`Turbine`, `Compose UI`, `LeakCanary` в debug), а также `Detekt` + `Compose Rules` + `dependency-guard`.
+- [ ] **[P1 — требуется Node/CI]** Прогнать `tsc --noEmit` по `core-engine/src/main/assets/js/`, внедрить `esbuild` и тесты `vitest` + Playwright (`@vitest/browser`) для пикера/PiP.

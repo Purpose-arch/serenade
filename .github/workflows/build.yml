@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ contains(github.ref_name, 'beta') && 'beta' || github.ref }}
@@ -125,6 +127,12 @@ jobs:
           path: |
             dist/*.apk
             dist/SHA256SUMS.txt
+
+      - name: Attest Release APK build provenance (SLSA)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.apk
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

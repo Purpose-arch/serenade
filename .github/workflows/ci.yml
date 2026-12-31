@@ -5,7 +5,22 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
+  repo-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run repo quality & domain lint checks
+        run: |
+          python3 scripts/lint_no_hardcoded_domains.py
+          python3 scripts/check_repo_quality.py
+
   js-syntax:
     runs-on: ubuntu-latest
     steps:
@@ -36,6 +51,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Cargo check adblock-jni
+        with:
+          components: clippy
+      - name: Cargo check & unit tests (adblock-jni)
         working-directory: rust/adblock-jni
-        run: cargo check
+        run: |
+          cargo check --all-targets
+          cargo test --lib
+      - name: Cargo clippy (advisory)
+        working-directory: rust/adblock-jni
+        continue-on-error: true
+        run: cargo clippy --all-targets -- -D clippy::unwrap_used

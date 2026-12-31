@@ -171,10 +171,47 @@ def count_rules(text: str) -> int:
     return total
 
 
+def load_filter_mirrors() -> dict[str, list[str]]:
+    raw = os.environ.get("SERENADE_FILTER_MIRRORS_JSON", "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as err:
+        print(f"WARN: ignoring invalid SERENADE_FILTER_MIRRORS_JSON: {err}", file=sys.stderr)
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {
+        str(k): [str(u) for u in v if isinstance(u, str) and u.startswith(("http://", "https://"))]
+        for k, v in parsed.items()
+        if isinstance(v, list)
+    }
+
+
+def download_with_mirrors(
+    filename: str,
+    primary_url: str,
+    mirrors: dict[str, list[str]],
+) -> tuple[bytes, str]:
+    candidates = [primary_url, *mirrors.get(filename, [])]
+    errors: list[str] = []
+    for idx, candidate in enumerate(candidates):
+        try:
+            data, final_url = download_with_retry(candidate)
+            if idx > 0:
+                print(f"    WARN: {filename} loaded from fallback mirror: {candidate}", file=sys.stderr)
+            return data, final_url
+        except Exception as err:
+            errors.append(f"{candidate}: {err}")
+    raise RuntimeError("; ".join(errors))
+
+
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     list_summaries: list[dict[str, object]] = []
     total_rules = 0
+    mirrors = load_filter_mirrors()
     # Pre-seed canonical URLs so cross-list `!#include` directives do not duplicate rules.
     seen_urls: set[str] = {url for _, url, _, _ in FILTER_LISTS}
 
@@ -183,7 +220,7 @@ def main() -> int:
         print(f"Downloading {len(FILTER_LISTS)} filter lists...")
         for filename, url, min_bytes, min_rules in FILTER_LISTS:
             try:
-                raw, final_url = download_with_retry(url)
+                raw, final_url = download_with_mirrors(filename, url, mirrors)
             except Exception as err:
                 print(f"ERROR: failed downloading {filename} ({url}): {err}", file=sys.stderr)
                 return 1

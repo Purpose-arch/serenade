@@ -101,6 +101,28 @@ class WebViewPool(
         return saved
     }
 
+    fun trimUnderMemoryPressure(activeTabId: String, protectTabIds: Set<String>): Map<String, Bundle> {
+        val saved = mutableMapOf<String, Bundle>()
+        val iterator = pool.entries.iterator()
+        while (pool.size > 1 && iterator.hasNext()) {
+            val (id, entry) = iterator.next()
+            if (id == activeTabId || id in protectTabIds) continue
+            val bundle = Bundle()
+            var stateSaved = false
+            runCatching {
+                stateSaved = entry.webView.saveState(bundle) != null
+            }.onFailure { err ->
+                Log.w(TAG, "Error saving state during trim for tab $id: ${err.message}")
+            }
+            destroyWebViewSafely(entry)
+            if (stateSaved && !bundle.isEmpty) {
+                saved[id] = bundle
+            }
+            iterator.remove()
+        }
+        return saved
+    }
+
     fun destroyTab(tabId: String, isPrivate: Boolean) {
         val entry = pool.remove(tabId)
         if (entry != null) {

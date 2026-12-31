@@ -1,0 +1,40 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard"
+  ],
+  "minimumReleaseAge": "7 days",
+  "prConcurrentLimit": 5,
+  "packageRules": [
+    {
+      "description": "Group AndroidX, Compose BOM, and Room 3 updates",
+      "matchPackagePrefixes": [
+        "androidx."
+      ],
+      "groupName": "androidx"
+    },
+    {
+      "description": "Group Kotlin and KSP toolchain updates",
+      "matchPackagePrefixes": [
+        "org.jetbrains.kotlin",
+        "com.google.devtools.ksp"
+      ],
+      "groupName": "kotlin-toolchain"
+    },
+    {
+      "description": "Group Cargo adblock-jni updates",
+      "matchManagers": [
+        "cargo"
+      ],
+      "groupName": "rust-adblock-jni"
+    },
+    {
+      "description": "Group GitHub Actions updates",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github-actions"
+    }
+  ]
+}

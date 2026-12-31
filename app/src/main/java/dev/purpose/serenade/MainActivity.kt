@@ -236,6 +236,23 @@ class MainActivity : ComponentActivity() {
         updateBackEnabled()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            val state = viewModel.uiState.value
+            val protected = state.tabs.filter { it.isAudioPlaying }.map { it.id }.toSet()
+            viewModel.webViewPool.trimUnderMemoryPressure(
+                activeTabId = state.activeTabId,
+                protectTabIds = protected,
+            )
+        }
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runCatching { dev.purpose.serenade.design.theme.RuntimeShaderCache.shared.clear() }
+            }
+        }
+    }
+
     override fun onDestroy() {
         val activeId = viewModel.uiState.value.activeTabId
         val isMedia = viewModel.uiState.value.activeTab.isAudioPlaying

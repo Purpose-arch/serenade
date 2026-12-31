@@ -395,3 +395,37 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrap_scriptlet_script_handles_empty_and_non_empty() {
+        assert_eq!(wrap_scriptlet_script("   \n ".to_string()), "");
+        let wrapped = wrap_scriptlet_script("const x = 1;".to_string());
+        assert!(wrapped.starts_with("(function(){"));
+        assert!(wrapped.contains("const scriptletGlobals = {};"));
+        assert!(wrapped.contains("const x = 1;"));
+        assert!(wrapped.ends_with("})();"));
+    }
+
+    #[test]
+    fn strip_untrusted_directives_removes_scriptlets_and_redirects() {
+        let input = "\
+||ads.example^$script
+example.org##+js(abort-on-property-read, foo)
+example.org#@#+js(set-constant, bar, 1)
+||tracker.example^$redirect=noopjs
+||other.example^$redirect-rule=noop.txt
+||safe.example^$image
+";
+        let out = strip_untrusted_directives(input);
+        assert!(out.contains("||ads.example^$script"));
+        assert!(out.contains("||safe.example^$image"));
+        assert!(!out.contains("##+js("));
+        assert!(!out.contains("#@#+js("));
+        assert!(!out.contains("redirect="));
+        assert!(!out.contains("redirect-rule="));
+    }
+}

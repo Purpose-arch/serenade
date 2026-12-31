@@ -12,9 +12,9 @@ android {
     defaultConfig {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
-        targetSdk = 35
-        versionCode = 59
-        versionName = "0.1.0-beta.59"
+        targetSdk = 36
+        versionCode = 60
+        versionName = "0.1.0-beta.60"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -69,6 +69,11 @@ android {
         jniLibs {
             useLegacyPackaging = false
         }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 }
 

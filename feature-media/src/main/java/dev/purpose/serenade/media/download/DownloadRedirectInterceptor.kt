@@ -28,21 +28,27 @@ class DownloadRedirectInterceptor(
             val prevUrl = request.url
             response.close()
 
-            val isDowngrade = prevUrl.isHttps && !nextUrl.isHttps
-            val sameHost = prevUrl.host.equals(nextUrl.host, ignoreCase = true)
-            val sameTopDomain = isSameRegistrableDomain(prevUrl, nextUrl)
+            val decision = decideRedirectPolicy(
+                prevIsHttps = prevUrl.isHttps,
+                nextIsHttps = nextUrl.isHttps,
+                prevHost = prevUrl.host,
+                nextHost = nextUrl.host,
+                sameRegistrableDomain = isSameRegistrableDomain(prevUrl, nextUrl),
+                statusCode = code,
+                method = request.method,
+            )
 
             val builder = request.newBuilder().url(nextUrl)
-            if (isDowngrade || !sameTopDomain) {
+            if (decision.stripCookie) {
                 builder.removeHeader("Cookie")
             }
-            if (isDowngrade || !sameHost) {
+            if (decision.stripAuthorization) {
                 builder.removeHeader("Authorization")
             }
-            if (isDowngrade) {
+            if (decision.stripReferer) {
                 builder.removeHeader("Referer")
             }
-            if (code == 303 || ((code == 301 || code == 302) && request.method.equals("POST", ignoreCase = true))) {
+            if (decision.convertPostToGet) {
                 builder.method("GET", null)
                 builder.removeHeader("Content-Type")
                 builder.removeHeader("Content-Length")
@@ -62,7 +68,35 @@ class DownloadRedirectInterceptor(
         return da.equals(db, ignoreCase = true)
     }
 
+    internal data class RedirectDecision(
+        val stripCookie: Boolean,
+        val stripAuthorization: Boolean,
+        val stripReferer: Boolean,
+        val convertPostToGet: Boolean,
+    )
+
     companion object {
         const val MAX_REDIRECTS = 20
+
+        internal fun decideRedirectPolicy(
+            prevIsHttps: Boolean,
+            nextIsHttps: Boolean,
+            prevHost: String,
+            nextHost: String,
+            sameRegistrableDomain: Boolean,
+            statusCode: Int,
+            method: String,
+        ): RedirectDecision {
+            val isDowngrade = prevIsHttps && !nextIsHttps
+            val sameHost = prevHost.equals(nextHost, ignoreCase = true)
+            val convertPostToGet = statusCode == 303 ||
+                ((statusCode == 301 || statusCode == 302) && method.equals("POST", ignoreCase = true))
+            return RedirectDecision(
+                stripCookie = isDowngrade || !sameRegistrableDomain,
+                stripAuthorization = isDowngrade || !sameHost,
+                stripReferer = isDowngrade,
+                convertPostToGet = convertPostToGet,
+            )
+        }
     }
 }
