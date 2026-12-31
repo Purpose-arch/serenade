@@ -43,11 +43,16 @@ class UpdateController(
                 repoSlugOrUrl = repoSlugOrUrl.ifBlank { "Purpose-arch/serenade" },
                 includeBetas = includeBeta,
                 context = app,
+                forceRefresh = true,
             )
             _isChecking.value = false
             when (result) {
                 is UpdateCheckResult.Available -> _updateState.value = InAppUpdateState(result.release, currentVersion)
-                is UpdateCheckResult.UpToDate -> onToast("you are up to date")
+                is UpdateCheckResult.UpToDate -> {
+                    val tag = result.latestTag?.lowercase()
+                    val msg = if (!tag.isNullOrBlank()) "you are up to date ($tag)" else "you are up to date"
+                    onToast(msg)
+                }
                 is UpdateCheckResult.Error -> onToast("update check failed: ${result.message}")
             }
             repository.prefs.update { it.copy(lastUpdateCheckAt = System.currentTimeMillis()) }

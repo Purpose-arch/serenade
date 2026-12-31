@@ -28,6 +28,8 @@
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class **$$serializer { *; }
+-keep class dev.purpose.serenade.media.update.GitHubReleaseInfo** { *; }
+-keep class dev.purpose.serenade.media.update.GitHubReleaseAsset** { *; }
 
 # Aggressive R8 cross-package inlining & strip verbose/debug/info logging in release
 -allowaccessmodification

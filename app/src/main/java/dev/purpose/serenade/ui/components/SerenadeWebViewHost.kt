@@ -72,6 +72,7 @@ fun SerenadeWebViewHost(
     onShowCustomView: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onHideCustomView: () -> Unit,
     onRequestFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean,
+    isBarDissolved: Boolean = false,
     onScrollDirectionChanged: (scrolledDown: Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -80,6 +81,8 @@ fun SerenadeWebViewHost(
     val palette = LocalSerenePalette.current
     val density = LocalDensity.current
     val motionMode = rememberMotionMode()
+    val currentBarDissolved by androidx.compose.runtime.rememberUpdatedState(isBarDissolved)
+    val currentOnScrollDirectionChanged by androidx.compose.runtime.rememberUpdatedState(onScrollDirectionChanged)
     val effectiveDarkening = activeTab.darkModeOverride ?: darkeningActive
     var pullFraction by remember(activeTab.id) { mutableFloatStateOf(0f) }
     var isPullReloading by remember(activeTab.id) { mutableStateOf(false) }
@@ -348,38 +351,49 @@ fun SerenadeWebViewHost(
                         }
                     }
 
+                    val d = density.density
+                    val topShowZonePx = (16f * d).toInt()
+                    val collapseMinScrollPx = (48f * d).toInt()
+                    val collapseDeltaPx = (36f * d).toInt()
+                    val expandDeltaPx = (48f * d).toInt()
                     var lastScrollY = wv.scrollY
-                    var barHidden = false
                     var accumDy = 0
                     var lastToggleMs = 0L
                     wv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
                         val dy = scrollY - lastScrollY
                         lastScrollY = scrollY
                         val now = android.os.SystemClock.uptimeMillis()
-                        if (scrollY <= 32) {
+                        val barHidden = currentBarDissolved
+                        // Ignore layout-resize/clamp scroll events during the bar morph animation.
+                        if (now - lastToggleMs < 450L) {
+                            accumDy = 0
+                            return@setOnScrollChangeListener
+                        }
+                        if (scrollY <= topShowZonePx) {
                             accumDy = 0
                             if (barHidden) {
-                                barHidden = false
                                 lastToggleMs = now
-                                onScrollDirectionChanged(false)
+                                currentOnScrollDirectionChanged(false)
                             }
                             return@setOnScrollChangeListener
                         }
                         if ((dy > 0 && accumDy < 0) || (dy < 0 && accumDy > 0)) {
                             accumDy = 0
                         }
+                        // Ignore small downward-to-bottom overscroll rebound / resize clamp ticks.
+                        if (barHidden && dy < 0 && !wv.canScrollVertically(1) && accumDy == 0) {
+                            return@setOnScrollChangeListener
+                        }
                         accumDy += dy
-                        if (now - lastToggleMs < 180L) return@setOnScrollChangeListener
                         val nextHidden = when {
-                            accumDy > 28 && scrollY > 64 -> true
-                            accumDy < -24 -> false
+                            !barHidden && accumDy > collapseDeltaPx && scrollY > collapseMinScrollPx -> true
+                            barHidden && accumDy < -expandDeltaPx -> false
                             else -> barHidden
                         }
                         if (nextHidden != barHidden) {
-                            barHidden = nextHidden
                             accumDy = 0
                             lastToggleMs = now
-                            onScrollDirectionChanged(nextHidden)
+                            currentOnScrollDirectionChanged(nextHidden)
                         }
                     }
 

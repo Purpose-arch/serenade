@@ -85,6 +85,7 @@ object GitHubUpdateChecker {
         repoSlugOrUrl: String,
         includeBetas: Boolean = true,
         context: Context? = null,
+        forceRefresh: Boolean = false,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val trimmed = repoSlugOrUrl.trim()
         if (trimmed.isBlank()) {
@@ -93,7 +94,7 @@ object GitHubUpdateChecker {
         val endpointUrl = if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
             trimmed
         } else {
-            "https://api.github.com/repos/${trimmed.trim('/')}/releases?per_page=20"
+            "https://api.github.com/repos/${trimmed.trim('/')}/releases?per_page=30"
         }
 
         val prefs = context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -107,7 +108,9 @@ object GitHubUpdateChecker {
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "serenade-android/$currentVersion")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-            if (!cachedEtag.isNullOrBlank() && !cachedBody.isNullOrBlank()) {
+            if (forceRefresh) {
+                reqBuilder.header("Cache-Control", "no-cache")
+            } else if (!cachedEtag.isNullOrBlank() && !cachedBody.isNullOrBlank()) {
                 reqBuilder.header("If-None-Match", cachedEtag)
             }
             metaClient.newCall(reqBuilder.build()).execute().use { resp ->
@@ -168,13 +171,17 @@ object GitHubUpdateChecker {
             listOf(json.decodeFromString<GitHubReleaseInfo>(body))
         }
 
-        val eligible = candidates
+        val published = candidates
             .filter { !it.draft }
-            .filter { includeBetas || !it.prerelease }
             .filter { it.apkDownloadUrl != null || it.htmlUrl.isNotBlank() }
+        val eligible = published.filter { includeBetas || !it.prerelease }
 
         val latest = eligible.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
-            ?: return@runCatching UpdateCheckResult.UpToDate(null)
+            ?: return@runCatching if (!includeBetas && published.any { it.prerelease }) {
+                UpdateCheckResult.Error("no stable release yet (enable beta updates)")
+            } else {
+                UpdateCheckResult.UpToDate(null)
+            }
 
         if (isNewerVersion(latest.tagName, currentVersion)) {
             UpdateCheckResult.Available(latest)
@@ -279,8 +286,8 @@ object GitHubUpdateChecker {
         compareVersions(remoteTag, currentVersion) > 0
 
     fun compareVersions(a: String, b: String): Int {
-        val cleanA = a.trim().removePrefix("v").removePrefix("V")
-        val cleanB = b.trim().removePrefix("v").removePrefix("V")
+        val cleanA = a.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+        val cleanB = b.trim().removePrefix("v").removePrefix("V").substringBefore('+')
         val coreA = cleanA.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
         val coreB = cleanB.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
         val len = maxOf(coreA.size, coreB.size)

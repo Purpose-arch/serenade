@@ -367,8 +367,8 @@ fun BrowserScreen(
                 },
         ) {
             val isBarBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
-            LaunchedEffect(activeTab.id, activeTab.isNewTab, activeTab.isLoading, state.overlay, settings.addressBarPosition) {
-                if (activeTab.isNewTab || activeTab.isLoading || state.overlay != ActiveOverlay.NONE || settings.addressBarPosition != AddressBarPosition.TOP) {
+            LaunchedEffect(activeTab.id, activeTab.isNewTab, state.overlay, settings.addressBarPosition) {
+                if (activeTab.isNewTab || state.overlay != ActiveOverlay.NONE || settings.addressBarPosition != AddressBarPosition.TOP) {
                     isBarDissolved = false
                 }
             }
@@ -405,8 +405,8 @@ fun BrowserScreen(
                 )
             }
 
-            // Keep the WebView at a fixed layout height and glide only via GPU translationY
-            // so Chromium never relayouts per frame or feeds back into onScrollChangeListener.
+            // Pad the WebView top instead of using translationY so its bottom edge never shifts
+            // below the navigation bar/keyboard and clips page content.
             val topBarOffset by androidx.compose.animation.core.animateDpAsState(
                 targetValue = if (!state.isInPipMode && !isBarBottom && !isBarDissolved) {
                     dev.purpose.serenade.design.theme.SereneTokens.AddressBarHeight
@@ -428,15 +428,11 @@ fun BrowserScreen(
                             } else {
                                 Modifier
                                     .statusBarsPadding()
+                                    .padding(top = topBarOffset)
                                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                             },
                         )
-                        .clipToBounds()
-                        .graphicsLayer {
-                            if (!state.isInPipMode && !isBarBottom) {
-                                translationY = topBarOffset.toPx()
-                            }
-                        },
+                        .clipToBounds(),
                 ) {
                     val previewTab by remember(nextTab, prevTab, outgoingTab) {
                         androidx.compose.runtime.derivedStateOf {
@@ -548,6 +544,7 @@ fun BrowserScreen(
                                 onShowCustomView = onShowCustomView,
                                 onHideCustomView = onHideCustomView,
                                 onRequestFileChooser = onRequestFileChooser,
+                                isBarDissolved = isBarDissolved,
                                 onScrollDirectionChanged = { scrolledDown -> isBarDissolved = scrolledDown },
                             )
                         }
