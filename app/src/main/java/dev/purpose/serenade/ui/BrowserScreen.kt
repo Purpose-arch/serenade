@@ -19,11 +19,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -59,7 +61,7 @@ import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.SereneGlassToastHost
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
+import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.engine.HardenedWebSettings
 import dev.purpose.serenade.engine.SerenadeWebViewClient
 import dev.purpose.serenade.media.pip.PipController
@@ -109,7 +111,8 @@ fun BrowserScreen(
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
     val screenWidthPx = with(density) {
         LocalConfiguration.current.screenWidthDp.dp.toPx().coerceAtLeast(1f)
     }
@@ -404,13 +407,20 @@ fun BrowserScreen(
                 )
             }
 
-            // True Column shell: mathematically zero extra gap above or below the bar in TOP or BOTTOM mode.
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (!state.isInPipMode && !isBarBottom) addressBarContent()
-
+            // In TOP mode overlay the bar so the page scrolls right behind the floating glass island.
+            val topStatusPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val topBarGap by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (!state.isInPipMode && !isBarBottom && !isBarDissolved) {
+                    topStatusPad + dev.purpose.serenade.design.theme.SereneTokens.AddressBarHeight
+                } else {
+                    0.dp
+                },
+                animationSpec = SereneMotion.modeAwareFade(motionMode, fullDurationMs = 280),
+                label = "topBarWebViewGap",
+            )
+            val webViewContent: @Composable (Modifier) -> Unit = { layerMod ->
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
+                    modifier = layerMod
                         .fillMaxWidth()
                         .then(
                             if (state.isInPipMode) {
@@ -419,7 +429,9 @@ fun BrowserScreen(
                                 Modifier.statusBarsPadding()
                             } else {
                                 // Restore IME inset dropped in a9b8823 so focused inputs lift above the keyboard.
-                                Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                                Modifier
+                                    .padding(top = topBarGap)
+                                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                             },
                         )
                         .clipToBounds(),
@@ -539,8 +551,22 @@ fun BrowserScreen(
                         }
                     }
                 }
+            }
 
-                if (!state.isInPipMode && isBarBottom) addressBarContent()
+            if (isBarBottom) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    webViewContent(Modifier.weight(1f))
+                    if (!state.isInPipMode) addressBarContent()
+                }
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    webViewContent(Modifier.fillMaxSize())
+                    if (!state.isInPipMode) {
+                        Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                            addressBarContent()
+                        }
+                    }
+                }
             }
         }
 

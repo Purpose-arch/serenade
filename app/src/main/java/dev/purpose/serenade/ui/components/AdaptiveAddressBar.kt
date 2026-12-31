@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,6 +54,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -61,7 +63,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -85,6 +89,7 @@ import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.tanh
 import kotlinx.coroutines.launch
 
@@ -194,15 +199,46 @@ fun AdaptiveAddressBar(
 
     val dissolveProgress by animateFloatAsState(
         targetValue = if (isDissolved && position == AddressBarPosition.TOP && !isNewTab && !isLoading && !isDragging) 1f else 0f,
-        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else tween(220, easing = SereneMotion.EaseOutCubic),
+        animationSpec = SereneMotion.modeAwareFade(motionMode, fullDurationMs = 280),
         label = "barDissolve",
     )
     val chromeAlpha = (1f - dissolveProgress).coerceIn(0f, 1f)
+    val verticalPad = androidx.compose.ui.unit.lerp(10.dp, 4.dp, dissolveProgress)
+    val capsuleHeight = androidx.compose.ui.unit.lerp(SereneTokens.AddressCapsuleHeight, 28.dp, dissolveProgress)
+    val capsulePadH = androidx.compose.ui.unit.lerp(16.dp, 14.dp, dissolveProgress)
+    val topScrimAlpha = (1f - 0.66f * dissolveProgress).coerceIn(0f, 1f)
+    val bottomScrimAlpha = chromeAlpha
+    val islandFill = if (barColors.lightStatusBarIcons) {
+        Color.White.copy(alpha = 0.72f)
+    } else {
+        Color(0xFF14161A).copy(alpha = 0.68f)
+    }
+    val islandRimTop = if (barColors.lightStatusBarIcons) {
+        Color.Black.copy(alpha = 0.14f)
+    } else {
+        Color.White.copy(alpha = 0.24f)
+    }
+    val islandRimBottom = if (barColors.lightStatusBarIcons) {
+        Color.Black.copy(alpha = 0.06f)
+    } else {
+        Color.White.copy(alpha = 0.08f)
+    }
+    val effectiveCapsuleFill = androidx.compose.ui.graphics.lerp(barColors.capsuleFill, islandFill, dissolveProgress)
+    val effectiveRimTop = androidx.compose.ui.graphics.lerp(barColors.capsuleRimTop, islandRimTop, dissolveProgress)
+    val effectiveRimBottom = androidx.compose.ui.graphics.lerp(barColors.capsuleRimBottom, islandRimBottom, dissolveProgress)
+    var islandContentWidthPx by remember { mutableIntStateOf(0) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(animatedBg)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        animatedBg.copy(alpha = topScrimAlpha),
+                        animatedBg.copy(alpha = bottomScrimAlpha),
+                    ),
+                ),
+            )
             .then(
                 if (position == AddressBarPosition.TOP) {
                     Modifier.statusBarsPadding()
@@ -210,17 +246,44 @@ fun AdaptiveAddressBar(
                     Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 },
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = verticalPad),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
+        Box(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(SereneTokens.AddressCapsuleHeight)
+                    .layout { measurable, constraints ->
+                        val maxW = constraints.maxWidth
+                        val menuSlotPx = (SereneTokens.MenuCircleSize + 8.dp).roundToPx()
+                        val expandedW = (maxW - menuSlotPx).coerceAtLeast(0)
+                        val minIslandW = 88.dp.roundToPx().coerceAtMost(expandedW)
+                        val padHPx = capsulePadH.roundToPx()
+                        val targetIslandW = if (islandContentWidthPx > 0) {
+                            (islandContentWidthPx + padHPx * 2).coerceIn(minIslandW, expandedW)
+                        } else {
+                            expandedW
+                        }
+                        val currentW = (expandedW + (targetIslandW - expandedW) * dissolveProgress)
+                            .roundToInt()
+                            .coerceIn(0, maxW)
+                        val currentH = capsuleHeight.roundToPx().coerceAtLeast(0)
+                        val placeable = measurable.measure(
+                            constraints.copy(
+                                minWidth = currentW,
+                                maxWidth = currentW,
+                                minHeight = currentH,
+                                maxHeight = currentH,
+                            ),
+                        )
+                        val centeredX = ((maxW - currentW) * 0.5f).roundToInt()
+                        val currentX = (centeredX * dissolveProgress).roundToInt()
+                        layout(maxW, currentH) {
+                            placeable.placeRelative(currentX, 0)
+                        }
+                    }
                     .graphicsLayer {
                         if (reducedMotion) return@graphicsLayer
                         val activeX = if (isDragging) livePullX else dragOffsetX.value
@@ -242,11 +305,11 @@ fun AdaptiveAddressBar(
                     }
                     .sereneGlass(
                         shape = SereneShapes.Capsule,
-                        fillColor = barColors.capsuleFill.copy(alpha = barColors.capsuleFill.alpha * chromeAlpha),
-                        rimTop = barColors.capsuleRimTop.copy(alpha = barColors.capsuleRimTop.alpha * chromeAlpha),
-                        rimBottom = barColors.capsuleRimBottom.copy(alpha = barColors.capsuleRimBottom.alpha * chromeAlpha),
+                        fillColor = effectiveCapsuleFill,
+                        rimTop = effectiveRimTop,
+                        rimBottom = effectiveRimBottom,
                         rimWidth = 0.7.dp,
-                        specularTopAlpha = 0.08f * chromeAlpha,
+                        specularTopAlpha = 0.08f + 0.04f * dissolveProgress,
                     )
                     .pointerInput(Unit) {
                         var activeGlowJob: kotlinx.coroutines.Job? = null
@@ -475,20 +538,15 @@ fun AdaptiveAddressBar(
                             onBarLongClick()
                         },
                     )
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = capsulePadH),
                 contentAlignment = Alignment.Center,
             ) {
-                val centerShiftPx = with(density) {
-                    val rightSlotDp = SereneTokens.MenuCircleSize + 8.dp
-                    val lockSlotDp = 13.dp + 10.dp + 6.dp
-                    ((rightSlotDp - lockSlotDp) * 0.5f).toPx()
-                }
                 Row(
+                    modifier = Modifier.onSizeChanged { size ->
+                        if (size.width > 0) islandContentWidthPx = size.width
+                    },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.graphicsLayer {
-                        translationX = centerShiftPx * dissolveProgress
-                    },
                 ) {
                     if (isNewTab) {
                         Icon(
@@ -500,9 +558,12 @@ fun AdaptiveAddressBar(
                     } else {
                         Box(
                             modifier = Modifier
+                                .width(23.dp * chromeAlpha)
+                                .height(25.dp)
+                                .clipToBounds()
                                 .graphicsLayer {
                                     alpha = chromeAlpha
-                                    val s = 0.82f + 0.18f * chromeAlpha
+                                    val s = 0.72f + 0.28f * chromeAlpha
                                     scaleX = s
                                     scaleY = s
                                 }
@@ -514,8 +575,7 @@ fun AdaptiveAddressBar(
                                         view.performSereneSegmentTick()
                                         onLockClick()
                                     },
-                                )
-                                .padding(horizontal = 5.dp, vertical = 6.dp),
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             AnimatedSecurityLockIcon(
@@ -525,7 +585,7 @@ fun AdaptiveAddressBar(
                             )
                         }
                     }
-                    Spacer(Modifier.width(if (isNewTab) 8.dp else 6.dp))
+                    Spacer(Modifier.width(if (isNewTab) 8.dp else (6.dp * chromeAlpha)))
                     val displayText = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase()
                     AnimatedContent(
                         targetState = displayText,
@@ -553,7 +613,14 @@ fun AdaptiveAddressBar(
                             color = if (isNewTab) {
                                 barColors.secondaryInk
                             } else {
-                                barColors.ink.copy(alpha = 0.78f + 0.22f * chromeAlpha)
+                                barColors.ink.copy(alpha = 0.86f + 0.14f * chromeAlpha)
+                            },
+                            modifier = Modifier.graphicsLayer {
+                                if (!isNewTab) {
+                                    val s = 1f - 0.12f * dissolveProgress
+                                    scaleX = s
+                                    scaleY = s
+                                }
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -562,52 +629,56 @@ fun AdaptiveAddressBar(
                 }
             }
 
-            // Playful `⋯` button: drags freely in any 2D direction with liquid-glass spring return
-            Box(
-                modifier = Modifier
-                    .size(SereneTokens.MenuCircleSize)
-                    .graphicsLayer {
-                        alpha = chromeAlpha
-                        val s = 0.88f + 0.12f * chromeAlpha
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .onGloballyPositioned { coords ->
-                        onMenuAnchorPositioned(coords.boundsInRoot())
-                    }
-                    .sereneTactileCapsule(
-                        shape = SereneShapes.Capsule,
-                        pressScale = 1.12f,
-                        maxDragDp = 4.5f,
-                        glowColor = if (barColors.lightStatusBarIcons) Color.Black else Color.White,
-                        glowAlpha = 0.24f,
-                        consumeDrag = true,
+            // Playful `⋯` button: stays fixed size and glides out smoothly without shifting the island
+            if (chromeAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(SereneTokens.MenuCircleSize)
+                        .graphicsLayer {
+                            alpha = chromeAlpha
+                            val s = 0.78f + 0.22f * chromeAlpha
+                            scaleX = s
+                            scaleY = s
+                            translationX = with(density) { 10.dp.toPx() } * dissolveProgress
+                        }
+                        .onGloballyPositioned { coords ->
+                            onMenuAnchorPositioned(coords.boundsInRoot())
+                        }
+                        .sereneTactileCapsule(
+                            shape = SereneShapes.Capsule,
+                            pressScale = 1.12f,
+                            maxDragDp = 4.5f,
+                            glowColor = if (barColors.lightStatusBarIcons) Color.Black else Color.White,
+                            glowAlpha = 0.24f,
+                            consumeDrag = true,
+                        )
+                        .sereneGlass(
+                            shape = SereneShapes.Capsule,
+                            fillColor = barColors.capsuleFill,
+                            rimTop = barColors.capsuleRimTop,
+                            rimBottom = barColors.capsuleRimBottom,
+                            rimWidth = 0.7.dp,
+                            specularTopAlpha = 0.06f,
+                        )
+                        .clickable(
+                            enabled = chromeAlpha > 0.15f,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                view.performSereneSegmentTick()
+                                onMenuClick()
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SerenadeIcons.MoreDots,
+                        contentDescription = "menu",
+                        tint = barColors.ink,
+                        modifier = Modifier.size(20.dp),
                     )
-                    .sereneGlass(
-                        shape = SereneShapes.Capsule,
-                        fillColor = barColors.capsuleFill,
-                        rimTop = barColors.capsuleRimTop,
-                        rimBottom = barColors.capsuleRimBottom,
-                        rimWidth = 0.7.dp,
-                        specularTopAlpha = 0.06f,
-                    )
-                    .clickable(
-                        enabled = chromeAlpha > 0.15f,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {
-                            view.performSereneSegmentTick()
-                            onMenuClick()
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = SerenadeIcons.MoreDots,
-                    contentDescription = "menu",
-                    tint = barColors.ink,
-                    modifier = Modifier.size(20.dp),
-                )
+                }
             }
         }
     }
