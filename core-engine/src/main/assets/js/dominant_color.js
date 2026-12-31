@@ -74,15 +74,50 @@
     var w = window.innerWidth || document.documentElement.clientWidth || 0;
     if (h <= 0 || w <= 0) return null;
 
-    // Sample the nearest 5% strip of the viewport adjacent to the bar (15 cached probes).
-    var yRatios = edge === 'bottom'
-      ? [0.955, 0.970, 0.985]
-      : [0.015, 0.030, 0.045];
+    var sampleYs;
+    var scrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+    if (edge === 'bottom') {
+      sampleYs = [Math.floor(h * 0.955), Math.floor(h * 0.970), Math.floor(h * 0.985)];
+    } else {
+      sampleYs = null;
+      if (scrollY <= 8) {
+        // If top_bar_clearance.js shifted a fixed top bar down, sample THAT bar directly
+        // instead of the empty body padding strip behind the browser bar.
+        var shiftedBars = document.querySelectorAll('[data-serenade-top-shift]');
+        for (var si = 0; si < shiftedBars.length; si++) {
+          var sb = shiftedBars[si];
+          var sv = parseFloat(sb.getAttribute('data-serenade-top-shift') || '0');
+          if (!(sv > 0)) continue;
+          var sr = sb.getBoundingClientRect();
+          if (sr.width >= w * 0.55 && sr.height >= 24 && sr.bottom > 0 && sr.top < h) {
+            sampleYs = [
+              Math.floor(Math.max(0, Math.min(h - 1, sr.top + Math.min(8, sr.height * 0.25)))),
+              Math.floor(Math.max(0, Math.min(h - 1, sr.top + sr.height * 0.5))),
+              Math.floor(Math.max(0, Math.min(h - 1, sr.bottom - Math.min(8, sr.height * 0.25)))),
+            ];
+            break;
+          }
+        }
+        if (!sampleYs && document.body) {
+          var bodyPad = parseFloat(document.body.getAttribute('data-serenade-body-pad') || '0');
+          if (bodyPad > 0) {
+            sampleYs = [
+              Math.floor(Math.min(h - 1, bodyPad + 8)),
+              Math.floor(Math.min(h - 1, bodyPad + 18)),
+              Math.floor(Math.min(h - 1, bodyPad + 28)),
+            ];
+          }
+        }
+      }
+      if (!sampleYs) {
+        sampleYs = [Math.floor(h * 0.015), Math.floor(h * 0.030), Math.floor(h * 0.045)];
+      }
+    }
 
     var bgCache = new Map();
     var buckets = new Map();
-    for (var yi = 0; yi < yRatios.length; yi++) {
-      var y = Math.floor(h * yRatios[yi]);
+    for (var yi = 0; yi < sampleYs.length; yi++) {
+      var y = sampleYs[yi];
       for (var xi = 1; xi <= 5; xi++) {
         var x = Math.floor((w * xi) / 6);
         var c = samplePointColor(x, y, bgCache);

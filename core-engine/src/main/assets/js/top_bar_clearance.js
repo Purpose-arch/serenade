@@ -20,8 +20,14 @@
 
   var lastIsDissolved = false;
   var lastUrl = location.href;
-  var observer = null;
+  var initialObserver = null;
+  var portalObserver = null;
   var evalTimer = null;
+
+  var POPUP_SELECTOR =
+    '[role="menu"], [role="listbox"], [role="dialog"], [aria-modal="true"], ' +
+    '[data-radix-popper-content-wrapper], [data-floating-ui-portal], ' +
+    '.dropdown-menu, .popover';
 
   function getBarHeight() {
     var h = Number(window.__serenadeTopBarHeight);
@@ -79,7 +85,6 @@
       el.style.transform = meta.transform || 'none';
     }
     el.setAttribute(SHIFT_ATTR, '0');
-    // Keep transition active until the glide finishes; only then clean up inline overrides.
     var tid = setTimeout(function () {
       restoreTimers.delete(el);
       finalizeRestoreHeader(el);
@@ -119,7 +124,6 @@
     if (bodyOrigPadTop === null) {
       bodyOrigPadTop = body.style.paddingTop || '';
     }
-    // Snapshot computed base padding ONCE while unshifted so CSS transitions never corrupt math.
     if (bodyBasePadTopPx === null) {
       var raw = parsePx(getComputedStyle(body).paddingTop);
       bodyBasePadTopPx = raw > 0 ? raw : 0;
@@ -151,7 +155,6 @@
       el.style.transition = meta.transition;
     }
     if (supportsIndividualTranslate) {
-      // Individual CSS `translate` avoids clobbering the site's own `transform` animations.
       el.style.translate = '0px ' + shiftPx + 'px';
     } else {
       var base = meta.transform && meta.transform !== 'none' ? meta.transform + ' ' : '';
@@ -206,54 +209,94 @@
   }
 
   /**
-   * Finds genuine `position: fixed` top bars colliding with `0..barH`.
-   * Excludes `position: sticky` because sticky elements participate in normal flow and are
-   * cleared automatically by `body` paddingTop (no double-shift!).
+   * Finds colliding top elements in three distinct buckets:
+   * - `bar`: full-width fixed headers (shift element + add matching body paddingTop).
+   * - `floating`: fixed floating buttons/controls near top (shift ONLY the element, zero body padding!).
+   * - `popup`: dropdowns/popovers/menus/dialogs touching the top bar (shift ONLY the popup, zero body padding!).
    */
-  function findFixedTopBars(barH, vw, vh) {
+  function findCollidingTopElements(barH, vw, vh) {
     var out = [];
     var seen = new Set();
 
-    function check(el) {
+    function check(el, isPopupHint) {
       if (!el || seen.has(el)) return;
       seen.add(el);
       if (el.nodeType !== 1) return;
       var cs = getComputedStyle(el);
       if (!isVisibleElement(el, cs)) return;
-      if (cs.position !== 'fixed') return;
+
+      var pos = cs.position;
+      var isFixed = pos === 'fixed';
+      var isAbsolutePopup = isPopupHint && (pos === 'absolute' || pos === 'fixed');
+      if (!isFixed && !isAbsolutePopup) return;
+      if (isInsideShifted(el)) return;
 
       var rect = el.getBoundingClientRect();
       var existingShift = parsePx(el.getAttribute(SHIFT_ATTR));
       var naturalTop = rect.top - existingShift;
 
-      if (rect.width < vw * 0.55) return;
-      if (rect.height < 28 || rect.height > 120 || rect.height > vh * 0.25) return;
       if (naturalTop < -4 || naturalTop >= barH - 4) return;
-      if (!hasHeaderContent(el)) return;
-      if (isInsideShifted(el)) return;
+      if (rect.width < 24 || rect.height < 24) return;
 
-      out.push({ el: el, naturalTop: naturalTop, height: rect.height });
+      // Full-screen backdrops should not be shifted as a whole (any inner dialog/sheet is checked itself).
+      var isFullBackdrop = rect.width >= vw * 0.96 && rect.height >= vh * 0.92;
+      if (isFullBackdrop) return;
+
+      var matchesPopup = !!isPopupHint || (el.matches && el.matches(POPUP_SELECTOR));
+
+      if (matchesPopup) {
+        if (rect.height < 40 || !hasHeaderContent(el)) return;
+        out.push({ el: el, naturalTop: naturalTop, height: rect.height, kind: 'popup' });
+        return;
+      }
+
+      if (!isFixed) return;
+
+      // Full-width fixed top bar (needs body paddingTop so shifted bar doesn't cover <main>).
+      if (rect.width >= vw * 0.55 && rect.height >= 28 && rect.height <= 120 && rect.height <= vh * 0.25) {
+        if (!hasHeaderContent(el)) return;
+        out.push({ el: el, naturalTop: naturalTop, height: rect.height, kind: 'bar' });
+        return;
+      }
+
+      // Floating fixed button/control anchored near top (e.g. menu, close, back, search pill).
+      if (rect.width < vw * 0.55 && rect.height >= 24 && rect.height <= 88) {
+        if (!hasInteractiveOrTextContent(el) && !hasHeaderContent(el)) return;
+        out.push({ el: el, naturalTop: naturalTop, height: rect.height, kind: 'floating' });
+      }
     }
 
-    // 0. Always re-evaluate already-tracked headers so collapse/expand animates them reliably.
+    // 0. Always re-evaluate already-tracked elements so collapse/expand restores them reliably.
     shiftedHeaders.forEach(function (el) {
-      if (el && el.isConnected) check(el);
+      if (el && el.isConnected) {
+        var popupHint = el.matches && el.matches(POPUP_SELECTOR);
+        check(el, popupHint);
+      }
     });
 
-    var sel = document.querySelectorAll('header, nav, [role="banner"], [style*="fixed"]');
+    // 1. Semantic headers, inline-fixed elements, and buttons.
+    var sel = document.querySelectorAll('header, nav, [role="banner"], [style*="fixed"], button, a[role="button"]');
     for (var i = 0; i < sel.length; i++) {
-      check(sel[i]);
+      check(sel[i], false);
     }
 
+    // 2. Popovers, dropdowns, dialogs, sheets, and portals.
+    var popups = document.querySelectorAll(POPUP_SELECTOR);
+    for (var p = 0; p < popups.length; p++) {
+      check(popups[p], true);
+    }
+
+    // 3. O(1) elementFromPoint probes across top band catch CSS-class fixed buttons/bars/dropdowns.
     if (typeof document.elementFromPoint === 'function') {
-      var probeYs = [Math.min(10, barH * 0.25), Math.min(26, barH * 0.5)];
-      var probeXs = [vw * 0.18, vw * 0.5, vw * 0.82];
+      var probeYs = [Math.min(10, barH * 0.25), Math.min(28, barH * 0.52)];
+      var probeXs = [vw * 0.08, vw * 0.22, vw * 0.5, vw * 0.78, vw * 0.92];
       for (var yi = 0; yi < probeYs.length; yi++) {
         for (var xi = 0; xi < probeXs.length; xi++) {
           var node = document.elementFromPoint(probeXs[xi], probeYs[yi]);
           var depth = 0;
           while (node && node !== document.body && node !== document.documentElement && depth < 14) {
-            check(node);
+            var isPop = node.matches && node.matches(POPUP_SELECTOR);
+            check(node, isPop);
             node = node.parentElement;
             depth++;
           }
@@ -264,10 +307,6 @@
     return out;
   }
 
-  /**
-   * Probes whether normal-flow (non-fixed) text/controls/sticky headers occupy `0..barH`
-   * when at the very top of the page. Ignores bare backgrounds and full-bleed hero photos.
-   */
   function hasNormalFlowTopCollision(barH, vw) {
     if (getScrollY() > 8) return false;
     if (typeof document.elementFromPoint !== 'function') return false;
@@ -286,6 +325,7 @@
         var cs = getComputedStyle(el);
         if (!isVisibleElement(el, cs)) continue;
         if (cs.position === 'fixed') continue;
+        if (el.closest && el.closest(POPUP_SELECTOR)) continue;
         if (hasInteractiveOrTextContent(el)) {
           return true;
         }
@@ -326,18 +366,25 @@
     var vh = window.innerHeight || document.documentElement.clientHeight || 0;
     if (vw <= 0 || vh <= 0) return;
 
-    var fixedBars = findFixedTopBars(barH, vw, vh);
+    var items = findCollidingTopElements(barH, vw, vh);
     var activeSet = new Set();
-    var maxShift = 0;
+    var hasFixedBar = false;
+    var maxBarShift = 0;
 
-    for (var i = 0; i < fixedBars.length; i++) {
-      activeSet.add(fixedBars[i].el);
-      var s = Math.max(0, Math.round(barH - fixedBars[i].naturalTop));
-      if (s > maxShift) maxShift = s;
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      activeSet.add(item.el);
+      if (item.kind === 'bar') {
+        hasFixedBar = true;
+        var s = Math.max(0, Math.round(barH - item.naturalTop));
+        if (s > maxBarShift) maxBarShift = s;
+      }
     }
 
-    var needsFlowClearance = fixedBars.length > 0 || hasNormalFlowTopCollision(barH, vw);
-    var desiredFlowPad = needsFlowClearance ? (maxShift > 0 ? maxShift : Math.round(barH)) : 0;
+    // Only full-width fixed bars or normal-flow top content add body paddingTop.
+    // Floating buttons and dropdown/popover sheets float above the page without pushing body down!
+    var needsFlowClearance = hasFixedBar || hasNormalFlowTopCollision(barH, vw);
+    var desiredFlowPad = needsFlowClearance ? (maxBarShift > 0 ? maxBarShift : Math.round(barH)) : 0;
 
     if (getScrollY() <= 8 && !lastIsDissolved) {
       applyBodyPad(desiredFlowPad);
@@ -349,12 +396,12 @@
       }
     });
 
-    for (var j = 0; j < fixedBars.length; j++) {
-      var info = fixedBars[j];
-      var perBarShift = lastIsDissolved ? 0 : Math.max(0, Math.round(barH - info.naturalTop));
+    for (var j = 0; j < items.length; j++) {
+      var info = items[j];
+      var perShift = lastIsDissolved ? 0 : Math.max(0, Math.round(barH - info.naturalTop));
       var currentShift = parsePx(info.el.getAttribute(SHIFT_ATTR));
-      if (currentShift !== perBarShift) {
-        applyHeaderShift(info.el, perBarShift, !!animate);
+      if (currentShift !== perShift) {
+        applyHeaderShift(info.el, perShift, !!animate);
       }
     }
   }
@@ -386,34 +433,48 @@
     evaluateLayout(true);
   };
 
-  function startObserver() {
-    if (observer || !document.documentElement) return;
-    observer = new MutationObserver(function () {
-      if (getScrollY() <= 8 && !lastIsDissolved && isTopBarEnabled()) {
-        scheduleEvaluate(false, 60);
-      }
-    });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
-    setTimeout(function () {
-      if (observer) {
-        observer.disconnect();
-        observer = null;
-      }
-    }, 5000);
+  function startObservers() {
+    if (!document.documentElement) return;
+    if (!initialObserver) {
+      initialObserver = new MutationObserver(function () {
+        if (getScrollY() <= 8 && !lastIsDissolved && isTopBarEnabled()) {
+          scheduleEvaluate(false, 60);
+        }
+      });
+      initialObserver.observe(document.documentElement, { childList: true, subtree: true });
+      setTimeout(function () {
+        if (initialObserver) {
+          initialObserver.disconnect();
+          initialObserver = null;
+        }
+      }, 5000);
+    }
+
+    // Lightweight persistent observer watching direct body portals (dropdowns/sheets/dialogs)
+    // so newly opened overlays near the top are saved immediately even after initial load.
+    if (!portalObserver && document.body) {
+      portalObserver = new MutationObserver(function () {
+        if (!lastIsDissolved && isTopBarEnabled()) {
+          scheduleEvaluate(false, 24);
+        }
+      });
+      portalObserver.observe(document.body, { childList: true });
+    }
   }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () {
       evaluateLayout(false);
-      startObserver();
+      startObservers();
     }, { once: true });
   } else {
     evaluateLayout(false);
-    startObserver();
+    startObservers();
   }
 
   window.addEventListener('load', function () {
     evaluateLayout(false);
+    startObservers();
   }, { once: true });
 
   window.addEventListener('resize', function () {

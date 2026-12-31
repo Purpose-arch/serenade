@@ -331,9 +331,13 @@ fun BrowserScreen(
         val edge = if (isBottom) "bottom" else "top"
         val barH = if (isBottom) 0 else 56
         wv.evaluateJavascript(
-            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance($barH,$isBarDissolved);})()",
-            null,
-        )
+            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance($barH,$isBarDissolved);return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
+        ) { raw ->
+            val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
+            if (cleaned.startsWith("#") && cleaned.length == 7) {
+                viewModel.onDominantColor(activeTab.id, cleaned)
+            }
+        }
     }
 
     // Apply theme-linked site darkening only when theme or active tab changes (avoids recomposition churn).
