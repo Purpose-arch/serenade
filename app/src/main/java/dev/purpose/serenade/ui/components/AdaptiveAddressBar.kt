@@ -202,8 +202,8 @@ fun AdaptiveAddressBar(
         targetValue = if (isDissolved && position == AddressBarPosition.TOP && !isNewTab && !isLoading && !isDragging) 1f else 0f,
         animationSpec = if (motionMode == SereneMotionMode.FULL) {
             androidx.compose.animation.core.spring(
-                dampingRatio = 0.88f,
-                stiffness = SereneMotionState.scaledStiffness(340f),
+                dampingRatio = 0.94f,
+                stiffness = SereneMotionState.scaledStiffness(220f),
                 visibilityThreshold = 0.001f,
             )
         } else {
@@ -212,6 +212,7 @@ fun AdaptiveAddressBar(
         label = "barDissolve",
     )
     val chromeAlpha = (1f - dissolveProgress).coerceIn(0f, 1f)
+    val lockProgress = (1f - dissolveProgress * 2.0f).coerceIn(0f, 1f)
     val verticalPad = androidx.compose.ui.unit.lerp(10.dp, 4.dp, dissolveProgress)
     val capsuleHeight = androidx.compose.ui.unit.lerp(SereneTokens.AddressCapsuleHeight, 28.dp, dissolveProgress)
     val capsulePadH = androidx.compose.ui.unit.lerp(16.dp, 14.dp, dissolveProgress)
@@ -270,8 +271,9 @@ fun AdaptiveAddressBar(
                         val expandedW = (maxW - menuSlotPx).coerceAtLeast(0)
                         val minIslandW = 88.dp.roundToPx().coerceAtMost(expandedW)
                         val padHPx = capsulePadH.roundToPx()
+                        val islandBufferPx = 8.dp.roundToPx()
                         val targetIslandW = if (islandContentWidthPx > 0) {
-                            (islandContentWidthPx + padHPx * 2).coerceIn(minIslandW, expandedW)
+                            (islandContentWidthPx + padHPx * 2 + islandBufferPx).coerceIn(minIslandW, expandedW)
                         } else {
                             expandedW
                         }
@@ -566,17 +568,17 @@ fun AdaptiveAddressBar(
                     } else {
                         Box(
                             modifier = Modifier
-                                .width(23.dp * chromeAlpha)
+                                .width(23.dp * lockProgress)
                                 .height(25.dp)
                                 .clipToBounds()
                                 .graphicsLayer {
-                                    alpha = chromeAlpha
-                                    val s = 0.72f + 0.28f * chromeAlpha
+                                    alpha = lockProgress
+                                    val s = 0.72f + 0.28f * lockProgress
                                     scaleX = s
                                     scaleY = s
                                 }
                                 .clickable(
-                                    enabled = chromeAlpha > 0.15f,
+                                    enabled = lockProgress > 0.15f,
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     onClick = {
@@ -593,7 +595,7 @@ fun AdaptiveAddressBar(
                             )
                         }
                     }
-                    Spacer(Modifier.width(if (isNewTab) 8.dp else (6.dp * chromeAlpha)))
+                    Spacer(Modifier.width(if (isNewTab) 8.dp else (6.dp * lockProgress)))
                     val displayText = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase()
                     AnimatedContent(
                         targetState = displayText,
@@ -634,6 +636,7 @@ fun AdaptiveAddressBar(
                                 }
                             },
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
