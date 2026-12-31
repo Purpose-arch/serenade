@@ -349,6 +349,44 @@
     return false;
   }
 
+  function isFullViewportAppShell(vw, vh) {
+    try {
+      var docEl = document.documentElement;
+      var body = document.body;
+      var docOverflow = docEl ? getComputedStyle(docEl).overflowY : '';
+      var bodyOverflow = body ? getComputedStyle(body).overflowY : '';
+      if (
+        docOverflow === 'hidden' || docOverflow === 'clip' ||
+        bodyOverflow === 'hidden' || bodyOverflow === 'clip'
+      ) {
+        return true;
+      }
+
+      // If a full-width fixed bottom bar/composer is pinned to the bottom edge,
+      // adding body.paddingTop pushes flow children down into/behind it.
+      if (typeof document.elementFromPoint === 'function') {
+        var bY = Math.max(0, vh - 12);
+        var bXs = [vw * 0.25, vw * 0.5, vw * 0.75];
+        for (var i = 0; i < bXs.length; i++) {
+          var node = document.elementFromPoint(bXs[i], bY);
+          var depth = 0;
+          while (node && node !== body && node !== docEl && depth < 10) {
+            var ncs = getComputedStyle(node);
+            if (ncs.position === 'fixed') {
+              var nr = node.getBoundingClientRect();
+              if (nr.width >= vw * 0.5 && nr.height >= 36 && nr.height <= vh * 0.35 && nr.bottom >= vh - 8) {
+                return true;
+              }
+            }
+            node = node.parentElement;
+            depth++;
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
   function evaluateLayout(animate) {
     if (!document.body || !document.documentElement) return;
     if (!isTopBarEnabled()) {
@@ -381,12 +419,16 @@
       }
     }
 
-    // Only full-width fixed bars or normal-flow top content add body paddingTop.
-    // Floating buttons and dropdown/popover sheets float above the page without pushing body down!
-    var needsFlowClearance = hasFixedBar || hasNormalFlowTopCollision(barH, vw);
+    // Never push document.body down on full-viewport app shells (overflow-locked SPAs or
+    // fixed bottom composers): doing so shifts bottom-anchored controls/arrows behind the
+    // composer and leaves an unclipped gap above fixed/sticky headers.
+    var isAppShell = isFullViewportAppShell(vw, vh);
+    var needsFlowClearance = !isAppShell && (hasFixedBar || hasNormalFlowTopCollision(barH, vw));
     var desiredFlowPad = needsFlowClearance ? (maxBarShift > 0 ? maxBarShift : Math.round(barH)) : 0;
 
-    if (getScrollY() <= 8 && !lastIsDissolved) {
+    if (isAppShell) {
+      restoreBodyPad();
+    } else if (getScrollY() <= 8 && !lastIsDissolved) {
       applyBodyPad(desiredFlowPad);
     }
 
@@ -396,10 +438,14 @@
       }
     });
 
+    // Re-measure each element's live position *after* any body.paddingTop change so
+    // `position: fixed; top: auto` / `sticky` elements are never double-shifted (56 + 56 = 112px).
     for (var j = 0; j < items.length; j++) {
       var info = items[j];
-      var perShift = lastIsDissolved ? 0 : Math.max(0, Math.round(barH - info.naturalTop));
+      var liveRect = info.el.getBoundingClientRect();
       var currentShift = parsePx(info.el.getAttribute(SHIFT_ATTR));
+      var liveNaturalTop = liveRect.top - currentShift;
+      var perShift = lastIsDissolved ? 0 : Math.max(0, Math.round(barH - liveNaturalTop));
       if (currentShift !== perShift) {
         applyHeaderShift(info.el, perShift, !!animate);
       }
