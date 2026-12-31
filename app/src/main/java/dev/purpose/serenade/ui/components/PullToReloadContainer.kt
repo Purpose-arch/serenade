@@ -31,8 +31,8 @@ class PullToReloadContainer(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val density = context.resources.displayMetrics.density
     private val maxPullPx = 112f * density
-    private val armDeadZonePx = (touchSlop * 1.85f).coerceAtLeast(18f * density)
-    private val pendingFallbackPx = armDeadZonePx * 2.0f
+    private val armDeadZonePx = (touchSlop * 1.5f).coerceAtLeast(14f * density)
+    private val pendingFallbackPx = armDeadZonePx * 1.25f
 
     private var startX = 0f
     private var startY = 0f
@@ -166,8 +166,8 @@ class PullToReloadContainer(
     companion object {
         const val TRIGGER_THRESHOLD_FRACTION = 0.40f
         private const val HYSTERESIS_RATIO = 0.12f
-        private const val UPPER_ZONE_FRACTION = 0.28f
-        private const val PENDING_FALLBACK_DELAY_MS = 140L
+        private const val UPPER_ZONE_FRACTION = 0.78f
+        private const val PENDING_FALLBACK_DELAY_MS = 60L
 
         private const val GATE_PENDING = 0
         private const val GATE_ALLOWED = 1

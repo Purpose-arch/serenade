@@ -213,7 +213,8 @@ fun AdaptiveAddressBar(
     )
     val chromeAlpha = (1f - dissolveProgress).coerceIn(0f, 1f)
     val lockProgress = (1f - dissolveProgress * 2.0f).coerceIn(0f, 1f)
-    val verticalPad = androidx.compose.ui.unit.lerp(10.dp, 4.dp, dissolveProgress)
+    // Fixed outer vertical padding prevents per-frame layout-height/padding rounding jumps;
+    // the pill glides upward purely via subpixel graphicsLayer translationY.
     val capsuleHeight = androidx.compose.ui.unit.lerp(SereneTokens.AddressCapsuleHeight, 28.dp, dissolveProgress)
     val capsulePadH = androidx.compose.ui.unit.lerp(16.dp, 14.dp, dissolveProgress)
     val topScrimAlpha = (1f - 0.66f * dissolveProgress).coerceIn(0f, 1f)
@@ -256,7 +257,7 @@ fun AdaptiveAddressBar(
                     Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 },
             )
-            .padding(horizontal = 14.dp, vertical = verticalPad),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -270,10 +271,10 @@ fun AdaptiveAddressBar(
                         val menuSlotPx = (SereneTokens.MenuCircleSize + 8.dp).roundToPx()
                         val expandedW = (maxW - menuSlotPx).coerceAtLeast(0)
                         val minIslandW = 88.dp.roundToPx().coerceAtMost(expandedW)
-                        val padHPx = capsulePadH.roundToPx()
+                        val finalPadHPx = 14.dp.roundToPx()
                         val islandBufferPx = 8.dp.roundToPx()
                         val targetIslandW = if (islandContentWidthPx > 0) {
-                            (islandContentWidthPx + padHPx * 2 + islandBufferPx).coerceIn(minIslandW, expandedW)
+                            (islandContentWidthPx + finalPadHPx * 2 + islandBufferPx).coerceIn(minIslandW, expandedW)
                         } else {
                             expandedW
                         }
@@ -293,16 +294,21 @@ fun AdaptiveAddressBar(
                         // strictly linearly from expandedCenter to screenCenter (no p^2 dip/snap).
                         val targetCenteredX = (maxW - targetIslandW) * 0.5f
                         val currentX = (targetCenteredX * dissolveProgress).roundToInt()
-                        layout(maxW, currentH) {
+                        val fixedSlotH = SereneTokens.AddressCapsuleHeight.roundToPx()
+                        layout(maxW, fixedSlotH) {
                             placeable.placeRelative(currentX, 0)
                         }
                     }
                     .graphicsLayer {
-                        if (reducedMotion) return@graphicsLayer
+                        val collapseShiftY = -4.dp.toPx() * dissolveProgress
+                        if (reducedMotion) {
+                            translationY = collapseShiftY
+                            return@graphicsLayer
+                        }
                         val activeX = if (isDragging) livePullX else dragOffsetX.value
                         val activeY = if (isDragging) livePullY else dragOffsetY.value
                         translationX = activeX
-                        translationY = activeY
+                        translationY = activeY + collapseShiftY
                         val normX = (activeX / maxPullXPx).coerceIn(-1f, 1f)
                         val normY = (activeY / maxPullYPx).coerceIn(-1f, 1f)
                         val pullX = abs(normX)

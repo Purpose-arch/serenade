@@ -464,7 +464,7 @@ fun SerenadeWebViewHost(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 8.dp)
+                    .padding(top = 56.dp)
                     .graphicsLayer {
                         val p = smoothPull.coerceIn(0f, 1.05f)
                         translationY = (p * dropPx) - (18f * density.density)

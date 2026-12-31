@@ -196,6 +196,7 @@ fun DepthStackTabSwitcher(
                 var accX = 0f
                 var lastMs = 0L
                 var velX = 0f
+                var velY = 0f
                 val dragSlopPx = 4f * density
                 detectDragGestures(
                     onDragStart = {
@@ -203,6 +204,7 @@ fun DepthStackTabSwitcher(
                         accX = 0f
                         lastMs = 0L
                         velX = 0f
+                        velY = 0f
                         val idx = scrollSpring.value.roundToInt().coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
                         activeDragTabId = tabs.getOrNull(idx)?.id
                     },
@@ -211,6 +213,7 @@ fun DepthStackTabSwitcher(
                         if (lastMs > 0L) {
                             val dt = ((nowMs - lastMs) / 1000f).coerceAtLeast(0.004f)
                             velX = velX * 0.45f + (drag.x / dt) * 0.55f
+                            velY = velY * 0.45f + (drag.y / dt) * 0.55f
                         }
                         lastMs = nowMs
                         if (lockHorizontal == null && (abs(drag.x) > dragSlopPx || abs(drag.y) > dragSlopPx)) {
@@ -266,8 +269,19 @@ fun DepthStackTabSwitcher(
                             }
                         } else {
                             val maxIdx = (tabs.size - 1).coerceAtLeast(0)
-                            val snap = scrollSpring.value.roundToInt().coerceIn(0, maxIdx).toFloat()
-                            scrollSpring.springTo(snap, SereneDockPhysics.StackSnapSpring)
+                            val velTabsPerSec = -velY / (220f * density)
+                            val targetIdx = when {
+                                abs(velTabsPerSec) < 1.2f -> scrollSpring.value.roundToInt()
+                                abs(velTabsPerSec) < 3.5f -> {
+                                    val step = if (velTabsPerSec > 0f) 1 else -1
+                                    scrollSpring.value.roundToInt() + step
+                                }
+                                else -> {
+                                    val delta = (velTabsPerSec * 0.24f).roundToInt().coerceIn(-12, 12)
+                                    (scrollSpring.value + delta).roundToInt()
+                                }
+                            }.coerceIn(0, maxIdx)
+                            scrollSpring.springTo(targetIdx.toFloat(), SereneDockPhysics.StackSnapSpring)
                         }
                         lockHorizontal = null
                     },
