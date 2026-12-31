@@ -2,9 +2,11 @@
 
 Notable milestones in Serenade (`dev.purpose.serenade`). Full history is available via `git log`.
 
-## Unreleased (2026-12-31 — Repository & Quality Modernization)
+## v0.1.0 (2027-01-01)
 
-- **Android 16 & reproducible builds:** Bumped `targetSdk` to `36` and added `dependenciesInfo { includeInApk = false; includeInBundle = false }` in `app/build.gradle.kts`.
+- **Top bar & scroll stability (`beta.63` – `beta.71`):** Switched top-bar clearance to discrete native Compose insets (removing JS DOM header shifting), smoothed floating glass island morph and spring collapse with liquid-glass menu peel, fixed bottom viewport clipping, and stabilized `scrollY` and touch-event offsets in `PullToReloadContainer` / `SerenadeWebViewHost` during bar collapse and expansion.
+- **Updates & UI polish (`beta.61` – `beta.66`):** Added manual update check feedback and R8 keep rules for `GitHubReleaseInfo` / `GitHubReleaseAsset`, fixed pill text clipping and vertical layout jumps via subpixel `translationY`, and refined pull-to-refresh and tab-stack fling physics.
+- **Android 16 & reproducible builds (`beta.60`):** Bumped `targetSdk` to `36` and added `dependenciesInfo { includeInApk = false; includeInBundle = false }` in `app/build.gradle.kts`.
 - **Supply chain & CI:** Enabled `validateDistributionUrl=true` and download retries in `gradle-wrapper.properties`; added `repo-quality` job, `cargo test --lib`, and advisory `cargo clippy` in `ci.yml`; added SLSA build provenance (`actions/attest-build-provenance`) in `build.yml`; added `.github/renovate.json` with 7-day `minimumReleaseAge`.
 - **Reliability & security fixes:** Fixed a concurrent race condition in `ContentBridge.allowRate()` using CAS; added modern `onTrimMemory()` handling (`TRIM_MEMORY_UI_HIDDEN` / `TRIM_MEMORY_BACKGROUND`) in `MainActivity` and `WebViewPool.trimUnderMemoryPressure()`; added local redacted `AppExitDiagnostics` (`ApplicationExitInfo`, API 30+) with unit tests.
 - **Filter resilience:** Added `SERENADE_FILTER_MIRRORS_JSON` fallback mirror support in `scripts/bundle_adblock_filters.py` to handle single-host outages cleanly.
