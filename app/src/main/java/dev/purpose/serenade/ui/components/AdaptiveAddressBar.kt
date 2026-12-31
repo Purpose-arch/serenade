@@ -81,6 +81,7 @@ import dev.purpose.serenade.design.icons.AnimatedSecurityLockIcon
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneMotionMode
+import dev.purpose.serenade.design.theme.SereneMotionState
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
@@ -199,7 +200,15 @@ fun AdaptiveAddressBar(
 
     val dissolveProgress by animateFloatAsState(
         targetValue = if (isDissolved && position == AddressBarPosition.TOP && !isNewTab && !isLoading && !isDragging) 1f else 0f,
-        animationSpec = SereneMotion.modeAwareFade(motionMode, fullDurationMs = 280),
+        animationSpec = if (motionMode == SereneMotionMode.FULL) {
+            androidx.compose.animation.core.spring(
+                dampingRatio = 0.88f,
+                stiffness = SereneMotionState.scaledStiffness(340f),
+                visibilityThreshold = 0.001f,
+            )
+        } else {
+            SereneMotion.modeAwareFade(motionMode)
+        },
         label = "barDissolve",
     )
     val chromeAlpha = (1f - dissolveProgress).coerceIn(0f, 1f)
@@ -278,8 +287,10 @@ fun AdaptiveAddressBar(
                                 maxHeight = currentH,
                             ),
                         )
-                        val centeredX = ((maxW - currentW) * 0.5f).roundToInt()
-                        val currentX = (centeredX * dissolveProgress).roundToInt()
+                        // Interpolate X against the final island target so the pill center glides
+                        // strictly linearly from expandedCenter to screenCenter (no p^2 dip/snap).
+                        val targetCenteredX = (maxW - targetIslandW) * 0.5f
+                        val currentX = (targetCenteredX * dissolveProgress).roundToInt()
                         layout(maxW, currentH) {
                             placeable.placeRelative(currentX, 0)
                         }
@@ -629,18 +640,22 @@ fun AdaptiveAddressBar(
                 }
             }
 
-            // Playful `⋯` button: stays fixed size and glides out smoothly without shifting the island
-            if (chromeAlpha > 0.01f) {
+            // `⋯` button: area-preserving Liquid Glass peel RIGHT off the screen edge
+            val menuExitT = (dissolveProgress / 0.88f).coerceIn(0f, 1f)
+            val menuEase = menuExitT * menuExitT * (3f - 2f * menuExitT)
+            val menuFade = (1f - ((dissolveProgress - 0.18f) / 0.72f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+            val menuIconAlpha = (1f - dissolveProgress * 2.1f).coerceIn(0f, 1f)
+            if (menuFade > 0.01f) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .size(SereneTokens.MenuCircleSize)
                         .graphicsLayer {
-                            alpha = chromeAlpha
-                            val s = 0.78f + 0.22f * chromeAlpha
-                            scaleX = s
-                            scaleY = s
-                            translationX = with(density) { 10.dp.toPx() } * dissolveProgress
+                            val stretch = kotlin.math.sin(menuExitT * Math.PI.toFloat()) * 0.16f
+                            alpha = menuFade
+                            scaleX = 1f - 0.22f * menuEase + stretch
+                            scaleY = 1f - 0.34f * menuEase - stretch * 0.35f
+                            translationX = (SereneTokens.MenuCircleSize + 24.dp).toPx() * menuEase
                         }
                         .onGloballyPositioned { coords ->
                             onMenuAnchorPositioned(coords.boundsInRoot())
@@ -662,7 +677,7 @@ fun AdaptiveAddressBar(
                             specularTopAlpha = 0.06f,
                         )
                         .clickable(
-                            enabled = chromeAlpha > 0.15f,
+                            enabled = menuFade > 0.15f,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {
@@ -675,8 +690,14 @@ fun AdaptiveAddressBar(
                     Icon(
                         imageVector = SerenadeIcons.MoreDots,
                         contentDescription = "menu",
-                        tint = barColors.ink,
-                        modifier = Modifier.size(20.dp),
+                        tint = barColors.ink.copy(alpha = menuIconAlpha),
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer {
+                                val s = 0.7f + 0.3f * menuIconAlpha
+                                scaleX = s
+                                scaleY = s
+                            },
                     )
                 }
             }

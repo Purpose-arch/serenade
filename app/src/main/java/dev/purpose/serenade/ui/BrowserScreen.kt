@@ -405,17 +405,9 @@ fun BrowserScreen(
                 )
             }
 
-            // Pad the WebView top instead of using translationY so its bottom edge never shifts
-            // below the navigation bar/keyboard and clips page content.
-            val topBarOffset by androidx.compose.animation.core.animateDpAsState(
-                targetValue = if (!state.isInPipMode && !isBarBottom && !isBarDissolved) {
-                    dev.purpose.serenade.design.theme.SereneTokens.AddressBarHeight
-                } else {
-                    0.dp
-                },
-                animationSpec = SereneMotion.modeAwareFade(motionMode, fullDurationMs = 280),
-                label = "topBarWebViewOffset",
-            )
+            // Keep the WebView at a single fixed viewport height (zero per-frame relayout, zero
+            // Chromium compositor lag, zero dark strip or +21px jump at the bottom edge) while the
+            // AdaptiveAddressBar morphs smoothly as a floating overlay above the page.
             val webViewContent: @Composable (Modifier) -> Unit = { layerMod ->
                 Box(
                     modifier = layerMod
@@ -428,7 +420,6 @@ fun BrowserScreen(
                             } else {
                                 Modifier
                                     .statusBarsPadding()
-                                    .padding(top = topBarOffset)
                                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                             },
                         )
