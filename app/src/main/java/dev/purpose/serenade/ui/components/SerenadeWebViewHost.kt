@@ -352,8 +352,11 @@ fun SerenadeWebViewHost(
                     }
 
                     val d = density.density
-                    val topShowZonePx = (16f * d).toInt()
-                    val collapseMinScrollPx = (48f * d).toInt()
+                    val topBarInsetPx = with(density) {
+                        (dev.purpose.serenade.design.theme.SereneTokens.AddressCapsuleHeight + 12.dp).roundToPx()
+                    }
+                    val topShowZonePx = (12f * d).toInt()
+                    val collapseMinScrollPx = topBarInsetPx + topShowZonePx + (12f * d).toInt()
                     val collapseDeltaPx = (36f * d).toInt()
                     val expandDeltaPx = (48f * d).toInt()
                     var lastScrollY = wv.scrollY
@@ -393,6 +396,13 @@ fun SerenadeWebViewHost(
                         if (nextHidden != barHidden) {
                             accumDy = 0
                             lastToggleMs = now
+                            // Compensate WebView scrollY by the exact discrete topBarInset delta so
+                            // visible page content stays anchored instead of jumping/flickering ±56dp.
+                            if (viewModel.settings.value.addressBarPosition == AddressBarPosition.TOP) {
+                                val scrollDelta = if (nextHidden) -topBarInsetPx else topBarInsetPx
+                                wv.scrollBy(0, scrollDelta)
+                                lastScrollY = wv.scrollY
+                            }
                             currentOnScrollDirectionChanged(nextHidden)
                         }
                     }

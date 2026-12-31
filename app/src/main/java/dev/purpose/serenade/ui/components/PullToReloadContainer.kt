@@ -44,11 +44,61 @@ class PullToReloadContainer(
     private var crossedThreshold = false
     private var sawWebViewScroll = false
 
+    private var isGestureActive = false
+    private var lastTouchWindowTop = 0
+    private var touchOffsetY = 0f
+    private val windowLocation = IntArray(2)
+
     private fun isStrictlyAtTop(): Boolean =
         webView.scrollY <= 0 && !webView.canScrollVertically(-1)
 
     private fun isInUpperZone(y: Float): Boolean =
         height <= 0 || y <= height * UPPER_ZONE_FRACTION
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                getLocationInWindow(windowLocation)
+                lastTouchWindowTop = windowLocation[1]
+                touchOffsetY = 0f
+                isGestureActive = true
+                return super.dispatchTouchEvent(ev)
+            }
+            MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_POINTER_DOWN,
+            MotionEvent.ACTION_POINTER_UP,
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL,
+            -> {
+                if (isGestureActive) {
+                    getLocationInWindow(windowLocation)
+                    val currentTop = windowLocation[1]
+                    val deltaTop = currentTop - lastTouchWindowTop
+                    if (deltaTop != 0) {
+                        touchOffsetY += deltaTop.toFloat()
+                        lastTouchWindowTop = currentTop
+                    }
+                }
+                val handled = if (touchOffsetY != 0f) {
+                    val adjusted = MotionEvent.obtain(ev)
+                    try {
+                        adjusted.offsetLocation(0f, touchOffsetY)
+                        super.dispatchTouchEvent(adjusted)
+                    } finally {
+                        adjusted.recycle()
+                    }
+                } else {
+                    super.dispatchTouchEvent(ev)
+                }
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    isGestureActive = false
+                    touchOffsetY = 0f
+                }
+                return handled
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
