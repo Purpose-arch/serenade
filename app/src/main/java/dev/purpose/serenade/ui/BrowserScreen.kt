@@ -114,6 +114,7 @@ fun BrowserScreen(
         LocalConfiguration.current.screenWidthDp.dp.toPx().coerceAtLeast(1f)
     }
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
+    var isBarDissolved by remember { mutableStateOf(false) }
     val tabSlideOffsetX = remember { Animatable(0f) }
     val heroZoomProgress = remember { Animatable(1f) }
     val sheetParallaxProgress = remember { Animatable(0f) }
@@ -162,7 +163,6 @@ fun BrowserScreen(
             scope.launch { barDragY.animateTo(0f, SereneMotion.SettleSpring) }
         }
     }
-    val verticalPeekPx = with(density) { 24.dp.toPx() }
     val activeTab = state.activeTab
     val activeIdx = spaceTabs.indexOfFirst { it.id == activeTab.id }.coerceAtLeast(0)
     val prevTab = if (tabCount > 1) spaceTabs[(activeIdx - 1 + tabCount) % tabCount] else null
@@ -178,7 +178,6 @@ fun BrowserScreen(
         ActiveOverlay.TEXT_BLOCKS,
         ActiveOverlay.SETTINGS,
         ActiveOverlay.FLAGS,
-        ActiveOverlay.SITE_INFO,
         -> true
         else -> false
     }
@@ -216,26 +215,25 @@ fun BrowserScreen(
         }
     }
 
-    // Seamless drag-to-settle helpers for tab switches (zero teleport, zero alpha flash)
-    val triggerCycleTab: (Int, Boolean) -> Unit = { delta, fast ->
+    // Seamless 120Hz drag-to-settle tab switch (zero jump, zero blank frame, critically damped spring)
+    val triggerCycleTab: (Int, Boolean) -> Unit = { delta, _ ->
         if (!activeTab.isNewTab) {
             viewModel.captureThumbnail(activeTab.id, viewModel.webViewPool.getExisting(activeTab.id))
         }
         if (!reducedMotion && spaceTabs.size > 1) {
-            outgoingTab = activeTab
+            val prevActive = activeTab
+            val carriedFrac = barDragX.value
+            val startFrac = (delta.toFloat() + carriedFrac).coerceIn(-1f, 1f)
+            outgoingTab = prevActive
             outgoingDelta = delta
-            val startFrac = (delta.toFloat() + barDragX.value).coerceIn(-1f, 1f)
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                heroZoomProgress.snapTo(1f)
+                tabSlideOffsetX.snapTo(startFrac)
                 barDragX.snapTo(0f)
                 barDragY.snapTo(0f)
-                tabSlideOffsetX.snapTo(startFrac)
                 tabSlideOffsetX.animateTo(
                     targetValue = 0f,
-                    animationSpec = if (fast) {
-                        tween(durationMillis = 145, easing = SereneMotion.EaseOutCubic)
-                    } else {
-                        SereneMotion.TabSwitchSpring
-                    },
+                    animationSpec = SereneMotion.TabSwitchSpring,
                 )
                 outgoingTab = null
                 outgoingDelta = 0
@@ -368,6 +366,11 @@ fun BrowserScreen(
                 },
         ) {
             val isBarBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
+            LaunchedEffect(activeTab.id, activeTab.isNewTab, activeTab.isLoading, state.overlay, settings.addressBarPosition) {
+                if (activeTab.isNewTab || activeTab.isLoading || state.overlay != ActiveOverlay.NONE || settings.addressBarPosition != AddressBarPosition.TOP) {
+                    isBarDissolved = false
+                }
+            }
             val addressBarContent: @Composable () -> Unit = {
                 AdaptiveAddressBar(
                     domain = activeTab.displayDomain,
@@ -378,6 +381,7 @@ fun BrowserScreen(
                     position = settings.addressBarPosition,
                     isNewTab = activeTab.isNewTab,
                     isPrivate = activeTab.isPrivate,
+                    isDissolved = isBarDissolved && settings.addressBarPosition == AddressBarPosition.TOP,
                     onBarClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
                     onBarLongClick = {
                         if (!activeTab.isNewTab) {
@@ -396,6 +400,7 @@ fun BrowserScreen(
                     onMenuAnchorPositioned = { rect -> menuAnchor = rect },
                     onDragPreview = onBarDragPreview,
                     onDragRelease = onBarDragRelease,
+                    onLockClick = { viewModel.setOverlay(ActiveOverlay.SITE_INFO) },
                 )
             }
 
@@ -529,6 +534,7 @@ fun BrowserScreen(
                                 onShowCustomView = onShowCustomView,
                                 onHideCustomView = onHideCustomView,
                                 onRequestFileChooser = onRequestFileChooser,
+                                onScrollDirectionChanged = { scrolledDown -> isBarDissolved = scrolledDown },
                             )
                         }
                     }
@@ -662,7 +668,6 @@ fun BrowserScreen(
             ActiveOverlay.TEXT_BLOCKS,
             ActiveOverlay.SETTINGS,
             ActiveOverlay.FLAGS,
-            ActiveOverlay.SITE_INFO,
             -> state.overlay
             else -> null
         }
@@ -732,26 +737,26 @@ fun BrowserScreen(
                     onUpdateSettings = { t -> viewModel.updateSettings(t) },
                     onClose = { viewModel.setOverlay(ActiveOverlay.SETTINGS) },
                 )
-                ActiveOverlay.SITE_INFO -> {
-                    val host = activeTab.displayDomain
-                    SiteInfoSheet(
-                        host = host,
-                        isHttps = activeTab.isSecure,
-                        blockedCount = viewModel.blockedCountForActiveTab(),
-                        recentBlocked = viewModel.recentBlockedForActiveTab(),
-                        userRuleCount = viewModel.getElementRulesForHostSync(host).size,
-                        isRelaxed = viewModel.isCurrentSiteRelaxed(),
-                        onToggleRelaxation = { viewModel.toggleSiteRelaxationForCurrentSite() },
-                        onOpenPicker = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementPicker() },
-                        onOpenZapper = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementZapper() },
-                        onOpenUnpicker = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementUnpicker() },
-                        onClearUserRules = { viewModel.clearElementRulesForCurrentSite() },
-                        onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
-                    )
-                }
                 else -> Unit
             }
         }
+
+        val siteInfoHost = activeTab.displayDomain
+        SiteInfoSheet(
+            visible = state.overlay == ActiveOverlay.SITE_INFO,
+            host = siteInfoHost,
+            isHttps = activeTab.isSecure,
+            blockedCount = viewModel.blockedCountForActiveTab(),
+            recentBlocked = viewModel.recentBlockedForActiveTab(),
+            userRuleCount = viewModel.getElementRulesForHostSync(siteInfoHost).size,
+            isRelaxed = viewModel.isCurrentSiteRelaxed(),
+            onToggleRelaxation = { viewModel.toggleSiteRelaxationForCurrentSite() },
+            onOpenPicker = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementPicker() },
+            onOpenZapper = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementZapper() },
+            onOpenUnpicker = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementUnpicker() },
+            onClearUserRules = { viewModel.clearElementRulesForCurrentSite() },
+            onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
+        )
 
         BrowserDialogsHost(
             permission = state.pendingPermission,
@@ -783,8 +788,28 @@ fun BrowserScreen(
             onDismiss = { viewModel.dismissUpdateDialog() },
         )
 
-        val activeDownloads = remember(downloads) {
-            downloads.filter { it.status == "downloading" || it.status == "queued" }
+        var inFlightDownloadIds by remember { mutableStateOf(emptySet<Long>()) }
+        var lingeringDownloadIds by remember { mutableStateOf(emptySet<Long>()) }
+        LaunchedEffect(downloads) {
+            val currentInFlight = downloads
+                .filter { it.status == "downloading" || it.status == "queued" }
+                .map { it.id }
+                .toSet()
+            val newlyFinished = downloads
+                .filter { it.id in inFlightDownloadIds && it.status != "downloading" && it.status != "queued" }
+                .map { it.id }
+                .toSet()
+            inFlightDownloadIds = currentInFlight
+            if (newlyFinished.isNotEmpty()) {
+                lingeringDownloadIds = lingeringDownloadIds + newlyFinished
+                kotlinx.coroutines.delay(1800L)
+                lingeringDownloadIds = lingeringDownloadIds - newlyFinished
+            }
+        }
+        val activeDownloads = remember(downloads, lingeringDownloadIds) {
+            downloads.filter {
+                it.status == "downloading" || it.status == "queued" || it.id in lingeringDownloadIds
+            }
         }
         val baseLiftBottom = if (activeTab.isNewTab || settings.addressBarPosition == AddressBarPosition.BOTTOM || state.overlay == ActiveOverlay.TABS) 72.dp else 0.dp
         if (!state.isInPipMode) {

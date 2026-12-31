@@ -72,6 +72,7 @@ fun SerenadeWebViewHost(
     onShowCustomView: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onHideCustomView: () -> Unit,
     onRequestFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean,
+    onScrollDirectionChanged: (scrolledDown: Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -344,6 +345,23 @@ fun SerenadeWebViewHost(
                             viewModel.clearTabSavedState(activeTab.id)
                         } else {
                             webView.loadUrl(activeTab.url)
+                        }
+                    }
+
+                    var lastScrollY = wv.scrollY
+                    var barHidden = false
+                    wv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                        val dy = scrollY - lastScrollY
+                        lastScrollY = scrollY
+                        val nextHidden = when {
+                            scrollY <= 32 -> false
+                            dy > 14 && scrollY > 56 -> true
+                            dy < -10 -> false
+                            else -> barHidden
+                        }
+                        if (nextHidden != barHidden) {
+                            barHidden = nextHidden
+                            onScrollDirectionChanged(nextHidden)
                         }
                     }
 

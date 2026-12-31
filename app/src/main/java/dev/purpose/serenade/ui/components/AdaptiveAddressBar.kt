@@ -11,6 +11,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
@@ -112,8 +113,10 @@ fun AdaptiveAddressBar(
     modifier: Modifier = Modifier,
     onDragPreview: (dxFraction: Float, dyFraction: Float) -> Unit = { _, _ -> },
     onDragRelease: (committed: Boolean) -> Unit = {},
+    onLockClick: () -> Unit = {},
     isNewTab: Boolean = false,
     isPrivate: Boolean = false,
+    isDissolved: Boolean = false,
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
@@ -165,6 +168,10 @@ fun AdaptiveAddressBar(
     }
 
     val density = LocalDensity.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val screenWidthPx = with(density) {
+        configuration.screenWidthDp.dp.toPx().coerceAtLeast(1f)
+    }
     val horizThresholdPx = with(density) { 48.dp.toPx() }
     val vertThresholdPx = with(density) { 52.dp.toPx() }
     // Anchored liquid-glass stretch: tiny shift, pronounced elastic elongation along pull vector
@@ -184,6 +191,13 @@ fun AdaptiveAddressBar(
     var livePullX by remember { mutableFloatStateOf(0f) }
     var livePullY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
+
+    val dissolveProgress by animateFloatAsState(
+        targetValue = if (isDissolved && position == AddressBarPosition.TOP && !isNewTab && !isLoading && !isDragging) 1f else 0f,
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else tween(220, easing = SereneMotion.EaseOutCubic),
+        label = "barDissolve",
+    )
+    val chromeAlpha = (1f - dissolveProgress).coerceIn(0f, 1f)
 
     Box(
         modifier = modifier
@@ -228,11 +242,11 @@ fun AdaptiveAddressBar(
                     }
                     .sereneGlass(
                         shape = SereneShapes.Capsule,
-                        fillColor = barColors.capsuleFill,
-                        rimTop = barColors.capsuleRimTop,
-                        rimBottom = barColors.capsuleRimBottom,
+                        fillColor = barColors.capsuleFill.copy(alpha = barColors.capsuleFill.alpha * chromeAlpha),
+                        rimTop = barColors.capsuleRimTop.copy(alpha = barColors.capsuleRimTop.alpha * chromeAlpha),
+                        rimBottom = barColors.capsuleRimBottom.copy(alpha = barColors.capsuleRimBottom.alpha * chromeAlpha),
                         rimWidth = 0.7.dp,
-                        specularTopAlpha = 0.08f,
+                        specularTopAlpha = 0.08f * chromeAlpha,
                     )
                     .pointerInput(Unit) {
                         var activeGlowJob: kotlinx.coroutines.Job? = null
@@ -400,9 +414,10 @@ fun AdaptiveAddressBar(
                                     maxPullYPx * tanh((totalDy / falloffYPx).toDouble()).toFloat()
                                 }
 
-                                // Continuous preview strictly respects the locked axis
+                                // Continuous 1:1 preview proportional to screen width (eliminates release jump)
+                                val dragSpanPx = screenWidthPx.coerceAtLeast(horizThresholdPx * 2f)
                                 val horizFrac = if (lockedAxis == 1) {
-                                    (totalDx / (horizThresholdPx * 3.8f)).coerceIn(-1f, 1f)
+                                    (totalDx / dragSpanPx).coerceIn(-1f, 1f)
                                 } else {
                                     0f
                                 }
@@ -463,9 +478,17 @@ fun AdaptiveAddressBar(
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                val centerShiftPx = with(density) {
+                    val rightSlotDp = SereneTokens.MenuCircleSize + 8.dp
+                    val lockSlotDp = 13.dp + 10.dp + 6.dp
+                    ((rightSlotDp - lockSlotDp) * 0.5f).toPx()
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.graphicsLayer {
+                        translationX = centerShiftPx * dissolveProgress
+                    },
                 ) {
                     if (isNewTab) {
                         Icon(
@@ -475,11 +498,32 @@ fun AdaptiveAddressBar(
                             modifier = Modifier.size(15.dp),
                         )
                     } else {
-                        AnimatedSecurityLockIcon(
-                            isSecure = isSecure,
-                            tint = barColors.secondaryInk,
-                            modifier = Modifier.size(13.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    alpha = chromeAlpha
+                                    val s = 0.82f + 0.18f * chromeAlpha
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .clickable(
+                                    enabled = chromeAlpha > 0.15f,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        view.performSereneSegmentTick()
+                                        onLockClick()
+                                    },
+                                )
+                                .padding(horizontal = 5.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AnimatedSecurityLockIcon(
+                                isSecure = isSecure,
+                                tint = barColors.secondaryInk,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
                     }
                     Spacer(Modifier.width(if (isNewTab) 8.dp else 6.dp))
                     val displayText = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase()
@@ -506,7 +550,11 @@ fun AdaptiveAddressBar(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (isNewTab) barColors.secondaryInk else barColors.ink,
+                            color = if (isNewTab) {
+                                barColors.secondaryInk
+                            } else {
+                                barColors.ink.copy(alpha = 0.78f + 0.22f * chromeAlpha)
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -518,6 +566,12 @@ fun AdaptiveAddressBar(
             Box(
                 modifier = Modifier
                     .size(SereneTokens.MenuCircleSize)
+                    .graphicsLayer {
+                        alpha = chromeAlpha
+                        val s = 0.88f + 0.12f * chromeAlpha
+                        scaleX = s
+                        scaleY = s
+                    }
                     .onGloballyPositioned { coords ->
                         onMenuAnchorPositioned(coords.boundsInRoot())
                     }
@@ -538,6 +592,7 @@ fun AdaptiveAddressBar(
                         specularTopAlpha = 0.06f,
                     )
                     .clickable(
+                        enabled = chromeAlpha > 0.15f,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {

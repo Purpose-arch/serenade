@@ -108,6 +108,11 @@ fun SettingsScreen(
         animationSpec = SereneMotion.ColorTween,
         label = "navDivider",
     )
+    val navBgColor by animateColorAsState(
+        targetValue = if (showNavDivider) palette.surfaceGlass else groupedBg,
+        animationSpec = SereneMotion.ColorTween,
+        label = "settingsNavBg",
+    )
 
     BackHandler(enabled = true) { onClose() }
 
@@ -121,7 +126,7 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(if (showNavDivider) palette.surfaceGlass else groupedBg)
+                .background(navBgColor)
                 .statusBarsPadding(),
         ) {
             Box(
@@ -202,7 +207,11 @@ fun SettingsScreen(
                                     "GRAPHITE" to "dark",
                                     "GLASS" to "light",
                                 ),
-                                selected = if (settings.themePreset == "GLASS") "GLASS" else "GRAPHITE",
+                                selected = when (settings.themePreset) {
+                                    "GLASS" -> "GLASS"
+                                    "GRAPHITE" -> "GRAPHITE"
+                                    else -> if (palette.isDark) "GRAPHITE" else "GLASS"
+                                },
                                 onSelect = { preset -> onUpdateSettings { it.copy(themePreset = preset) } },
                             )
                         }

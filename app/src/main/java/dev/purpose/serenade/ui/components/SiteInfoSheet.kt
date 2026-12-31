@@ -1,39 +1,51 @@
 package dev.purpose.serenade.ui.components
 
-import androidx.compose.animation.animateColorAsState
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.purpose.serenade.R
 import dev.purpose.serenade.adblock.BlockedEvent
-import dev.purpose.serenade.design.components.SereneDigitCounter
+import dev.purpose.serenade.design.components.SereneGlassSwitch
 import dev.purpose.serenade.design.components.sereneTactileCapsule
-import dev.purpose.serenade.design.icons.AnimatedDisclosureChevron
-import dev.purpose.serenade.design.icons.AnimatedSecurityLockIcon
+import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneMotionMode
@@ -42,13 +54,20 @@ import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.performSereneToggle
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+
+private val SiteInfoSheetShape = RoundedCornerShape(26.dp)
 
 /**
- * Per-site info & privacy dashboard sheet with smooth `Spatial` height expansion
- * for tracker details, `Touch` feedback on controls, and animated lock/counter glyphs.
+ * Ultra-quiet floating SiteInfoSheet with exact motion parity to PrismMorphMenu:
+ * - Separate fading backdrop scrim (never slides vertically with the card).
+ * - Concentric floating sheet (`10.dp` margins, `26.dp` radius) with swipe-down-to-dismiss.
+ * - Single domain header + clickable tracker summary + blue `SereneGlassSwitch`.
  */
 @Composable
 fun SiteInfoSheet(
+    visible: Boolean,
     host: String,
     isHttps: Boolean,
     blockedCount: Int,
@@ -64,123 +83,179 @@ fun SiteInfoSheet(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val density = LocalDensity.current
+    val extraOffsetPx = with(density) { 24.dp.toPx() }
+    val minDismissThresholdPx = with(density) { 56.dp.toPx() }
+    val scope = rememberCoroutineScope()
     val motionMode = rememberMotionMode()
+
+    var isRendered by remember { mutableStateOf(visible) }
     var showTrackerDetails by remember { mutableStateOf(false) }
+    var sheetHeightPx by remember { mutableFloatStateOf(1f) }
+    val progress = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .sereneGlass(
-                shape = RoundedCornerShape(24.dp),
-                fillColor = palette.surfaceElevated.copy(alpha = 0.96f),
-                rimTop = palette.rimTop,
-                rimBottom = palette.rimBottom,
-                rimWidth = 0.8.dp,
-            )
-            .animateContentSize(
-                animationSpec = if (motionMode == SereneMotionMode.FULL) {
-                    SereneMotion.SpatialSizeSpring
-                } else {
-                    SereneMotion.modeAwareFade(motionMode)
-                },
-            )
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            AnimatedSecurityLockIcon(
-                isSecure = isHttps,
-                tint = if (isHttps) palette.success else palette.warning,
-                size = 18.dp,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = host.ifBlank { "new tab" }.lowercase(),
-                    color = palette.textPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (isHttps) "https connection" else "not encrypted (http)",
-                    color = palette.textSecondary,
-                    fontSize = 12.sp,
-                )
+    BackHandler(enabled = visible, onBack = onDismiss)
+
+    LaunchedEffect(visible, motionMode) {
+        if (visible) {
+            isRendered = true
+            showTrackerDetails = false
+            dragOffsetY.snapTo(0f)
+            when (motionMode) {
+                SereneMotionMode.OFF -> progress.snapTo(1f)
+                SereneMotionMode.REDUCED -> progress.animateTo(1f, SereneMotion.modeAwareFade(motionMode))
+                SereneMotionMode.FULL -> progress.animateTo(1f, SereneMotion.MorphSpring)
             }
-            Text(
-                text = "done",
-                color = palette.accent,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.05f, maxDragDp = 4f)
-                    .clip(SereneShapes.Capsule)
-                    .clickable(onClick = onDismiss)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
+        } else if (isRendered) {
+            when (motionMode) {
+                SereneMotionMode.OFF -> progress.snapTo(0f)
+                SereneMotionMode.REDUCED -> progress.animateTo(0f, SereneMotion.modeAwareFade(motionMode))
+                SereneMotionMode.FULL -> progress.animateTo(0f, SereneMotion.SettleSpring)
+            }
+            dragOffsetY.snapTo(0f)
+            isRendered = false
         }
+    }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SiteStatPill(label = "blocked", count = blockedCount, modifier = Modifier.weight(1f))
-            SiteStatPill(label = "hidden rules", count = userRuleCount, modifier = Modifier.weight(1f))
+    if (!isRendered) return
+
+    val statusSubtitle = remember(isHttps, blockedCount, isRelaxed) {
+        when {
+            isRelaxed -> "protection paused"
+            blockedCount > 0 -> "$blockedCount trackers hidden"
+            isHttps -> "https connection"
+            else -> "not encrypted (http)"
         }
+    }
 
-        if (recentBlocked.isNotEmpty()) {
-            val detailsInteraction = remember { MutableInteractionSource() }
-            val detailsPressed by detailsInteraction.collectIsPressedAsState()
-            val detailsBg by animateColorAsState(
-                targetValue = if (detailsPressed) {
-                    palette.surfaceRow.copy(alpha = 0.88f)
-                } else {
-                    palette.surfaceRow.copy(alpha = 0.55f)
-                },
-                animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
-                label = "trackerDetailsBg",
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .sereneTactileCapsule(shape = RoundedCornerShape(14.dp), pressScale = 1.02f, maxDragDp = 3f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(detailsBg)
-                    .clickable(
-                        interactionSource = detailsInteraction,
-                        indication = null,
-                        onClick = {
-                            view.performSereneSegmentTick()
-                            showTrackerDetails = !showTrackerDetails
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Stationary backdrop scrim fading cleanly in place
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val dragFactor = (1f - (dragOffsetY.value / sheetHeightPx.coerceAtLeast(1f))).coerceIn(0f, 1f)
+                    alpha = (progress.value * dragFactor).coerceIn(0f, 1f)
+                }
+                .background(Color.Black.copy(alpha = if (palette.isDark) 0.36f else 0.18f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+
+        // Floating concentric card gliding vertically with swipe-down-to-dismiss
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+                .onSizeChanged { size ->
+                    if (size.height > 0) sheetHeightPx = size.height.toFloat()
+                }
+                .graphicsLayer {
+                    val hiddenOffset = (sheetHeightPx + extraOffsetPx) * (1f - progress.value)
+                    translationY = hiddenOffset + dragOffsetY.value
+                }
+                .sereneGlass(
+                    shape = SiteInfoSheetShape,
+                    fillColor = palette.surfaceElevated.copy(alpha = if (palette.isDark) 0.94f else 0.92f),
+                    rimTop = palette.rimTop,
+                    rimBottom = palette.rimBottom,
+                    rimWidth = 0.65.dp,
+                    specularTopAlpha = 0.06f,
+                )
+                .pointerInput(sheetHeightPx, minDismissThresholdPx) {
+                    detectVerticalDragGestures(
+                        onDragCancel = {
+                            scope.launch {
+                                dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
+                            }
+                        },
+                        onDragEnd = {
+                            val threshold = (sheetHeightPx * 0.28f).coerceAtLeast(minDismissThresholdPx)
+                            if (dragOffsetY.value > threshold) {
+                                view.performSereneSegmentTick()
+                                onDismiss()
+                            } else {
+                                scope.launch {
+                                    dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
+                                }
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            val next = (dragOffsetY.value + dragAmount).coerceAtLeast(-20f)
+                            val damped = if (next < 0f) next * 0.22f else next
+                            change.consume()
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
                         },
                     )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .animateContentSize(
+                    animationSpec = if (motionMode == SereneMotionMode.FULL) {
+                        SereneMotion.SpatialSizeSpring
+                    } else {
+                        SereneMotion.modeAwareFade(motionMode)
+                    },
+                )
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(
+                            enabled = recentBlocked.isNotEmpty(),
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                view.performSereneSegmentTick()
+                                showTrackerDetails = !showTrackerDetails
+                            },
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = if (showTrackerDetails) "hide tracker details" else "show tracker details (${recentBlocked.size})",
-                        color = palette.textSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        text = host.ifBlank { "new tab" }.lowercase(),
+                        color = palette.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    AnimatedDisclosureChevron(
-                        expanded = showTrackerDetails,
-                        tint = palette.textSecondary,
-                        size = 14.dp,
+                    Text(
+                        text = statusSubtitle,
+                        color = if (!isHttps && !isRelaxed) palette.warning else palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (showTrackerDetails) {
+
+                SereneGlassSwitch(
+                    checked = !isRelaxed,
+                    onCheckedChange = { enabled ->
+                        view.performSereneToggle(enabled)
+                        onToggleRelaxation()
+                    },
+                )
+            }
+
+            if (showTrackerDetails && recentBlocked.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     recentBlocked.take(6).forEach { ev ->
                         Text(
                             text = "${ev.host} · ${ev.requestType}",
@@ -192,82 +267,73 @@ fun SiteInfoSheet(
                     }
                 }
             }
-        }
 
-        SiteActionButton(
-            text = if (isRelaxed) "restore protection for this site" else "site broken? pause protection",
-            onClick = {
-                view.performSereneToggle(!isRelaxed)
-                onToggleRelaxation()
-            },
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SiteActionButton(text = "hide element", onClick = onOpenPicker, modifier = Modifier.weight(1f))
-            SiteActionButton(text = "zap element", onClick = onOpenZapper, modifier = Modifier.weight(1f))
-        }
-
-        if (userRuleCount > 0) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                SiteActionButton(text = "manage rules", onClick = onOpenUnpicker, modifier = Modifier.weight(1f))
-                SiteActionButton(text = "clear all", onClick = onClearUserRules, modifier = Modifier.weight(1f))
+                QuietSiteAction(
+                    icon = SerenadeIcons.Picker,
+                    label = "hide",
+                    onClick = {
+                        view.performSereneSegmentTick()
+                        onOpenPicker()
+                    },
+                )
+                QuietSiteAction(
+                    icon = SerenadeIcons.TextBlocks,
+                    label = if (userRuleCount > 0) "rules ($userRuleCount)" else "zap",
+                    onClick = {
+                        view.performSereneSegmentTick()
+                        if (userRuleCount > 0) onOpenUnpicker() else onOpenZapper()
+                    },
+                )
+                if (userRuleCount > 0) {
+                    QuietSiteAction(
+                        icon = SerenadeIcons.Trash,
+                        label = stringResource(R.string.clear),
+                        onClick = {
+                            view.performSereneSegmentTick()
+                            onClearUserRules()
+                        },
+                    )
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(2.dp))
     }
 }
 
 @Composable
-private fun SiteStatPill(
+private fun QuietSiteAction(
+    icon: ImageVector,
     label: String,
-    count: Int,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalSerenePalette.current
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.surfaceRow.copy(alpha = 0.65f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        SereneDigitCounter(
-            count = count,
-            color = palette.textPrimary,
-            style = androidx.compose.material3.MaterialTheme.typography.titleMedium.copy(
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-        )
-        Text(text = label, color = palette.textSecondary, fontSize = 11.sp)
-    }
-}
-
-@Composable
-private fun SiteActionButton(
-    text: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val palette = LocalSerenePalette.current
-    Text(
-        text = text.lowercase(),
-        color = palette.textPrimary,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
-            .sereneTactileCapsule(shape = RoundedCornerShape(12.dp), pressScale = 1.03f, maxDragDp = 4f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.surfaceRow.copy(alpha = 0.72f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    )
+    Row(
+        modifier = Modifier
+            .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.05f, maxDragDp = 4f)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = palette.textPrimary.copy(alpha = 0.78f),
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = label,
+            color = palette.textPrimary.copy(alpha = 0.78f),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
 }

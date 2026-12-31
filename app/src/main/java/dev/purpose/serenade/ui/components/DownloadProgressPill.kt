@@ -175,8 +175,8 @@ fun DownloadProgressPillHost(
                 else -> "preparing..."
             }
             val ringColor = when {
-                isFailed -> Color(0xFFFF453A)
-                isDone -> Color(0xFF34C759)
+                isFailed -> palette.danger
+                isDone -> palette.success
                 else -> palette.accent
             }
 
@@ -217,8 +217,8 @@ fun DownloadProgressPillHost(
                     .shadow(
                         elevation = 12.dp,
                         shape = SereneShapes.Capsule,
-                        ambientColor = Color.Black.copy(alpha = 0.28f),
-                        spotColor = Color.Black.copy(alpha = 0.28f),
+                        ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.28f else 0.14f),
+                        spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.28f else 0.14f),
                     )
                     .sereneTactileCapsule(
                         shape = SereneShapes.Capsule,
@@ -312,7 +312,7 @@ fun DownloadProgressPillHost(
                                     drawArc(
                                         color = ringColor,
                                         startAngle = -90f,
-                                        sweepAngle = (smoothProgress * 360f).coerceAtLeast(10f),
+                                        sweepAngle = (smoothProgress * 360f).coerceIn(0f, 360f),
                                         useCenter = false,
                                         style = Stroke(width = strokeW, cap = StrokeCap.Round),
                                     )

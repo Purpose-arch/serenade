@@ -149,89 +149,71 @@ object SereneMotion {
         )
 
     // Backwards-compatible semantic spring aliases backed strictly by the 5 archetypes
-    val SearchOpenSpring = spring<Float>(
-        dampingRatio = MotionArchetype.MORPH.dampingRatio,
-        stiffness = MotionArchetype.MORPH.stiffness,
-    )
-    val SearchCloseSpring = spring<Float>(
-        dampingRatio = MotionArchetype.SETTLE.dampingRatio,
-        stiffness = MotionArchetype.SETTLE.stiffness,
-    )
-    val SearchMorphSpring = SearchOpenSpring
-    val SearchOpenOffsetSpring = spring<IntOffset>(
-        dampingRatio = MotionArchetype.MORPH.dampingRatio,
-        stiffness = MotionArchetype.MORPH.stiffness,
-    )
-    val SearchCloseOffsetSpring = spring<IntOffset>(
-        dampingRatio = MotionArchetype.SETTLE.dampingRatio,
-        stiffness = MotionArchetype.SETTLE.stiffness,
-    )
+    val SearchOpenSpring: SpringSpec<Float>
+        get() = archetypeSpring(MotionArchetype.MORPH)
+    val SearchCloseSpring: SpringSpec<Float>
+        get() = archetypeSpring(MotionArchetype.SETTLE)
+    val SearchMorphSpring: SpringSpec<Float>
+        get() = SearchOpenSpring
+    val SearchOpenOffsetSpring: SpringSpec<IntOffset>
+        get() = archetypeSpring(MotionArchetype.MORPH)
+    val SearchCloseOffsetSpring: SpringSpec<IntOffset>
+        get() = archetypeSpring(MotionArchetype.SETTLE)
 
-    val TabStackEnterSpring = spring<Float>(
-        dampingRatio = MotionArchetype.SPATIAL.dampingRatio,
-        stiffness = MotionArchetype.SPATIAL.stiffness,
-    )
-    val TabStackExitSpring = spring<Float>(
-        dampingRatio = MotionArchetype.SETTLE.dampingRatio,
-        stiffness = MotionArchetype.SETTLE.stiffness,
-    )
-    val TabStackEnterOffsetSpring = spring<IntOffset>(
-        dampingRatio = MotionArchetype.SPATIAL.dampingRatio,
-        stiffness = MotionArchetype.SPATIAL.stiffness,
-    )
-    val TabStackExitOffsetSpring = spring<IntOffset>(
-        dampingRatio = MotionArchetype.SETTLE.dampingRatio,
-        stiffness = MotionArchetype.SETTLE.stiffness,
-    )
-    val TabSwitchSpring = spring<Float>(
-        dampingRatio = MotionArchetype.SPATIAL.dampingRatio,
-        stiffness = MotionArchetype.SPATIAL.stiffness,
-        visibilityThreshold = 0.0005f,
-    )
-    val HeroZoomEnterSpring = TabStackEnterSpring
-    val SpaceTransitionSpring = spring<Float>(
-        dampingRatio = MotionArchetype.AMBIENT.dampingRatio,
-        stiffness = MotionArchetype.AMBIENT.stiffness,
-        visibilityThreshold = 0.0005f,
-    )
-    val SheetSlideSpring = spring<IntOffset>(
-        dampingRatio = MotionArchetype.SPATIAL.dampingRatio,
-        stiffness = MotionArchetype.SPATIAL.stiffness,
-    )
-    val IosSheetEnterSpring = SheetSlideSpring
-    val IosSheetExitSpring = spring<IntOffset>(
-        dampingRatio = MotionArchetype.SETTLE.dampingRatio,
-        stiffness = MotionArchetype.SETTLE.stiffness,
-    )
-    val IosSheetParallaxPushSpring = TabStackEnterSpring
-    val IosSheetParallaxPopSpring = TabStackExitSpring
+    val TabStackEnterSpring: SpringSpec<Float>
+        get() = archetypeSpring(MotionArchetype.SPATIAL)
+    val TabStackExitSpring: SpringSpec<Float>
+        get() = archetypeSpring(MotionArchetype.SETTLE)
+    val TabStackEnterOffsetSpring: SpringSpec<IntOffset>
+        get() = archetypeSpring(MotionArchetype.SPATIAL)
+    val TabStackExitOffsetSpring: SpringSpec<IntOffset>
+        get() = archetypeSpring(MotionArchetype.SETTLE)
+    val TabSwitchSpring: SpringSpec<Float>
+        get() = spring(
+            dampingRatio = 0.96f,
+            stiffness = SereneMotionState.scaledStiffness(380f),
+            visibilityThreshold = 0.0005f,
+        )
+    val HeroZoomEnterSpring: SpringSpec<Float>
+        get() = TabStackEnterSpring
+    val SpaceTransitionSpring: SpringSpec<Float>
+        get() = archetypeSpring(MotionArchetype.AMBIENT, visibilityThreshold = 0.0005f)
+    val SheetSlideSpring: SpringSpec<IntOffset>
+        get() = archetypeSpring(MotionArchetype.SPATIAL)
+    val IosSheetEnterSpring: SpringSpec<IntOffset>
+        get() = SheetSlideSpring
+    val IosSheetExitSpring: SpringSpec<IntOffset>
+        get() = archetypeSpring(MotionArchetype.SETTLE)
+    val IosSheetParallaxPushSpring: SpringSpec<Float>
+        get() = TabStackEnterSpring
+    val IosSheetParallaxPopSpring: SpringSpec<Float>
+        get() = TabStackExitSpring
 
     // Color & surface transitions (Ambient)
-    val ColorTween = tween<Color>(
-        durationMillis = MotionArchetype.AMBIENT.cssDurationMs,
-        easing = EaseOut,
-    )
-    val AdaptiveBarColorTween = tween<Color>(
-        durationMillis = 380,
-        easing = EaseOut,
-    )
+    val ColorTween
+        get() = tween<Color>(
+            durationMillis = SereneMotionState.scaledDurationMs(MotionArchetype.AMBIENT.cssDurationMs),
+            easing = EaseOut,
+        )
+    val AdaptiveBarColorTween
+        get() = tween<Color>(
+            durationMillis = SereneMotionState.scaledDurationMs(380),
+            easing = EaseOut,
+        )
 
     // Interactive UI physics
-    val SpatialFast = spring<Float>(
-        dampingRatio = MotionArchetype.MORPH.dampingRatio,
-        stiffness = MotionArchetype.MORPH.stiffness,
-    )
-    val PanelResize = TabStackEnterSpring
-    val SoftResize = TabStackEnterSpring
-    val PressReturn = spring<Float>(
-        dampingRatio = MotionArchetype.SETTLE.dampingRatio,
-        stiffness = MotionArchetype.SETTLE.stiffness,
-    )
-    val TactilePress = spring<Float>(
-        dampingRatio = MotionArchetype.TOUCH.dampingRatio,
-        stiffness = MotionArchetype.TOUCH.stiffness,
-    )
-    val CardSwipeBack = TabStackExitSpring
+    val SpatialFast: SpringSpec<Float>
+        get() = archetypeSpring(MotionArchetype.MORPH)
+    val PanelResize: SpringSpec<Float>
+        get() = TabStackEnterSpring
+    val SoftResize: SpringSpec<Float>
+        get() = TabStackEnterSpring
+    val PressReturn: SpringSpec<Float>
+        get() = archetypeSpring(MotionArchetype.SETTLE)
+    val TactilePress: SpringSpec<Float>
+        get() = archetypeSpring(MotionArchetype.TOUCH)
+    val CardSwipeBack: SpringSpec<Float>
+        get() = TabStackExitSpring
 
     // Reusable overlay / sheet transitions
     fun <T> enterSpec(durationMillis: Int = TAB_SLIDE_MS) =

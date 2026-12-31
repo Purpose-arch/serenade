@@ -176,7 +176,7 @@ fun DepthStackTabSwitcher(
             )
         } else {
             Brush.verticalGradient(
-                listOf(Color(0xFF2D2D36), Color(0xFF1E1E25), Color(0xFF262430)),
+                listOf(Color(0xFFE6E8EE), Color(0xFFDCDEE6), Color(0xFFE3E5EC)),
             )
         }
     }
@@ -407,11 +407,19 @@ fun DepthStackTabSwitcher(
                                 shape = SereneShapes.Outer
                                 clip = true
                             }
-                            .background(if (tab.isPrivate) Color(0xFF141416) else Color(0xFF1C1C1E))
+                            .background(
+                                when {
+                                    tab.isPrivate -> Color(0xFF141416)
+                                    palette.isDark -> Color(0xFF1C1C1E)
+                                    else -> Color(0xFFFFFFFF)
+                                },
+                            )
                             .drawWithContent {
                                 drawContent()
                                 val d = scrollSpring.value - index
-                                val dimAlpha = if (d > 0f) (d * 0.14f).coerceIn(0f, 0.52f) else 0f
+                                val maxDim = if (palette.isDark || tab.isPrivate) 0.52f else 0.18f
+                                val dimScale = if (palette.isDark || tab.isPrivate) 0.14f else 0.055f
+                                val dimAlpha = if (d > 0f) (d * dimScale).coerceIn(0f, maxDim) else 0f
                                 if (dimAlpha > 0.005f) {
                                     drawRect(color = Color.Black.copy(alpha = dimAlpha))
                                 }
@@ -420,7 +428,11 @@ fun DepthStackTabSwitcher(
                                 if (tab.isPrivate) {
                                     Modifier.border(0.75.dp, Color.White.copy(alpha = 0.28f), SereneShapes.Outer)
                                 } else {
-                                    Modifier.border(0.5.dp, Color(0xFF38383A), SereneShapes.Outer)
+                                    Modifier.border(
+                                        0.5.dp,
+                                        if (palette.isDark) Color(0xFF38383A) else Color.Black.copy(alpha = 0.08f),
+                                        SereneShapes.Outer,
+                                    )
                                 },
                             )
                             .clickable(
@@ -434,26 +446,34 @@ fun DepthStackTabSwitcher(
                             ),
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Clean archive card header (swipe left/right closes tabs — no `×` button)
+                            // Clean borderless card header without lock icon or divider line (swipe closes tabs)
+                            val cardHeaderColor = when {
+                                tab.isPrivate -> Color(0xFF141416)
+                                palette.isDark -> Color(0xFF1C1C1E)
+                                else -> Color(0xFFFFFFFF)
+                            }
+                            val cardHeaderInk = if (palette.isDark || tab.isPrivate) Color(0xFFEBEBF5) else Color(0xFF0F172A)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(38.dp)
-                                    .background(if (tab.isPrivate) Color(0xFF262629) else Color(0xFF2C2C2E))
-                                    .padding(horizontal = 14.dp),
+                                    .height(36.dp)
+                                    .background(cardHeaderColor)
+                                    .padding(horizontal = 15.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    imageVector = if (tab.isPrivate) SerenadeIcons.PrivateTab else SerenadeIcons.Lock,
-                                    contentDescription = null,
-                                    tint = Color(0xFFEBEBF5).copy(alpha = 0.62f),
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Spacer(Modifier.width(7.dp))
+                                if (tab.isPrivate) {
+                                    Icon(
+                                        imageVector = SerenadeIcons.PrivateTab,
+                                        contentDescription = null,
+                                        tint = cardHeaderInk.copy(alpha = 0.62f),
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Spacer(Modifier.width(7.dp))
+                                }
                                 Text(
                                     text = (tab.title.ifBlank { tab.displayDomain.ifBlank { "new tab" } }).lowercase(),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
+                                    color = cardHeaderInk.copy(alpha = 0.78f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
@@ -472,24 +492,24 @@ fun DepthStackTabSwitcher(
                                         Icon(
                                             imageVector = if (tab.isAudioMuted) SerenadeIcons.VolumeOff else SerenadeIcons.VolumeOn,
                                             contentDescription = "mute",
-                                            tint = Color.White,
+                                            tint = cardHeaderInk,
                                             modifier = Modifier.size(16.dp),
                                         )
                                     }
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(0.5.dp)
-                                    .background(Color(0xFF38383A)),
-                            )
 
                             // Preview area (clean empty surface for New Tab — no "serenade" text)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(if (tab.isNewTab) palette.background else Color(0xFF202026)),
+                                    .background(
+                                        when {
+                                            tab.isNewTab -> palette.background
+                                            palette.isDark || tab.isPrivate -> Color(0xFF202026)
+                                            else -> Color(0xFFF2F2F7)
+                                        },
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (thumb != null) {

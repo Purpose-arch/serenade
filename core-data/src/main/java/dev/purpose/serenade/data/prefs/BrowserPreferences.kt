@@ -16,7 +16,7 @@ private val Context.serenadeDataStore: DataStore<Preferences> by preferencesData
 enum class AddressBarPosition { TOP, BOTTOM }
 
 data class BrowserSettings(
-    val themePreset: String = "GRAPHITE",
+    val themePreset: String = "SYSTEM",
     val animationPreset: String = "FULL",
     val addressBarPosition: AddressBarPosition = AddressBarPosition.TOP,
     val suggestionsEnabled: Boolean = false,
@@ -30,7 +30,7 @@ data class BrowserSettings(
     val lastFilterUpdateAt: Long = 0L,
     val includeBetaUpdates: Boolean = true,
 ) {
-    val isDarkTheme: Boolean get() = themePreset != "GLASS"
+    val isDarkTheme: Boolean get() = themePreset == "GRAPHITE"
 }
 
 class BrowserPreferences(private val context: Context) {
@@ -52,10 +52,12 @@ class BrowserPreferences(private val context: Context) {
     }
 
     private fun normalizeThemePreset(rawPreset: String?, rawMode: String?): String = when {
-        rawPreset == "GLASS" -> "GLASS"
         rawPreset == "GRAPHITE" -> "GRAPHITE"
+        rawPreset == "GLASS" -> "GLASS"
+        rawPreset == "SYSTEM" -> "SYSTEM"
+        rawMode == "DARK" -> "GRAPHITE"
         rawMode == "LIGHT" -> "GLASS"
-        else -> "GRAPHITE"
+        else -> "SYSTEM"
     }
 
     private fun readSettings(prefs: Preferences): BrowserSettings = BrowserSettings(
@@ -83,9 +85,19 @@ class BrowserPreferences(private val context: Context) {
         context.serenadeDataStore.edit { prefs ->
             val current = readSettings(prefs)
             val next = transform(current)
-            val normalizedPreset = if (next.themePreset == "GLASS") "GLASS" else "GRAPHITE"
+            val normalizedPreset = when (next.themePreset) {
+                "GLASS" -> "GLASS"
+                "GRAPHITE" -> "GRAPHITE"
+                else -> "SYSTEM"
+            }
             prefs[Keys.THEME_PRESET] = normalizedPreset
-            prefs[Keys.THEME_MODE] = if (normalizedPreset == "GLASS") "LIGHT" else "DARK"
+            if (normalizedPreset == "GLASS") {
+                prefs[Keys.THEME_MODE] = "LIGHT"
+            } else if (normalizedPreset == "GRAPHITE") {
+                prefs[Keys.THEME_MODE] = "DARK"
+            } else {
+                prefs.remove(Keys.THEME_MODE)
+            }
             prefs[Keys.ANIMATION_PRESET] = next.animationPreset
             prefs[Keys.BAR_POSITION] = next.addressBarPosition.name
             prefs[Keys.SUGGESTIONS_ENABLED] = next.suggestionsEnabled

@@ -50,7 +50,7 @@ import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneRowSurface
 
-private val IosGroupShape = RoundedCornerShape(10.dp)
+private val IosGroupShape = RoundedCornerShape(24.dp)
 
 @Composable
 fun SereneIosNavBar(
@@ -73,11 +73,16 @@ fun SereneIosNavBar(
         animationSpec = SereneMotion.ColorTween,
         label = "iosNavDivider",
     )
+    val navBgColor by animateColorAsState(
+        targetValue = if (showDivider) palette.surfaceGlass else backgroundColor,
+        animationSpec = SereneMotion.ColorTween,
+        label = "iosNavBg",
+    )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(if (showDivider) palette.surfaceGlass else backgroundColor)
+            .background(navBgColor)
             .statusBarsPadding(),
     ) {
         Box(

@@ -125,7 +125,12 @@ class MainActivity : ComponentActivity() {
         val composeView = ComposeView(this).apply {
             setContent {
                 val settings by viewModel.settings.collectAsState()
-                val preset = if (settings.themePreset == "GLASS") ThemePreset.GLASS else ThemePreset.GRAPHITE
+                val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+                val preset = when (settings.themePreset) {
+                    "GLASS" -> ThemePreset.GLASS
+                    "GRAPHITE" -> ThemePreset.GRAPHITE
+                    else -> if (systemDark) ThemePreset.GRAPHITE else ThemePreset.GLASS
+                }
                 val anim = runCatching { AnimationPreset.valueOf(settings.animationPreset) }
                     .getOrDefault(AnimationPreset.FULL)
                 androidx.compose.runtime.LaunchedEffect(anim) {

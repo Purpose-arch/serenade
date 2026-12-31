@@ -17,7 +17,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
@@ -51,6 +55,10 @@ fun InAppUpdateDialogHost(
 ) {
     val palette = LocalSerenePalette.current
     val motionMode = rememberMotionMode()
+    var retainedState by remember { mutableStateOf(updateState) }
+    LaunchedEffect(updateState) {
+        if (updateState != null) retainedState = updateState
+    }
 
     val cardEnter = when (motionMode) {
         SereneMotionMode.FULL -> fadeIn(SereneMotion.MorphSpring) +
@@ -68,7 +76,7 @@ fun InAppUpdateDialogHost(
         enter = fadeIn(SereneMotion.modeAwareFade(motionMode)),
         exit = fadeOut(SereneMotion.modeAwareFade(motionMode)),
     ) {
-        val state = updateState ?: return@AnimatedVisibility
+        val state = retainedState ?: return@AnimatedVisibility
         val release = state.release
         val hasApk = release.apkDownloadUrl != null
         val badge = if (release.prerelease) " · beta" else ""
@@ -124,9 +132,10 @@ fun InAppUpdateDialogHost(
                                 .clip(RoundedCornerShape(3.dp))
                                 .background(palette.textSecondary.copy(alpha = 0.2f)),
                         ) {
+                            val barWidth = if (state.downloadedBytes > 0L) smoothFraction.coerceAtLeast(0.02f) else 0f
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(smoothFraction.coerceAtLeast(0.05f))
+                                    .fillMaxWidth(barWidth)
                                     .height(5.dp)
                                     .clip(RoundedCornerShape(3.dp))
                                     .background(palette.accent),

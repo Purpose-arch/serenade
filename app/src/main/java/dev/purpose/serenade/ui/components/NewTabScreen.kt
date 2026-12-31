@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -33,13 +34,15 @@ import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
-import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.delay
 
+private val NewTabTileShape = RoundedCornerShape(22.dp)
+
 /**
- * Pure New Tab page content (`serenade://newtab`):
- * - Uses unified `staggerDelayMs` (24ms step, max 6 items) and `Morph` spring reveal.
- * - Degrades cleanly across `FULL` / `REDUCED` / `OFF`.
+ * Quiet New Tab page (`serenade://newtab`):
+ * - Thumb-zone anchored grid (`Arrangement.Bottom`) paired with top address bar.
+ * - Borderless dense tonal tiles (`9.5%` alpha of primary ink, `22.dp` radius, `12.dp` gap).
+ * - Staggered Morph spring reveal respecting `FULL` / `REDUCED` / `OFF`.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -54,6 +57,9 @@ fun NewTabScreen(
     val view = LocalView.current
     val density = LocalDensity.current.density
     val motionMode = rememberMotionMode()
+    val tonalTileFill = remember(palette.textPrimary, palette.isDark) {
+        palette.textPrimary.copy(alpha = 0.095f)
+    }
 
     Box(
         modifier = modifier
@@ -65,13 +71,13 @@ fun NewTabScreen(
                 columns = GridCells.Fixed(4),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 24.dp,
-                    end = 24.dp,
-                    top = 32.dp,
-                    bottom = 32.dp,
+                    start = 22.dp,
+                    end = 22.dp,
+                    top = 24.dp,
+                    bottom = 26.dp,
                 ),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
             ) {
                 itemsIndexed(favorites, key = { _, item -> item.url }) { index, item ->
                     val glyph = remember(item.host, item.title) {
@@ -99,24 +105,19 @@ fun NewTabScreen(
                             .animateItem()
                             .graphicsLayer {
                                 val r = reveal.value
-                                val s = 0.88f + 0.12f * r
+                                val s = 0.90f + 0.10f * r
                                 scaleX = s
                                 scaleY = s
-                                translationY = (1f - r) * 16f * density
+                                translationY = (1f - r) * 14f * density
                                 alpha = r.coerceIn(0f, 1f)
                             }
                             .sereneTactileCapsule(
-                                shape = RoundedCornerShape(16.dp),
-                                pressScale = 1.06f,
-                                maxDragDp = 10f,
+                                shape = NewTabTileShape,
+                                pressScale = 1.05f,
+                                maxDragDp = 8f,
                             )
-                            .sereneGlass(
-                                shape = RoundedCornerShape(16.dp),
-                                fillColor = palette.surfaceRow,
-                                rimTop = palette.rimTop,
-                                rimBottom = palette.rimBottom,
-                                rimWidth = 0.6.dp,
-                            )
+                            .clip(NewTabTileShape)
+                            .background(tonalTileFill)
                             .combinedClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,

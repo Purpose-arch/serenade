@@ -1,20 +1,25 @@
 package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,10 +29,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -37,15 +38,23 @@ import dev.purpose.serenade.R
 import dev.purpose.serenade.data.db.BookmarkEntity
 import dev.purpose.serenade.data.db.DownloadEntity
 import dev.purpose.serenade.data.db.HistoryEntryEntity
-import dev.purpose.serenade.design.components.SereneInsetDivider
-import dev.purpose.serenade.design.components.SereneInsetGroupCard
 import dev.purpose.serenade.design.components.SereneInsetRow
 import dev.purpose.serenade.design.components.SereneIosNavBar
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneMotion
+import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import dev.purpose.serenade.design.theme.rememberMotionMode
+
+private fun insetGroupRowShape(index: Int, count: Int): RoundedCornerShape = when {
+    count <= 1 -> RoundedCornerShape(24.dp)
+    index == 0 -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+    index == count - 1 -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+    else -> RoundedCornerShape(6.dp)
+}
 
 @Composable
 private fun IosSheetScaffold(
@@ -116,7 +125,7 @@ private fun IosSheetScaffold(
     }
 }
 
-/** Flat bookmarks list — strictly NO folders. */
+/** Flat bookmarks list — virtualized serene v2 (R24 / gap 3px). */
 @Composable
 fun BookmarksSheet(
     items: List<BookmarkEntity>,
@@ -139,49 +148,57 @@ fun BookmarksSheet(
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            item {
-                SereneInsetGroupCard {
-                    items.forEachIndexed { index, item ->
-                        if (index > 0) SereneInsetDivider()
-                        SereneInsetRow(
-                            title = item.title,
-                            subtitle = item.host,
-                            onClick = { onOpenUrl(item.url) },
-                            trailing = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .sereneTactileCapsule(
-                                            shape = SereneShapes.Capsule,
-                                            pressScale = 1.20f,
-                                            maxDragDp = 8f,
-                                            glowColor = palette.danger,
-                                            glowAlpha = 0.22f,
-                                        )
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = {
-                                                view.performSereneSegmentTick()
-                                                onDelete(item.url)
-                                            },
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = SerenadeIcons.Trash,
-                                        contentDescription = "delete",
-                                        tint = palette.danger.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(17.dp),
+            itemsIndexed(
+                items = items,
+                key = { _, item -> item.url },
+            ) { index, item ->
+                val shape = insetGroupRowShape(index, items.size)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
+                        .clip(shape)
+                        .background(palette.surfaceRow),
+                ) {
+                    SereneInsetRow(
+                        title = item.title,
+                        subtitle = item.host,
+                        onClick = { onOpenUrl(item.url) },
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .sereneTactileCapsule(
+                                        shape = SereneShapes.Capsule,
+                                        pressScale = 1.20f,
+                                        maxDragDp = 8f,
+                                        glowColor = palette.danger,
+                                        glowAlpha = 0.22f,
                                     )
-                                }
-                            },
-                        )
-                    }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            view.performSereneSegmentTick()
+                                            onDelete(item.url)
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = SerenadeIcons.Trash,
+                                    contentDescription = "delete",
+                                    tint = palette.danger.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        },
+                    )
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
+            item(key = "bookmarks_footer") { Spacer(Modifier.height(24.dp)) }
         }
     }
 }
@@ -209,28 +226,36 @@ fun HistorySheet(
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            item {
-                SereneInsetGroupCard {
-                    items.forEachIndexed { index, item ->
-                        if (index > 0) SereneInsetDivider()
-                        SereneInsetRow(
-                            title = item.title,
-                            subtitle = item.host,
-                            onClick = { onOpenUrl(item.url) },
-                            trailing = {
-                                Icon(
-                                    imageVector = SerenadeIcons.Forward,
-                                    contentDescription = null,
-                                    tint = palette.textSecondary.copy(alpha = 0.45f),
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            },
-                        )
-                    }
+            itemsIndexed(
+                items = items,
+                key = { _, item -> item.id },
+            ) { index, item ->
+                val shape = insetGroupRowShape(index, items.size)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
+                        .clip(shape)
+                        .background(palette.surfaceRow),
+                ) {
+                    SereneInsetRow(
+                        title = item.title,
+                        subtitle = item.host,
+                        onClick = { onOpenUrl(item.url) },
+                        trailing = {
+                            Icon(
+                                imageVector = SerenadeIcons.Forward,
+                                contentDescription = null,
+                                tint = palette.textSecondary.copy(alpha = 0.45f),
+                                modifier = Modifier.size(15.dp),
+                            )
+                        },
+                    )
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
+            item(key = "history_footer") { Spacer(Modifier.height(24.dp)) }
         }
     }
 }
@@ -244,6 +269,7 @@ fun DownloadsSheet(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val motionMode = rememberMotionMode()
     val listState = rememberLazyListState()
     val scrolled by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
@@ -257,81 +283,91 @@ fun DownloadsSheet(
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            item {
-                SereneInsetGroupCard {
-                    items.forEachIndexed { index, item ->
-                        if (index > 0) SereneInsetDivider()
-                        val canOpen = item.status == "completed" && !item.localUri.isNullOrBlank()
-                        val isDownloading = item.status == "downloading" || item.status == "queued"
-                        val sizeInfo = formatDownloadSubtitle(item)
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            SereneInsetRow(
-                                title = item.fileName,
-                                subtitle = sizeInfo,
-                                onClick = if (canOpen) {
-                                    { onOpen(item) }
-                                } else {
-                                    null
-                                },
-                                trailing = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .sereneTactileCapsule(
-                                                shape = SereneShapes.Capsule,
-                                                pressScale = 1.20f,
-                                                maxDragDp = 8f,
-                                                glowColor = palette.danger,
-                                                glowAlpha = 0.22f,
-                                            )
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = {
-                                                    view.performSereneSegmentTick()
-                                                    onDelete(item.id)
-                                                },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = SerenadeIcons.Trash,
-                                            contentDescription = "delete",
-                                            tint = palette.danger.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(17.dp),
-                                        )
-                                    }
-                                },
-                            )
-                            if (isDownloading && item.totalBytes > 0L) {
-                                val pct by animateFloatAsState(
-                                    targetValue = (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f),
-                                    animationSpec = tween(220),
-                                    label = "dlRowPct",
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(palette.textSecondary.copy(alpha = 0.16f)),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(pct.coerceAtLeast(0.03f))
-                                            .height(3.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(palette.accent),
+            itemsIndexed(
+                items = items,
+                key = { _, item -> item.id },
+            ) { index, item ->
+                val shape = insetGroupRowShape(index, items.size)
+                val canOpen = item.status == "completed" && !item.localUri.isNullOrBlank()
+                val isDownloading = item.status == "downloading" || item.status == "queued"
+                val sizeInfo = formatDownloadSubtitle(item)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
+                        .clip(shape)
+                        .background(palette.surfaceRow),
+                ) {
+                    SereneInsetRow(
+                        title = item.fileName,
+                        subtitle = sizeInfo,
+                        onClick = if (canOpen) {
+                            { onOpen(item) }
+                        } else {
+                            null
+                        },
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .sereneTactileCapsule(
+                                        shape = SereneShapes.Capsule,
+                                        pressScale = 1.20f,
+                                        maxDragDp = 8f,
+                                        glowColor = palette.danger,
+                                        glowAlpha = 0.22f,
                                     )
-                                }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            view.performSereneSegmentTick()
+                                            onDelete(item.id)
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = SerenadeIcons.Trash,
+                                    contentDescription = "delete",
+                                    tint = palette.danger.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(17.dp),
+                                )
                             }
+                        },
+                    )
+                    if (isDownloading && item.totalBytes > 0L) {
+                        val pct by animateFloatAsState(
+                            targetValue = (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f),
+                            animationSpec = if (motionMode == SereneMotionMode.FULL) {
+                                SereneMotion.TouchSpring
+                            } else {
+                                SereneMotion.modeAwareFade(motionMode)
+                            },
+                            label = "dlRowPct",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(palette.textSecondary.copy(alpha = 0.16f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(pct.coerceAtLeast(0.03f))
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(palette.accent),
+                            )
                         }
                     }
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
+            item(key = "downloads_footer") { Spacer(Modifier.height(24.dp)) }
         }
     }
 }

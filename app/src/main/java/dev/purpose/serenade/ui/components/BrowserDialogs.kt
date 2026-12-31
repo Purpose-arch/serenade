@@ -2,6 +2,7 @@ package dev.purpose.serenade.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
@@ -61,7 +62,7 @@ import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError
 import dev.purpose.serenade.ui.PendingExternalAppPrompt
 
-private val IosAlertShape = RoundedCornerShape(14.dp)
+private val IosAlertShape = RoundedCornerShape(24.dp)
 
 @Composable
 private fun DialogActionButton(
@@ -86,11 +87,15 @@ private fun DialogActionButton(
         },
         label = "dialogBtnScale",
     )
-    val pressHighlight = if (pressed) {
-        if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
-    } else {
-        Color.Transparent
-    }
+    val pressHighlight by animateColorAsState(
+        targetValue = if (pressed) {
+            if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+        label = "dialogBtnBg",
+    )
     Box(
         modifier = modifier
             .fillMaxHeight()
@@ -135,13 +140,13 @@ fun MonochromeDialogFrame(
 ) {
     val palette = LocalSerenePalette.current
     val dividerColor = if (palette.isDark) Color(0xFF38383A) else Color(0xFFC6C6C8).copy(alpha = 0.8f)
-    val surfaceColor = if (palette.isDark) Color(0xF51E1E20) else Color(0xF7F9F9FB)
+    val surfaceColor = palette.surfaceElevated.copy(alpha = if (palette.isDark) 0.96f else 0.97f)
     BackHandler(enabled = true) { onDismiss() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f))
+            .background(Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.20f))
             .imePadding()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

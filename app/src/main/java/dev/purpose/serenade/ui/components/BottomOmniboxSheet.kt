@@ -109,11 +109,16 @@ fun BottomOmniboxSheet(
     val imeBottomPx = WindowInsets.ime.getBottom(densityObj)
     val isImeVisible = imeBottomPx > 0
 
-    var field by remember(initialText, visible) {
+    var retainedText by remember { mutableStateOf(initialText) }
+    LaunchedEffect(visible, initialText) {
+        if (visible) retainedText = initialText
+    }
+    var field by remember(visible) {
+        val text = if (visible) initialText else retainedText
         mutableStateOf(
             TextFieldValue(
-                text = initialText,
-                selection = TextRange(0, initialText.length),
+                text = text,
+                selection = TextRange(0, text.length),
             ),
         )
     }
@@ -212,7 +217,7 @@ fun BottomOmniboxSheet(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = p.coerceIn(0f, 1f) }
-            .background(Color.Black.copy(alpha = 0.44f))
+            .background(Color.Black.copy(alpha = if (palette.isDark) 0.44f else 0.20f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

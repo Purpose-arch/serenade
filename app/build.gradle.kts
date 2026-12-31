@@ -13,8 +13,8 @@ android {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
         targetSdk = 35
-        versionCode = 58
-        versionName = "0.1.0-beta.58"
+        versionCode = 59
+        versionName = "0.1.0-beta.59"
 
         ndk {
             abiFilters += "arm64-v8a"

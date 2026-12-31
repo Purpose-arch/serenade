@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,8 +57,8 @@ import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
 
-private val ImageSheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-private val ActionTileShape = RoundedCornerShape(18.dp)
+private val ImageSheetShape = RoundedCornerShape(26.dp)
+private val ActionTileShape = RoundedCornerShape(16.dp)
 
 /**
  * Minimal Liquid Glass bottom sheet triggered on image long-press:
@@ -77,6 +78,10 @@ fun ImageContextMenu(
     var retainedUrl by remember { mutableStateOf(imageUrl) }
     var isRendered by remember { mutableStateOf(imageUrl != null) }
     val view = LocalView.current
+    val density = LocalDensity.current
+    val extraOffsetPx = with(density) { 24.dp.toPx() }
+    val minDismissThresholdPx = with(density) { 56.dp.toPx() }
+    val staggerOffsetPx = with(density) { 14.dp.toPx() }
     val scope = rememberCoroutineScope()
     var sheetHeightPx by remember { mutableFloatStateOf(1f) }
     val progress = remember { Animatable(0f) }
@@ -129,7 +134,7 @@ fun ImageContextMenu(
                     val dragFactor = (1f - (dragOffsetY.value / sheetHeightPx.coerceAtLeast(1f))).coerceIn(0f, 1f)
                     alpha = (progress.value * dragFactor).coerceIn(0f, 1f)
                 }
-                .background(Color.Black.copy(alpha = 0.42f))
+                .background(Color.Black.copy(alpha = if (palette.isDark) 0.38f else 0.18f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -141,8 +146,10 @@ fun ImageContextMenu(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height.toFloat() }
-                                .graphicsLayer {
+                .graphicsLayer {
                     if (reducedMotion) {
                         alpha = progress.value.coerceIn(0f, 1f)
                         translationY = dragOffsetY.value
@@ -151,16 +158,16 @@ fun ImageContextMenu(
                         val s = 0.94f + 0.06f * pv
                         scaleX = s
                         scaleY = s
-                        translationY = sheetHeightPx * (1f - pv) + dragOffsetY.value
+                        translationY = (sheetHeightPx + extraOffsetPx) * (1f - pv) + dragOffsetY.value
                     }
                 }
-                .pointerInput(sheetHeightPx) {
+                .pointerInput(sheetHeightPx, minDismissThresholdPx) {
                     detectVerticalDragGestures(
                         onDragCancel = {
                             scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
                         },
                         onDragEnd = {
-                            val threshold = (sheetHeightPx * 0.28f).coerceAtLeast(72f)
+                            val threshold = (sheetHeightPx * 0.28f).coerceAtLeast(minDismissThresholdPx)
                             if (dragOffsetY.value > threshold) {
                                 view.performSereneSegmentTick()
                                 onDismiss()
@@ -180,8 +187,8 @@ fun ImageContextMenu(
                     shape = ImageSheetShape,
                     fillColor = sheetFill,
                     rimTop = palette.rimTop,
-                    rimBottom = Color.Transparent,
-                    rimWidth = 0.8.dp,
+                    rimBottom = palette.rimBottom,
+                    rimWidth = 0.65.dp,
                     specularTopAlpha = 0.08f,
                 )
                 .clickable(
@@ -189,7 +196,6 @@ fun ImageContextMenu(
                     indication = null,
                     onClick = {},
                 )
-                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -235,7 +241,7 @@ fun ImageContextMenu(
                     modifier = Modifier.weight(1f).graphicsLayer {
                         val r = shareReveal.value
                         alpha = r.coerceIn(0f, 1f)
-                        if (!reducedMotion) { translationY = (1f - r) * 14f; val s = 0.92f + 0.08f * r; scaleX = s; scaleY = s }
+                        if (!reducedMotion) { translationY = (1f - r) * staggerOffsetPx; val s = 0.92f + 0.08f * r; scaleX = s; scaleY = s }
                     },
                     onClick = {
                         onShare(activeUrl)
@@ -251,7 +257,7 @@ fun ImageContextMenu(
                     modifier = Modifier.weight(1f).graphicsLayer {
                         val r = copyReveal.value
                         alpha = r.coerceIn(0f, 1f)
-                        if (!reducedMotion) { translationY = (1f - r) * 14f; val s = 0.92f + 0.08f * r; scaleX = s; scaleY = s }
+                        if (!reducedMotion) { translationY = (1f - r) * staggerOffsetPx; val s = 0.92f + 0.08f * r; scaleX = s; scaleY = s }
                     },
                     onClick = {
                         onCopy(activeUrl)
@@ -267,7 +273,7 @@ fun ImageContextMenu(
                     modifier = Modifier.weight(1f).graphicsLayer {
                         val r = dlReveal.value
                         alpha = r.coerceIn(0f, 1f)
-                        if (!reducedMotion) { translationY = (1f - r) * 14f; val s = 0.92f + 0.08f * r; scaleX = s; scaleY = s }
+                        if (!reducedMotion) { translationY = (1f - r) * staggerOffsetPx; val s = 0.92f + 0.08f * r; scaleX = s; scaleY = s }
                     },
                     onClick = {
                         onDownload(activeUrl)
