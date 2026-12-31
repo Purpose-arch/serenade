@@ -329,9 +329,8 @@ fun BrowserScreen(
         val wv = viewModel.webViewPool.getExisting(activeTab.id) ?: return@LaunchedEffect
         val isBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
         val edge = if (isBottom) "bottom" else "top"
-        val barH = if (isBottom) 0 else 56
         wv.evaluateJavascript(
-            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance($barH,$isBarDissolved);return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
+            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance(0,$isBarDissolved);return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
         ) { raw ->
             val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
             if (cleaned.startsWith("#") && cleaned.length == 7) {
@@ -421,9 +420,14 @@ fun BrowserScreen(
                 )
             }
 
-            // Keep the WebView at a single fixed viewport height (zero per-frame relayout, zero
-            // Chromium compositor lag, zero dark strip or +21px jump at the bottom edge) while the
-            // AdaptiveAddressBar morphs smoothly as a floating overlay above the page.
+            // Reserve exact native top clearance (44dp capsule + 6dp*2 padding = 56dp) when the top
+            // address bar is expanded, switching discretely to 0dp when dissolved (single layout
+            // pass, no per-frame animateDpAsState relayout lag like beta.63, no JS DOM hacks).
+            val topBarInset = if (!state.isInPipMode && !isBarBottom && !isBarDissolved) {
+                dev.purpose.serenade.design.theme.SereneTokens.AddressCapsuleHeight + 12.dp
+            } else {
+                0.dp
+            }
             val webViewContent: @Composable (Modifier) -> Unit = { layerMod ->
                 Box(
                     modifier = layerMod
@@ -436,6 +440,7 @@ fun BrowserScreen(
                             } else {
                                 Modifier
                                     .statusBarsPadding()
+                                    .padding(top = topBarInset)
                                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                             },
                         )
