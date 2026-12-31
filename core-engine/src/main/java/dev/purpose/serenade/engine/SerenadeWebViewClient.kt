@@ -63,7 +63,8 @@ class SerenadeWebViewClient(
         val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
         val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
         val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
-        buildString(shield.length + color.length + spa.length + blob.length + pip.length + 32) {
+        val topClearance = EngineBootstrap.loadJsAsset(context, "top_bar_clearance.js")
+        buildString(shield.length + color.length + spa.length + blob.length + pip.length + topClearance.length + 40) {
             if (shield.isNotBlank()) {
                 append(shield)
                 append('\n')
@@ -82,6 +83,10 @@ class SerenadeWebViewClient(
             }
             if (pip.isNotBlank()) {
                 append(pip)
+                append('\n')
+            }
+            if (topClearance.isNotBlank()) {
+                append(topClearance)
                 append('\n')
             }
         }

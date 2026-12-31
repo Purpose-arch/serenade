@@ -39,6 +39,7 @@ object EngineBootstrap {
         loadJsAsset(appContext, "fullscreen_popup_guard.js")
         loadJsAsset(appContext, "background_playback.js")
         loadJsAsset(appContext, "floating_anchor.js")
+        loadJsAsset(appContext, "top_bar_clearance.js")
 
         val startupSupported = runCatching {
             WebViewFeature.isStartupFeatureSupported(

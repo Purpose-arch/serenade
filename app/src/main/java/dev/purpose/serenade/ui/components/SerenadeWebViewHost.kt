@@ -521,10 +521,11 @@ private fun installCoreDocumentStartScripts(
     val findScan = EngineBootstrap.loadJsAsset(context, "find_scan.js")
     val bgPlayback = EngineBootstrap.loadJsAsset(context, "background_playback.js")
     val floatingAnchor = EngineBootstrap.loadJsAsset(context, "floating_anchor.js")
+    val topClearance = EngineBootstrap.loadJsAsset(context, "top_bar_clearance.js")
     val combined = buildString(
         shield.length + color.length + spa.length + blob.length + pip.length +
             fsGuard.length + unpicker.length + findScan.length +
-            bgPlayback.length + floatingAnchor.length + 80,
+            bgPlayback.length + floatingAnchor.length + topClearance.length + 96,
     ) {
         if (shield.isNotBlank()) { append(shield); append('\n') }
         if (color.isNotBlank()) { append(color); append('\n') }
@@ -536,6 +537,7 @@ private fun installCoreDocumentStartScripts(
         if (findScan.isNotBlank()) { append(findScan); append('\n') }
         if (bgPlayback.isNotBlank()) { append(bgPlayback); append('\n') }
         if (floatingAnchor.isNotBlank()) { append(floatingAnchor); append('\n') }
+        if (topClearance.isNotBlank()) { append(topClearance); append('\n') }
     }
     if (combined.isBlank()) return false
     return runCatching {

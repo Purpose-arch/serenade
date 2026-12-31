@@ -324,6 +324,18 @@ fun BrowserScreen(
         }
     }
 
+    LaunchedEffect(isBarDissolved, activeTab.id, activeTab.isNewTab, settings.addressBarPosition) {
+        if (activeTab.isNewTab) return@LaunchedEffect
+        val wv = viewModel.webViewPool.getExisting(activeTab.id) ?: return@LaunchedEffect
+        val isBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
+        val edge = if (isBottom) "bottom" else "top"
+        val barH = if (isBottom) 0 else 56
+        wv.evaluateJavascript(
+            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance($barH,$isBarDissolved);})()",
+            null,
+        )
+    }
+
     // Apply theme-linked site darkening only when theme or active tab changes (avoids recomposition churn).
     LaunchedEffect(darkeningActive, activeTab.id, activeTab.isNewTab) {
         if (activeTab.isNewTab) return@LaunchedEffect

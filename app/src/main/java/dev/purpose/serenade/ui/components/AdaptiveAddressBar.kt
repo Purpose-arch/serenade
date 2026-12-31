@@ -26,6 +26,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -217,8 +218,6 @@ fun AdaptiveAddressBar(
     // the pill glides upward purely via subpixel graphicsLayer translationY.
     val capsuleHeight = androidx.compose.ui.unit.lerp(SereneTokens.AddressCapsuleHeight, 28.dp, dissolveProgress)
     val capsulePadH = androidx.compose.ui.unit.lerp(16.dp, 14.dp, dissolveProgress)
-    val topScrimAlpha = (1f - 0.66f * dissolveProgress).coerceIn(0f, 1f)
-    val bottomScrimAlpha = chromeAlpha
     val islandFill = if (barColors.lightStatusBarIcons) {
         Color.White.copy(alpha = 0.86f)
     } else {
@@ -239,27 +238,38 @@ fun AdaptiveAddressBar(
     val effectiveRimBottom = androidx.compose.ui.graphics.lerp(barColors.capsuleRimBottom, islandRimBottom, dissolveProgress)
     var islandContentWidthPx by remember { mutableIntStateOf(0) }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        animatedBg.copy(alpha = topScrimAlpha),
-                        animatedBg.copy(alpha = bottomScrimAlpha),
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (position == AddressBarPosition.TOP) {
+            // Solid dominant color behind the system status bar so scrolled page content
+            // never bleeds behind system icons (clock, signal, battery).
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(animatedBg)
+                    .statusBarsPadding(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to animatedBg,
+                        0.32f to animatedBg.copy(alpha = (1f - 0.38f * dissolveProgress).coerceIn(0f, 1f)),
+                        0.68f to animatedBg.copy(alpha = (1f - 0.78f * dissolveProgress).coerceIn(0f, 1f)),
+                        1.00f to animatedBg.copy(alpha = chromeAlpha),
                     ),
-                ),
-            )
-            .then(
-                if (position == AddressBarPosition.TOP) {
-                    Modifier.statusBarsPadding()
-                } else {
-                    Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                },
-            )
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
+                )
+                .then(
+                    if (position == AddressBarPosition.BOTTOM) {
+                        Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.CenterStart,
@@ -711,5 +721,6 @@ fun AdaptiveAddressBar(
                 }
             }
         }
+    }
     }
 }
