@@ -209,9 +209,9 @@ fun AdaptiveAddressBar(
     val topScrimAlpha = (1f - 0.66f * dissolveProgress).coerceIn(0f, 1f)
     val bottomScrimAlpha = chromeAlpha
     val islandFill = if (barColors.lightStatusBarIcons) {
-        Color.White.copy(alpha = 0.72f)
+        Color.White.copy(alpha = 0.86f)
     } else {
-        Color(0xFF14161A).copy(alpha = 0.68f)
+        Color(0xFF14161A).copy(alpha = 0.82f)
     }
     val islandRimTop = if (barColors.lightStatusBarIcons) {
         Color.Black.copy(alpha = 0.14f)
@@ -542,9 +542,6 @@ fun AdaptiveAddressBar(
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
-                    modifier = Modifier.onSizeChanged { size ->
-                        if (size.width > 0) islandContentWidthPx = size.width
-                    },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
@@ -589,6 +586,9 @@ fun AdaptiveAddressBar(
                     val displayText = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase()
                     AnimatedContent(
                         targetState = displayText,
+                        modifier = Modifier.onSizeChanged { size ->
+                            if (size.width > 0) islandContentWidthPx = size.width
+                        },
                         transitionSpec = {
                             when (motionMode) {
                                 SereneMotionMode.OFF -> fadeIn(snap()) togetherWith fadeOut(snap())

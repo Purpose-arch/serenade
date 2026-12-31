@@ -19,13 +19,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -407,16 +405,16 @@ fun BrowserScreen(
                 )
             }
 
-            // In TOP mode overlay the bar so the page scrolls right behind the floating glass island.
-            val topStatusPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val topBarGap by androidx.compose.animation.core.animateDpAsState(
+            // Keep the WebView at a fixed layout height and glide only via GPU translationY
+            // so Chromium never relayouts per frame or feeds back into onScrollChangeListener.
+            val topBarOffset by androidx.compose.animation.core.animateDpAsState(
                 targetValue = if (!state.isInPipMode && !isBarBottom && !isBarDissolved) {
-                    topStatusPad + dev.purpose.serenade.design.theme.SereneTokens.AddressBarHeight
+                    dev.purpose.serenade.design.theme.SereneTokens.AddressBarHeight
                 } else {
                     0.dp
                 },
                 animationSpec = SereneMotion.modeAwareFade(motionMode, fullDurationMs = 280),
-                label = "topBarWebViewGap",
+                label = "topBarWebViewOffset",
             )
             val webViewContent: @Composable (Modifier) -> Unit = { layerMod ->
                 Box(
@@ -428,13 +426,17 @@ fun BrowserScreen(
                             } else if (isBarBottom) {
                                 Modifier.statusBarsPadding()
                             } else {
-                                // Restore IME inset dropped in a9b8823 so focused inputs lift above the keyboard.
                                 Modifier
-                                    .padding(top = topBarGap)
+                                    .statusBarsPadding()
                                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                             },
                         )
-                        .clipToBounds(),
+                        .clipToBounds()
+                        .graphicsLayer {
+                            if (!state.isInPipMode && !isBarBottom) {
+                                translationY = topBarOffset.toPx()
+                            }
+                        },
                 ) {
                     val previewTab by remember(nextTab, prevTab, outgoingTab) {
                         androidx.compose.runtime.derivedStateOf {

@@ -92,10 +92,10 @@ fun SerenadeWebViewHost(
     val effectivePull = if (isPullReloading) 0.82f else pullFraction
     val smoothPull by animateFloatAsState(
         targetValue = effectivePull,
-        animationSpec = if (pullFraction > 0.01f && !isPullReloading) {
-            SereneMotion.TouchSpring
-        } else {
-            SereneMotion.SettleSpring
+        animationSpec = when {
+            motionMode == SereneMotionMode.OFF -> androidx.compose.animation.core.snap()
+            pullFraction > 0.01f && !isPullReloading -> SereneMotion.TouchSpring
+            else -> SereneMotion.SettleSpring
         },
         label = "pullToReload",
     )
@@ -350,17 +350,35 @@ fun SerenadeWebViewHost(
 
                     var lastScrollY = wv.scrollY
                     var barHidden = false
+                    var accumDy = 0
+                    var lastToggleMs = 0L
                     wv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
                         val dy = scrollY - lastScrollY
                         lastScrollY = scrollY
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (scrollY <= 32) {
+                            accumDy = 0
+                            if (barHidden) {
+                                barHidden = false
+                                lastToggleMs = now
+                                onScrollDirectionChanged(false)
+                            }
+                            return@setOnScrollChangeListener
+                        }
+                        if ((dy > 0 && accumDy < 0) || (dy < 0 && accumDy > 0)) {
+                            accumDy = 0
+                        }
+                        accumDy += dy
+                        if (now - lastToggleMs < 180L) return@setOnScrollChangeListener
                         val nextHidden = when {
-                            scrollY <= 32 -> false
-                            dy > 14 && scrollY > 56 -> true
-                            dy < -10 -> false
+                            accumDy > 28 && scrollY > 64 -> true
+                            accumDy < -24 -> false
                             else -> barHidden
                         }
                         if (nextHidden != barHidden) {
                             barHidden = nextHidden
+                            accumDy = 0
+                            lastToggleMs = now
                             onScrollDirectionChanged(nextHidden)
                         }
                     }
