@@ -261,14 +261,7 @@ fun AdaptiveAddressBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        0.00f to animatedBg,
-                        0.32f to animatedBg.copy(alpha = (1f - 0.38f * dissolveProgress).coerceIn(0f, 1f)),
-                        0.68f to animatedBg.copy(alpha = (1f - 0.78f * dissolveProgress).coerceIn(0f, 1f)),
-                        1.00f to animatedBg.copy(alpha = chromeAlpha),
-                    ),
-                )
+                .background(animatedBg.copy(alpha = chromeAlpha))
                 .then(
                     if (position == AddressBarPosition.BOTTOM) {
                         Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))

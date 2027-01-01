@@ -26,6 +26,7 @@ class SerenadeWebViewClient(
     private val adblockManager: AdblockManager,
     private val isHttpsOnlyEnabled: () -> Boolean,
     private val isBarAtBottom: () -> Boolean = { false },
+    private val isBarDissolved: () -> Boolean = { false },
     private val isDarkeningEnabled: () -> Boolean = { false },
     private val getUserRulesForHost: (host: String) -> List<String> = { emptyList() },
     private val isSiteRelaxed: (host: String) -> Boolean = { false },
@@ -353,6 +354,13 @@ class SerenadeWebViewClient(
                 view.evaluateJavascript(combinedCoreJs, null)
             }
         }
+        val edge = if (isBarAtBottom()) "bottom" else "top"
+        val barH = if (isBarAtBottom()) 0 else 56
+        val dissolved = !isBarAtBottom() && isBarDissolved()
+        view.evaluateJavascript(
+            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance($barH,$dissolved);})()",
+            null,
+        )
         val host = SearchResolver.extractHost(url).orEmpty()
         val relaxed = host.isNotEmpty() && isSiteRelaxed(host)
         val userRules = if (host.isNotEmpty() && !relaxed) getUserRulesForHost(host) else emptyList()

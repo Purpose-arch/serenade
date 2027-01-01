@@ -265,6 +265,7 @@ fun SerenadeWebViewHost(
                             isBarAtBottom = {
                                 viewModel.settings.value.addressBarPosition == AddressBarPosition.BOTTOM
                             },
+                            isBarDissolved = { currentBarDissolved },
                             isDarkeningEnabled = {
                                 viewModel.uiState.value.tabs
                                     .firstOrNull { it.id == activeTab.id }

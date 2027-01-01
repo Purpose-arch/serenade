@@ -329,8 +329,9 @@ fun BrowserScreen(
         val wv = viewModel.webViewPool.getExisting(activeTab.id) ?: return@LaunchedEffect
         val isBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
         val edge = if (isBottom) "bottom" else "top"
+        val barH = if (isBottom) 0 else 56
         wv.evaluateJavascript(
-            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance(0,$isBarDissolved);return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
+            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance($barH,$isBarDissolved);return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
         ) { raw ->
             val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
             if (cleaned.startsWith("#") && cleaned.length == 7) {
@@ -420,14 +421,11 @@ fun BrowserScreen(
                 )
             }
 
-            // Keep native top clearance constant when the address bar is at the top so the WebView
-            // height never changes by ±56dp during bar↔pill transitions (prevents 100vh / fixed-bottom
-            // layout thrashing and flickering on sites like old.yummyani.me).
-            val topBarInset = if (!state.isInPipMode && !isBarBottom) {
-                dev.purpose.serenade.design.theme.SereneTokens.AddressCapsuleHeight + 12.dp
-            } else {
-                0.dp
-            }
+            // Keep WebView height constant below the status bar so bar↔pill transitions never
+            // resize the WebView by ±56dp (prevents 100vh / fixed-bottom layout thrashing and
+            // flickering). AdaptiveAddressBar floats above the page and fades its background
+            // completely to transparent when collapsed into a pill, revealing the website cleanly.
+            val topBarInset = 0.dp
             val webViewContent: @Composable (Modifier) -> Unit = { layerMod ->
                 Box(
                     modifier = layerMod

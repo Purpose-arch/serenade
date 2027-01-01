@@ -82,29 +82,30 @@
       sampleYs = null;
       if (scrollY <= 8) {
         // If top_bar_clearance.js shifted a fixed top bar down, sample THAT bar directly
-        // instead of the empty body padding strip behind the browser bar.
-        var shiftedBars = document.querySelectorAll('[data-serenade-top-shift]');
-        for (var si = 0; si < shiftedBars.length; si++) {
-          var sb = shiftedBars[si];
-          var sv = parseFloat(sb.getAttribute('data-serenade-top-shift') || '0');
-          if (!(sv > 0)) continue;
-          var sr = sb.getBoundingClientRect();
-          if (sr.width >= w * 0.55 && sr.height >= 24 && sr.bottom > 0 && sr.top < h) {
-            sampleYs = [
-              Math.floor(Math.max(0, Math.min(h - 1, sr.top + Math.min(8, sr.height * 0.25)))),
-              Math.floor(Math.max(0, Math.min(h - 1, sr.top + sr.height * 0.5))),
-              Math.floor(Math.max(0, Math.min(h - 1, sr.bottom - Math.min(8, sr.height * 0.25)))),
-            ];
-            break;
+        // instead of the empty top padding strip behind the browser bar.
+        var docEl = document.documentElement;
+        var fixedShift = docEl ? parseFloat(docEl.style.getPropertyValue('--serenade-fixed-shift') || '0') : 0;
+        if (fixedShift > 0) {
+          var shiftedBars = document.querySelectorAll('[data-serenade-fixed-top="1"]');
+          for (var si = 0; si < shiftedBars.length; si++) {
+            var sr = shiftedBars[si].getBoundingClientRect();
+            if (sr.width >= w * 0.55 && sr.height >= 24 && sr.bottom > 0 && sr.top < h) {
+              sampleYs = [
+                Math.floor(Math.max(0, Math.min(h - 1, sr.top + Math.min(8, sr.height * 0.25)))),
+                Math.floor(Math.max(0, Math.min(h - 1, sr.top + sr.height * 0.5))),
+                Math.floor(Math.max(0, Math.min(h - 1, sr.bottom - Math.min(8, sr.height * 0.25)))),
+              ];
+              break;
+            }
           }
         }
-        if (!sampleYs && document.body) {
-          var bodyPad = parseFloat(document.body.getAttribute('data-serenade-body-pad') || '0');
-          if (bodyPad > 0) {
+        if (!sampleYs && docEl && docEl.getAttribute('data-serenade-top-pad') === '1') {
+          var flowPad = parseFloat(docEl.style.getPropertyValue('--serenade-flow-pad') || '0');
+          if (flowPad > 0) {
             sampleYs = [
-              Math.floor(Math.min(h - 1, bodyPad + 8)),
-              Math.floor(Math.min(h - 1, bodyPad + 18)),
-              Math.floor(Math.min(h - 1, bodyPad + 28)),
+              Math.floor(Math.min(h - 1, flowPad + 8)),
+              Math.floor(Math.min(h - 1, flowPad + 18)),
+              Math.floor(Math.min(h - 1, flowPad + 28)),
             ];
           }
         }
