@@ -449,12 +449,16 @@ fun SerenadeWebViewHost(
                         addView(wv)
                     }
                 },
-                onRelease = {
+                onRelease = { releasedContainer ->
                     pullFraction = 0f
-                    viewModel.webViewPool.detachFromActivity(
-                        tabId = activeTab.id,
-                        keepAliveForMedia = activeTab.isAudioPlaying,
-                    )
+                    // Guard against a stale onRelease pausing a pooled WebView that was already
+                    // re-attached to a newer container in the same frame.
+                    if (releasedContainer.childCount > 0) {
+                        viewModel.webViewPool.detachFromActivity(
+                            tabId = activeTab.id,
+                            keepAliveForMedia = activeTab.isAudioPlaying,
+                        )
+                    }
                 },
             )
         }

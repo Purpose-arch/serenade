@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +44,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import kotlin.math.abs
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -562,18 +564,32 @@ fun BrowserScreen(
                 }
             }
 
-            if (isBarBottom) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    webViewContent(Modifier.weight(1f))
-                    if (!state.isInPipMode) addressBarContent()
-                }
+            // Single unified Box keeps webViewContent in the exact same Compose slot when
+            // toggling TOP ↔ BOTTOM so AndroidView is never disposed/re-attached (fixes the
+            // permanent gray WebView surface bug on bar position change).
+            var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+            val bottomBarInsetDp = if (isBarBottom && !state.isInPipMode) {
+                with(density) { bottomBarHeightPx.toDp() }
             } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    webViewContent(Modifier.fillMaxSize())
-                    if (!state.isInPipMode) {
-                        Box(modifier = Modifier.align(Alignment.TopCenter)) {
-                            addressBarContent()
-                        }
+                0.dp
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                webViewContent(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = bottomBarInsetDp),
+                )
+                if (!state.isInPipMode) {
+                    Box(
+                        modifier = Modifier
+                            .align(if (isBarBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                            .onSizeChanged { size ->
+                                if (isBarBottom && size.height > 0) {
+                                    bottomBarHeightPx = size.height
+                                }
+                            },
+                    ) {
+                        addressBarContent()
                     }
                 }
             }

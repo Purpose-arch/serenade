@@ -46,10 +46,32 @@
       var body = document.body;
       var docOy = docEl ? getComputedStyle(docEl).overflowY : '';
       var bodyOy = body ? getComputedStyle(body).overflowY : '';
-      return docOy === 'hidden' || docOy === 'clip' || bodyOy === 'hidden' || bodyOy === 'clip';
-    } catch (_) {
-      return false;
-    }
+      if (docOy === 'hidden' || docOy === 'clip' || bodyOy === 'hidden' || bodyOy === 'clip') {
+        return true;
+      }
+      var vw = window.innerWidth || (docEl ? docEl.clientWidth : 0);
+      var vh = window.innerHeight || (docEl ? docEl.clientHeight : 0);
+      if (vw >= 100 && vh >= 100 && body && typeof document.elementFromPoint === 'function') {
+        var bY = Math.max(0, vh - 12);
+        var bXs = [vw * 0.25, vw * 0.5, vw * 0.75];
+        for (var i = 0; i < bXs.length; i++) {
+          var node = document.elementFromPoint(bXs[i], bY);
+          var depth = 0;
+          while (node && node !== body && node !== docEl && depth < 10) {
+            var ncs = getComputedStyle(node);
+            if (ncs.position === 'fixed') {
+              var nr = node.getBoundingClientRect();
+              if (nr.width >= vw * 0.5 && nr.height >= 36 && nr.height <= vh * 0.35 && nr.bottom >= vh - 8) {
+                return true;
+              }
+            }
+            node = node.parentElement;
+            depth++;
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
   }
 
   function clearAll() {
@@ -92,7 +114,7 @@
       if (el.parentElement && el.parentElement.closest('[' + FIXED_ATTR + ']')) continue;
       var cs = getComputedStyle(el);
       if (cs.position !== 'fixed') continue;
-      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' || cs.pointerEvents === 'none') continue;
       var r = el.getBoundingClientRect();
       if (r.top < -2 || r.top > 6) continue;
       if (r.width < minBarW) continue;
