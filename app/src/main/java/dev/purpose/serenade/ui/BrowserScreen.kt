@@ -420,10 +420,10 @@ fun BrowserScreen(
                 )
             }
 
-            // Reserve exact native top clearance (44dp capsule + 6dp*2 padding = 56dp) when the top
-            // address bar is expanded, switching discretely to 0dp when dissolved (single layout
-            // pass, no per-frame animateDpAsState relayout lag like beta.63, no JS DOM hacks).
-            val topBarInset = if (!state.isInPipMode && !isBarBottom && !isBarDissolved) {
+            // Keep native top clearance constant when the address bar is at the top so the WebView
+            // height never changes by ±56dp during bar↔pill transitions (prevents 100vh / fixed-bottom
+            // layout thrashing and flickering on sites like old.yummyani.me).
+            val topBarInset = if (!state.isInPipMode && !isBarBottom) {
                 dev.purpose.serenade.design.theme.SereneTokens.AddressCapsuleHeight + 12.dp
             } else {
                 0.dp

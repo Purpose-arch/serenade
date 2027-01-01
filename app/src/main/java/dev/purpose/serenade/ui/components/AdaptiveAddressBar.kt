@@ -213,27 +213,36 @@ fun AdaptiveAddressBar(
         label = "barDissolve",
     )
     val chromeAlpha = (1f - dissolveProgress).coerceIn(0f, 1f)
-    val lockProgress = (1f - dissolveProgress * 2.0f).coerceIn(0f, 1f)
+    val lockWidthProgress = (1f - dissolveProgress * 2.0f).coerceIn(0f, 1f)
+    // Fade lock icon out before width collapses so it never squishes into a gray dot.
+    val lockAlpha = (1f - dissolveProgress * 3.4f).coerceIn(0f, 1f)
     // Fixed outer vertical padding prevents per-frame layout-height/padding rounding jumps;
     // the pill glides upward purely via subpixel graphicsLayer translationY.
     val capsuleHeight = androidx.compose.ui.unit.lerp(SereneTokens.AddressCapsuleHeight, 28.dp, dissolveProgress)
     val capsulePadH = androidx.compose.ui.unit.lerp(16.dp, 14.dp, dissolveProgress)
+    // Pre-composite the expanded translucent tint over animatedBg so lerping to islandFill
+    // never mixes straight white@0.09 with dark@0.82 into a bright milky-gray flash mid-morph.
+    val expandedCapsuleBase = androidx.compose.ui.graphics.lerp(
+        animatedBg,
+        if (barColors.lightStatusBarIcons) Color.Black else Color.White,
+        if (barColors.lightStatusBarIcons) 0.065f else 0.09f,
+    )
     val islandFill = if (barColors.lightStatusBarIcons) {
-        Color.White.copy(alpha = 0.86f)
+        Color.White.copy(alpha = 0.88f)
     } else {
-        Color(0xFF14161A).copy(alpha = 0.82f)
+        Color(0xFF14161A).copy(alpha = 0.86f)
     }
     val islandRimTop = if (barColors.lightStatusBarIcons) {
         Color.Black.copy(alpha = 0.14f)
     } else {
-        Color.White.copy(alpha = 0.24f)
+        Color.White.copy(alpha = 0.22f)
     }
     val islandRimBottom = if (barColors.lightStatusBarIcons) {
         Color.Black.copy(alpha = 0.06f)
     } else {
         Color.White.copy(alpha = 0.08f)
     }
-    val effectiveCapsuleFill = androidx.compose.ui.graphics.lerp(barColors.capsuleFill, islandFill, dissolveProgress)
+    val effectiveCapsuleFill = androidx.compose.ui.graphics.lerp(expandedCapsuleBase, islandFill, dissolveProgress)
     val effectiveRimTop = androidx.compose.ui.graphics.lerp(barColors.capsuleRimTop, islandRimTop, dissolveProgress)
     val effectiveRimBottom = androidx.compose.ui.graphics.lerp(barColors.capsuleRimBottom, islandRimBottom, dissolveProgress)
     var islandContentWidthPx by remember { mutableIntStateOf(0) }
@@ -338,7 +347,7 @@ fun AdaptiveAddressBar(
                         rimTop = effectiveRimTop,
                         rimBottom = effectiveRimBottom,
                         rimWidth = 0.7.dp,
-                        specularTopAlpha = 0.08f + 0.04f * dissolveProgress,
+                        specularTopAlpha = 0.08f + 0.015f * dissolveProgress,
                     )
                     .pointerInput(Unit) {
                         var activeGlowJob: kotlinx.coroutines.Job? = null
@@ -584,17 +593,17 @@ fun AdaptiveAddressBar(
                     } else {
                         Box(
                             modifier = Modifier
-                                .width(23.dp * lockProgress)
+                                .width(23.dp * lockWidthProgress)
                                 .height(25.dp)
                                 .clipToBounds()
                                 .graphicsLayer {
-                                    alpha = lockProgress
-                                    val s = 0.72f + 0.28f * lockProgress
+                                    alpha = lockAlpha
+                                    val s = 0.86f + 0.14f * lockAlpha
                                     scaleX = s
                                     scaleY = s
                                 }
                                 .clickable(
-                                    enabled = lockProgress > 0.15f,
+                                    enabled = lockAlpha > 0.15f,
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     onClick = {
@@ -611,7 +620,7 @@ fun AdaptiveAddressBar(
                             )
                         }
                     }
-                    Spacer(Modifier.width(if (isNewTab) 8.dp else (6.dp * lockProgress)))
+                    Spacer(Modifier.width(if (isNewTab) 8.dp else (6.dp * lockWidthProgress)))
                     val displayText = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase()
                     AnimatedContent(
                         targetState = displayText,
@@ -659,22 +668,20 @@ fun AdaptiveAddressBar(
                 }
             }
 
-            // `⋯` button: area-preserving Liquid Glass peel RIGHT off the screen edge
-            val menuExitT = (dissolveProgress / 0.88f).coerceIn(0f, 1f)
-            val menuEase = menuExitT * menuExitT * (3f - 2f * menuExitT)
-            val menuFade = (1f - ((dissolveProgress - 0.18f) / 0.72f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
-            val menuIconAlpha = (1f - dissolveProgress * 2.1f).coerceIn(0f, 1f)
+            // `⋯` button: dissolve and scale down gently in place so it never clips off the right edge
+            val menuFade = (1f - dissolveProgress * 2.4f).coerceIn(0f, 1f)
+            val menuEase = menuFade * menuFade * (3f - 2f * menuFade)
+            val menuIconAlpha = (1f - dissolveProgress * 2.8f).coerceIn(0f, 1f)
             if (menuFade > 0.01f) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .size(SereneTokens.MenuCircleSize)
                         .graphicsLayer {
-                            val stretch = kotlin.math.sin(menuExitT * Math.PI.toFloat()) * 0.16f
                             alpha = menuFade
-                            scaleX = 1f - 0.22f * menuEase + stretch
-                            scaleY = 1f - 0.34f * menuEase - stretch * 0.35f
-                            translationX = (SereneTokens.MenuCircleSize + 24.dp).toPx() * menuEase
+                            val s = 0.78f + 0.22f * menuEase
+                            scaleX = s
+                            scaleY = s
                         }
                         .onGloballyPositioned { coords ->
                             onMenuAnchorPositioned(coords.boundsInRoot())

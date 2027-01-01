@@ -396,13 +396,6 @@ fun SerenadeWebViewHost(
                         if (nextHidden != barHidden) {
                             accumDy = 0
                             lastToggleMs = now
-                            // Compensate WebView scrollY by the exact discrete topBarInset delta so
-                            // visible page content stays anchored instead of jumping/flickering ±56dp.
-                            if (viewModel.settings.value.addressBarPosition == AddressBarPosition.TOP) {
-                                val scrollDelta = if (nextHidden) -topBarInsetPx else topBarInsetPx
-                                wv.scrollBy(0, scrollDelta)
-                                lastScrollY = wv.scrollY
-                            }
                             currentOnScrollDirectionChanged(nextHidden)
                         }
                     }
