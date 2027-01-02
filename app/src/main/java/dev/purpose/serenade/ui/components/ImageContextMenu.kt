@@ -87,7 +87,17 @@ fun ImageContextMenu(
     val progress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
 
-    BackHandler(enabled = imageUrl != null) { onDismiss() }
+    androidx.activity.compose.PredictiveBackHandler(enabled = imageUrl != null) { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
+                dragOffsetY.snapTo(p * (sheetHeightPx * 0.35f).coerceAtLeast(48f))
+            }
+            onDismiss()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
+        }
+    }
 
     LaunchedEffect(imageUrl, motionMode) {
         if (imageUrl != null) {

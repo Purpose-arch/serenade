@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     BrowserScreen(
                         viewModel = viewModel,
+                        predictiveBack = predictiveBack,
                         onShowCustomView = ::showFullscreenVideo,
                         onHideCustomView = ::hideFullscreenVideo,
                         onRequestFileChooser = { callback, _ ->

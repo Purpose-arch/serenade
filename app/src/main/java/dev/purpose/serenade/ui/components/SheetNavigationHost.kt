@@ -56,13 +56,18 @@ fun SheetNavigationHost(
     val density = LocalDensity.current
     val currentMotionMode = rememberMotionMode()
     val motionMode = if (reducedMotion) SereneMotionMode.REDUCED else currentMotionMode
+    val swipedOutOverlay = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<ActiveOverlay?>(null) }
 
     AnimatedContent(
         targetState = sheetOverlay,
         transitionSpec = {
             val isPush = (initialState == null && targetState != null) ||
                 (initialState == ActiveOverlay.SETTINGS && targetState == ActiveOverlay.FLAGS)
-            val spec = if (motionMode != SereneMotionMode.FULL) {
+            val alreadySwipedOut = initialState != null && swipedOutOverlay.value == initialState
+            val spec = if (alreadySwipedOut) {
+                swipedOutOverlay.value = null
+                fadeIn(SereneMotion.modeAwareFade(motionMode, 120)) togetherWith fadeOut(androidx.compose.animation.core.snap())
+            } else if (motionMode != SereneMotionMode.FULL) {
                 fadeIn(SereneMotion.modeAwareFade(motionMode)) togetherWith
                     fadeOut(SereneMotion.modeAwareFade(motionMode))
             } else if (isPush) {
@@ -105,6 +110,38 @@ fun SheetNavigationHost(
         val dragX = remember(overlay) { Animatable(0f) }
         val velocityTracker = remember(overlay) { VelocityTracker() }
 
+        androidx.activity.compose.PredictiveBackHandler(enabled = true) { progressFlow ->
+            try {
+                progressFlow.collect { event ->
+                    val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
+                    val offset = p * screenWidthPx
+                    dragX.snapTo(offset)
+                    if (overlay != ActiveOverlay.FLAGS) {
+                        parallaxAnim.snapTo((1f - p).coerceIn(0f, 1f))
+                    }
+                }
+                swipedOutOverlay.value = overlay
+                dragX.animateRetargetable(
+                    targetValue = screenWidthPx,
+                    archetype = MotionArchetype.SETTLE,
+                    mode = motionMode,
+                )
+                if (overlay != ActiveOverlay.FLAGS) {
+                    parallaxAnim.snapTo(0f)
+                }
+                onNavigateBack(backTarget)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                scopeSwipe.launch {
+                    dragX.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
+                }
+                if (overlay != ActiveOverlay.FLAGS) {
+                    scopeSwipe.launch {
+                        parallaxAnim.animateRetargetable(1f, MotionArchetype.SPATIAL, motionMode)
+                    }
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -145,6 +182,7 @@ fun SheetNavigationHost(
                                         mode = motionMode,
                                         velocityOverride = vx,
                                     )
+                                    swipedOutOverlay.value = overlay
                                     onNavigateBack(backTarget)
                                 }
                                 if (overlay != ActiveOverlay.FLAGS) {

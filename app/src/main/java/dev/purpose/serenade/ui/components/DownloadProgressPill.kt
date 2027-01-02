@@ -289,18 +289,31 @@ fun DownloadProgressPillHost(
                             label = "downloadStatusIcon",
                         ) { state ->
                             when (state) {
-                                "done" -> Canvas(modifier = Modifier.size(24.dp)) {
-                                    val strokeW = 2.4.dp.toPx()
-                                    val path = Path().apply {
-                                        moveTo(size.width * 0.22f, size.height * 0.52f)
-                                        lineTo(size.width * 0.42f, size.height * 0.72f)
-                                        lineTo(size.width * 0.78f, size.height * 0.30f)
+                                "done" -> {
+                                    val checkDraw = remember { Animatable(if (motionMode == SereneMotionMode.FULL) 0f else 1f) }
+                                    LaunchedEffect(Unit) {
+                                        if (motionMode == SereneMotionMode.FULL) {
+                                            checkDraw.animateTo(1f, SereneMotion.MorphSpring)
+                                        }
                                     }
-                                    drawPath(
-                                        path = path,
-                                        color = ringColor,
-                                        style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                                    )
+                                    val fullPath = remember { Path() }
+                                    val segPath = remember { Path() }
+                                    val measure = remember { androidx.compose.ui.graphics.PathMeasure() }
+                                    Canvas(modifier = Modifier.size(24.dp)) {
+                                        val strokeW = 2.4.dp.toPx()
+                                        fullPath.reset()
+                                        fullPath.moveTo(size.width * 0.22f, size.height * 0.52f)
+                                        fullPath.lineTo(size.width * 0.42f, size.height * 0.72f)
+                                        fullPath.lineTo(size.width * 0.78f, size.height * 0.30f)
+                                        measure.setPath(fullPath, false)
+                                        segPath.reset()
+                                        measure.getSegment(0f, measure.length * checkDraw.value.coerceIn(0f, 1f), segPath, true)
+                                        drawPath(
+                                            path = segPath,
+                                            color = ringColor,
+                                            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                                        )
+                                    }
                                 }
                                 "failed" -> Canvas(modifier = Modifier.size(22.dp)) {
                                     val strokeW = 2.4.dp.toPx()
@@ -365,7 +378,13 @@ fun DownloadProgressPillHost(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (extraCount > 0) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = extraCount > 0,
+                            enter = fadeIn(SereneMotion.modeAwareFade(motionMode, 140)) +
+                                scaleIn(initialScale = 0.72f, animationSpec = SereneMotion.TouchSpring),
+                            exit = fadeOut(SereneMotion.modeAwareFade(motionMode, 100)) +
+                                scaleOut(targetScale = 0.72f, animationSpec = SereneMotion.SettleSpring),
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .clip(SereneShapes.Capsule)

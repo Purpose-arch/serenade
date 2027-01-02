@@ -111,16 +111,23 @@ private fun IosSheetScaffold(
                 null
             },
         )
-        if (isEmpty) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.empty_list).lowercase(),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.textSecondary,
-                )
+        val motionMode = rememberMotionMode()
+        androidx.compose.animation.Crossfade(
+            targetState = isEmpty,
+            animationSpec = SereneMotion.modeAwareFade(motionMode, 180),
+            label = "sheetEmptyTransition",
+        ) { empty ->
+            if (empty) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = stringResource(R.string.empty_list).lowercase(),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.textSecondary,
+                    )
+                }
+            } else {
+                content()
             }
-        } else {
-            content()
         }
     }
 }
@@ -338,9 +345,15 @@ fun DownloadsSheet(
                             }
                         },
                     )
-                    if (isDownloading && item.totalBytes > 0L) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isDownloading && item.totalBytes > 0L,
+                        enter = androidx.compose.animation.fadeIn(SereneMotion.modeAwareFade(motionMode, 140)) +
+                            androidx.compose.animation.expandVertically(),
+                        exit = androidx.compose.animation.fadeOut(SereneMotion.modeAwareFade(motionMode, 120)) +
+                            androidx.compose.animation.shrinkVertically(),
+                    ) {
                         val pct by animateFloatAsState(
-                            targetValue = (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f),
+                            targetValue = (item.downloadedBytes.toFloat() / item.totalBytes.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f),
                             animationSpec = if (motionMode == SereneMotionMode.FULL) {
                                 SereneMotion.TouchSpring
                             } else {

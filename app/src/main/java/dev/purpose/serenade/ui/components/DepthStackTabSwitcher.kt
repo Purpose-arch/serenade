@@ -1,10 +1,25 @@
 package dev.purpose.serenade.ui.components
 
 import android.graphics.Bitmap
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -85,6 +100,7 @@ import kotlin.math.roundToInt
 @Composable
 fun DepthStackTabSwitcher(
     tabs: List<BrowserTab>,
+    allTabs: List<BrowserTab> = tabs,
     activeTabId: String,
     closedCount: Int,
     thumbnailProvider: (String) -> Bitmap?,
@@ -134,8 +150,40 @@ fun DepthStackTabSwitcher(
         previousTabIds = currentIds
     }
 
-    BackHandler(enabled = true) {
-        onDismiss()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
+    val privateProgress by animateFloatAsState(
+        targetValue = if (isPrivateMode) 1f else 0f,
+        animationSpec = when {
+            motionMode == SereneMotionMode.OFF -> snap()
+            motionMode == SereneMotionMode.REDUCED -> SereneMotion.modeAwareFade(motionMode, 160)
+            else -> SereneMotion.SpaceTransitionSpring
+        },
+        label = "privateSpaceProgress",
+    )
+    val predictiveBackProgress = remember { Animatable(0f) }
+    var predictiveBackEdge by remember { mutableIntStateOf(0) }
+
+    PredictiveBackHandler(enabled = true) { progressFlow ->
+        try {
+            progressFlow.collect { event: BackEventCompat ->
+                predictiveBackEdge = event.swipeEdge
+                val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
+                predictiveBackProgress.snapTo(p)
+            }
+            predictiveBackProgress.snapTo(0f)
+            onDismiss()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            predictiveBackProgress.animateTo(0f, SereneMotion.SettleSpring)
+        }
+    }
+
+    LaunchedEffect(isPrivateMode) {
+        val nextIdx = tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+        scrollSpring.jumpTo(nextIdx.toFloat())
+        lastHapticIdx = nextIdx
+        draggingCardId = null
+        dragOffsetAnim.snapTo(0f)
     }
 
     LaunchedEffect(tabs.size) {
@@ -163,12 +211,8 @@ fun DepthStackTabSwitcher(
         }
     }
 
-    val backdropBrush = remember(palette.isDark, isPrivateMode) {
-        if (isPrivateMode) {
-            Brush.verticalGradient(
-                listOf(Color(0xFF141322), Color(0xFF0B0B11), Color(0xFF171428)),
-            )
-        } else if (palette.isDark) {
+    val normalBackdropBrush = remember(palette.isDark) {
+        if (palette.isDark) {
             Brush.verticalGradient(
                 listOf(Color(0xFF1F1F26), Color(0xFF14141A), Color(0xFF1A1822)),
             )
@@ -178,11 +222,31 @@ fun DepthStackTabSwitcher(
             )
         }
     }
+    val privateBackdropBrush = remember {
+        Brush.verticalGradient(
+            listOf(Color(0xFF141322), Color(0xFF0B0B11), Color(0xFF171428)),
+        )
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(backdropBrush)
+            .graphicsLayer {
+                val p = predictiveBackProgress.value
+                if (p > 0.001f && !reducedMotion) {
+                    val s = 1f - 0.06f * p
+                    scaleX = s
+                    scaleY = s
+                    val dir = if (predictiveBackEdge == 1) -1f else 1f
+                    translationX = dir * p * widthPx * 0.08f
+                    alpha = (1f - p * 0.22f).coerceIn(0f, 1f)
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape((p * 24f).dp)
+                    clip = true
+                } else {
+                    clip = false
+                }
+            }
+            .background(normalBackdropBrush)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -302,17 +366,50 @@ fun DepthStackTabSwitcher(
                 )
             },
     ) {
-        // Card stack
+        // GPU-only crossfading backdrop for Private space (zero recomposition)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .padding(top = 48.dp, bottom = 104.dp, start = 22.dp, end = 22.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            val motionMode = rememberMotionMode()
-            val reducedMotion = motionMode.prefersReducedMotion
-            tabs.forEachIndexed { index, tab ->
+                .graphicsLayer { alpha = privateProgress.coerceIn(0f, 1f) }
+                .background(privateBackdropBrush),
+        )
+
+        // Card stack with smooth directional space transition
+        AnimatedContent(
+            targetState = isPrivateMode,
+            transitionSpec = {
+                if (motionMode == SereneMotionMode.OFF) {
+                    fadeIn(snap()) togetherWith fadeOut(snap())
+                } else if (motionMode == SereneMotionMode.REDUCED) {
+                    fadeIn(SereneMotion.modeAwareFade(motionMode, 160)) togetherWith
+                        fadeOut(SereneMotion.modeAwareFade(motionMode, 130))
+                } else {
+                    val toPrivate = targetState
+                    (fadeIn(SereneMotion.modeAwareFade(motionMode, 240)) +
+                        scaleIn(initialScale = 0.94f, animationSpec = SereneMotion.SpaceTransitionSpring) +
+                        slideInHorizontally(
+                            animationSpec = tween(dev.purpose.serenade.design.theme.SereneMotionState.scaledDurationMs(280), easing = SereneMotion.EaseOutCubic),
+                            initialOffsetX = { w -> if (toPrivate) (w * 0.14f).toInt() else -(w * 0.14f).toInt() },
+                        )) togetherWith
+                        (fadeOut(SereneMotion.modeAwareFade(motionMode, 180)) +
+                            scaleOut(targetScale = 0.96f, animationSpec = SereneMotion.SettleSpring) +
+                            slideOutHorizontally(
+                                animationSpec = tween(dev.purpose.serenade.design.theme.SereneMotionState.scaledDurationMs(220), easing = SereneMotion.EaseInCubic),
+                                targetOffsetX = { w -> if (toPrivate) -(w * 0.10f).toInt() else (w * 0.10f).toInt() },
+                            ))
+                }
+            },
+            label = "tabSpaceTransition",
+        ) { targetPrivate ->
+            val spaceList = allTabs.filter { it.isPrivate == targetPrivate }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(top = 48.dp, bottom = 104.dp, start = 22.dp, end = 22.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                spaceList.forEachIndexed { index, tab ->
                 key(tab.id) {
                     val thumb = remember(tab.id, tab.url) { thumbnailProvider(tab.id) }
                     val cardInteraction = remember(tab.id) { MutableInteractionSource() }
@@ -542,16 +639,40 @@ fun DepthStackTabSwitcher(
                         }
                     }
                 }
+                }
             }
         }
 
-        // Subtle Incognito Space header badge with quick wipe-all control
-        if (isPrivateMode) {
+        // Subtle Incognito Space header badge with smooth entrance/exit
+        AnimatedVisibility(
+            visible = isPrivateMode,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp, start = 20.dp, end = 20.dp),
+            enter = if (reducedMotion) {
+                fadeIn(SereneMotion.modeAwareFade(motionMode, 160))
+            } else {
+                fadeIn(tween(220, easing = SereneMotion.EaseOutCubic)) +
+                    scaleIn(initialScale = 0.90f, animationSpec = SereneMotion.MorphSpring) +
+                    slideInVertically(
+                        animationSpec = SereneMotion.SpatialOffsetSpring,
+                        initialOffsetY = { -it / 2 },
+                    )
+            },
+            exit = if (reducedMotion) {
+                fadeOut(SereneMotion.modeAwareFade(motionMode, 120))
+            } else {
+                fadeOut(tween(150, easing = SereneMotion.EaseInCubic)) +
+                    scaleOut(targetScale = 0.92f, animationSpec = SereneMotion.SettleSpring) +
+                    slideOutVertically(
+                        animationSpec = SereneMotion.SettleOffsetSpring,
+                        targetOffsetY = { -it / 2 },
+                    )
+            },
+        ) {
             Row(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 12.dp, start = 20.dp, end = 20.dp)
                     .sereneGlass(
                         shape = SereneShapes.Capsule,
                         fillColor = Color(0xFF232136).copy(alpha = 0.92f),
@@ -646,15 +767,30 @@ fun DepthStackTabSwitcher(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Private tab toggle
+                // Private tab toggle with smooth color & icon crossfade
+                val privateBtnFill by animateColorAsState(
+                    targetValue = if (isPrivateMode) Color(0xFF7B6CE8) else palette.surfaceElevated.copy(alpha = 0.9f),
+                    animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+                    label = "privateBtnFill",
+                )
+                val privateBtnRimTop by animateColorAsState(
+                    targetValue = if (isPrivateMode) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.25f),
+                    animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+                    label = "privateBtnRimTop",
+                )
+                val privateBtnTint by animateColorAsState(
+                    targetValue = if (isPrivateMode) Color.White else palette.textPrimary,
+                    animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+                    label = "privateBtnTint",
+                )
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .sereneTactileCapsule(shape = SereneShapes.Capsule, pressScale = 1.06f)
                         .sereneGlass(
                             shape = SereneShapes.Capsule,
-                            fillColor = if (isPrivateMode) Color(0xFF7B6CE8) else palette.surfaceElevated.copy(alpha = 0.9f),
-                            rimTop = if (isPrivateMode) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.25f),
+                            fillColor = privateBtnFill,
+                            rimTop = privateBtnRimTop,
                             rimBottom = Color.White.copy(alpha = 0.08f),
                         )
                         .clickable(onClick = {
@@ -663,12 +799,18 @@ fun DepthStackTabSwitcher(
                         }),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = if (isPrivateMode) SerenadeIcons.PrivateTabOff else SerenadeIcons.PrivateTab,
-                        contentDescription = stringResource(R.string.private_tab),
-                        tint = if (isPrivateMode) Color.White else palette.textPrimary,
-                        modifier = Modifier.size(20.dp),
-                    )
+                    Crossfade(
+                        targetState = isPrivateMode,
+                        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else tween(180, easing = SereneMotion.EaseOutCubic),
+                        label = "privateBtnIcon",
+                    ) { privateActive ->
+                        Icon(
+                            imageVector = if (privateActive) SerenadeIcons.PrivateTabOff else SerenadeIcons.PrivateTab,
+                            contentDescription = stringResource(R.string.private_tab),
+                            tint = privateBtnTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
 
                 // Icon-only circular `+` button with playful spin pop on tap

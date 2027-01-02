@@ -66,7 +66,15 @@ fun NewTabScreen(
             .fillMaxSize()
             .background(palette.background),
     ) {
-        if (!isPrivate && favorites.isNotEmpty()) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !isPrivate && favorites.isNotEmpty(),
+            enter = androidx.compose.animation.fadeIn(SereneMotion.modeAwareFade(motionMode, 220)) +
+                androidx.compose.animation.scaleIn(
+                    initialScale = 0.96f,
+                    animationSpec = if (motionMode == SereneMotionMode.FULL) SereneMotion.MorphSpring else SereneMotion.modeAwareFade(motionMode),
+                ),
+            exit = androidx.compose.animation.fadeOut(SereneMotion.modeAwareFade(motionMode, 160)),
+        ) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 modifier = Modifier.fillMaxSize(),

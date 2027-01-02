@@ -124,11 +124,20 @@ fun PrismMorphMenu(
     val progress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
 
-    BackHandler(enabled = visible) {
-        if (menuPage != MenuPage.ROOT) {
-            menuPage = MenuPage.ROOT
-        } else {
-            onDismiss()
+    androidx.activity.compose.PredictiveBackHandler(enabled = visible) { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
+                dragOffsetY.snapTo(p * (sheetHeightPx * 0.35f).coerceAtLeast(48f))
+            }
+            if (menuPage != MenuPage.ROOT) {
+                dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
+                menuPage = MenuPage.ROOT
+            } else {
+                onDismiss()
+            }
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
         }
     }
 
@@ -517,8 +526,13 @@ private fun SheetIconAction(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val motionMode = rememberMotionMode()
     val interactionSource = remember { MutableInteractionSource() }
-    val tint = if (active) palette.accent else palette.textPrimary
+    val tint by animateColorAsState(
+        targetValue = if (active) palette.accent else palette.textPrimary,
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+        label = "sheetActionTint",
+    )
 
     Box(
         modifier = modifier

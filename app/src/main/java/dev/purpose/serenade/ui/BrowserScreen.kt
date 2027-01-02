@@ -93,6 +93,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun BrowserScreen(
     viewModel: BrowserViewModel,
+    predictiveBack: dev.purpose.serenade.ui.controllers.PredictiveBackCoordinator = remember {
+        dev.purpose.serenade.ui.controllers.PredictiveBackCoordinator()
+    },
     onShowCustomView: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onHideCustomView: () -> Unit,
     onRequestFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean,
@@ -139,7 +142,7 @@ fun BrowserScreen(
     }
     val spaceBg by animateColorAsState(
         targetValue = if (state.isPrivateMode) Color(0xFF0D0D14) else palette.background,
-        animationSpec = tween(260, easing = SereneMotion.EaseOutCubic),
+        animationSpec = SereneMotion.modeAwareFade(motionMode, 260),
         label = "spaceBg",
     )
     val onBarDragPreview: (Float, Float) -> Unit = { dxFrac, dyFrac ->
@@ -345,17 +348,23 @@ fun BrowserScreen(
             .background(spaceBg),
     ) {
         // Underlying browser layer: receives iOS push-back (scale 1.0 -> 0.94, corner 0 -> 24.dp, dim 0 -> 0.38)
+        // plus 1:1 Android Predictive Back preview when no overlay is open.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val sp = sheetParallaxProgress.value
-                    translationX = -sp * screenWidthPx * 0.10f
-                    val s = 1f - sp * 0.06f
+                    val pbActive = state.overlay == ActiveOverlay.NONE && predictiveBack.isActive
+                    val pbScale = if (pbActive) predictiveBack.layerScale(motionMode) else 1f
+                    val pbTx = if (pbActive) predictiveBack.layerTranslationX(screenWidthPx, motionMode) else 0f
+                    val pbCorner = if (pbActive) predictiveBack.layerCornerRadiusDp(motionMode) else 0f
+                    translationX = -sp * screenWidthPx * 0.10f + pbTx
+                    val s = (1f - sp * 0.06f) * pbScale
                     scaleX = s
                     scaleY = s
-                    if (sp > 0.005f) {
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape((sp * 24f).dp)
+                    val corner = maxOf(sp * 24f, pbCorner)
+                    if (corner > 0.1f) {
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(corner.dp)
                         clip = true
                     } else {
                         clip = false
@@ -364,8 +373,14 @@ fun BrowserScreen(
                 .drawWithContent {
                     drawContent()
                     val sp = sheetParallaxProgress.value
-                    if (sp > 0.005f) {
-                        drawRect(color = Color.Black.copy(alpha = (sp * 0.38f).coerceIn(0f, 0.38f)))
+                    val pbDim = if (state.overlay == ActiveOverlay.NONE && predictiveBack.isActive) {
+                        (predictiveBack.progress * 0.14f).coerceIn(0f, 0.14f)
+                    } else {
+                        0f
+                    }
+                    val dimAlpha = maxOf((sp * 0.38f).coerceIn(0f, 0.38f), pbDim)
+                    if (dimAlpha > 0.005f) {
+                        drawRect(color = Color.Black.copy(alpha = dimAlpha))
                     }
                 },
         ) {
@@ -555,16 +570,42 @@ fun BrowserScreen(
             // permanent gray WebView surface bug on bar position change).
             var topBarHeightPx by remember { mutableIntStateOf(0) }
             var bottomBarHeightPx by remember { mutableIntStateOf(0) }
-            val topBarInsetDp = if (!isBarBottom && !state.isInPipMode) {
-                with(density) { topBarHeightPx.toDp() }
-            } else {
-                0.dp
-            }
-            val bottomBarInsetDp = if (isBarBottom && !state.isInPipMode) {
-                with(density) { bottomBarHeightPx.toDp() }
-            } else {
-                0.dp
-            }
+            val topBarInsetDp by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (!isBarBottom && !state.isInPipMode) {
+                    with(density) { topBarHeightPx.toDp() }
+                } else {
+                    0.dp
+                },
+                animationSpec = if (motionMode == dev.purpose.serenade.design.theme.SereneMotionMode.OFF) {
+                    androidx.compose.animation.core.snap()
+                } else {
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = dev.purpose.serenade.design.theme.MotionArchetype.SETTLE.dampingRatio,
+                        stiffness = dev.purpose.serenade.design.theme.SereneMotionState.scaledStiffness(
+                            dev.purpose.serenade.design.theme.MotionArchetype.SETTLE.stiffness,
+                        ),
+                    )
+                },
+                label = "topBarInsetDp",
+            )
+            val bottomBarInsetDp by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (isBarBottom && !state.isInPipMode) {
+                    with(density) { bottomBarHeightPx.toDp() }
+                } else {
+                    0.dp
+                },
+                animationSpec = if (motionMode == dev.purpose.serenade.design.theme.SereneMotionMode.OFF) {
+                    androidx.compose.animation.core.snap()
+                } else {
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = dev.purpose.serenade.design.theme.MotionArchetype.SETTLE.dampingRatio,
+                        stiffness = dev.purpose.serenade.design.theme.SereneMotionState.scaledStiffness(
+                            dev.purpose.serenade.design.theme.MotionArchetype.SETTLE.stiffness,
+                        ),
+                    )
+                },
+                label = "bottomBarInsetDp",
+            )
             Box(modifier = Modifier.fillMaxSize()) {
                 webViewContent(
                     Modifier
@@ -687,6 +728,7 @@ fun BrowserScreen(
             ) {
                 DepthStackTabSwitcher(
                     tabs = spaceTabs,
+                    allTabs = state.tabs,
                     activeTabId = state.activeTabId,
                     closedCount = closedTabs.size,
                     thumbnailProvider = { id -> viewModel.getThumbnail(id) },

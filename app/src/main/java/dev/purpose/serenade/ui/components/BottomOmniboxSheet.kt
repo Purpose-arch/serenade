@@ -110,9 +110,9 @@ fun BottomOmniboxSheet(
     val focusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
-    val progress = remember { Animatable(0f) }
-    val cornerProgress = remember { Animatable(0f) }
+        val progress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+    val predictiveBackScale = remember { Animatable(1f) }
     var isRendered by remember { mutableStateOf(visible) }
     var imeWasVisible by remember { mutableStateOf(false) }
 
@@ -162,8 +162,19 @@ fun BottomOmniboxSheet(
         onDismiss()
     }
 
-    BackHandler(enabled = visible) {
-        dismissNow()
+    androidx.activity.compose.PredictiveBackHandler(enabled = visible) { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
+                dragOffsetY.snapTo(p * 42f * density)
+                predictiveBackScale.snapTo(1f - 0.05f * p)
+            }
+            predictiveBackScale.snapTo(1f)
+            dismissNow()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            scope.launch { predictiveBackScale.animateTo(1f, SereneMotion.SettleSpring) }
+            scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
+        }
     }
 
     LaunchedEffect(visible, isImeVisible) {
@@ -190,22 +201,11 @@ fun BottomOmniboxSheet(
             }
             if (reducedMotion) {
                 progress.snapTo(1f)
-                cornerProgress.snapTo(1f)
             } else {
-                coroutineScope {
-                    launch {
-                        cornerProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = SereneMotion.MorphCornerSpring,
-                        )
-                    }
-                    launch {
-                        progress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = SereneMotion.SearchOpenSpring,
-                        )
-                    }
-                }
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = SereneMotion.SearchOpenSpring,
+                )
             }
         } else if (isRendered) {
             imeWasVisible = false
@@ -213,37 +213,27 @@ fun BottomOmniboxSheet(
             keyboardController?.hide()
             if (reducedMotion) {
                 progress.snapTo(0f)
-                cornerProgress.snapTo(0f)
             } else {
-                coroutineScope {
-                    launch {
-                        cornerProgress.animateTo(
-                            targetValue = 0f,
-                            animationSpec = SereneMotion.SettleSpring,
-                        )
-                    }
-                    launch {
-                        progress.animateTo(
-                            targetValue = 0f,
-                            animationSpec = SereneMotion.SearchCloseSpring,
-                        )
-                    }
-                }
+                progress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = SereneMotion.SearchCloseSpring,
+                )
             }
             dragOffsetY.snapTo(0f)
+            predictiveBackScale.snapTo(1f)
             isRendered = false
         }
     }
 
     if (!isRendered) return
 
-    val p = progress.value
     val dismissThresholdPx = 56f * density
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
+                val p = progress.value
                 val dragFade = (1f - (dragOffsetY.value / (180f * density))).coerceIn(0f, 1f)
                 alpha = (p * dragFade).coerceIn(0f, 1f)
             }
@@ -262,15 +252,14 @@ fun BottomOmniboxSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .graphicsLayer {
+                    val p = progress.value
                     val inv = 1f - p
-                    val cp = cornerProgress.value.coerceIn(0f, 1f)
                     translationY = (if (reducedMotion) 0f else inv * 52f * density) + dragOffsetY.value
-                    val s = if (reducedMotion) 1f else 0.965f + 0.035f * p
+                    val baseScale = if (reducedMotion) 1f else 0.965f + 0.035f * p
+                    val s = baseScale * predictiveBackScale.value
                     scaleX = s
                     scaleY = s
                     alpha = p.coerceIn(0f, 1f)
-                    shape = RoundedCornerShape((28f - 4f * cp).dp)
-                    clip = false
                 }
                 .pointerInput(dismissThresholdPx) {
                     val vt = VelocityTracker()
@@ -474,7 +463,13 @@ fun BottomOmniboxSheet(
                             .focusRequester(focusRequester),
                     )
                 }
-                if (field.text.isNotEmpty()) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = field.text.isNotEmpty(),
+                    enter = androidx.compose.animation.fadeIn(SereneMotion.modeAwareFade(motionMode, 120)) +
+                        androidx.compose.animation.scaleIn(initialScale = 0.75f, animationSpec = SereneMotion.TouchSpring),
+                    exit = androidx.compose.animation.fadeOut(SereneMotion.modeAwareFade(motionMode, 100)) +
+                        androidx.compose.animation.scaleOut(targetScale = 0.75f, animationSpec = SereneMotion.SettleSpring),
+                ) {
                     Box(
                         modifier = Modifier
                             .size(34.dp)
@@ -503,7 +498,13 @@ fun BottomOmniboxSheet(
                         )
                     }
                 }
-                if (clipText.isNotBlank()) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = clipText.isNotBlank(),
+                    enter = androidx.compose.animation.fadeIn(SereneMotion.modeAwareFade(motionMode, 140)) +
+                        androidx.compose.animation.scaleIn(initialScale = 0.75f, animationSpec = SereneMotion.TouchSpring),
+                    exit = androidx.compose.animation.fadeOut(SereneMotion.modeAwareFade(motionMode, 100)) +
+                        androidx.compose.animation.scaleOut(targetScale = 0.75f, animationSpec = SereneMotion.SettleSpring),
+                ) {
                     Box(
                         modifier = Modifier
                             .size(36.dp)

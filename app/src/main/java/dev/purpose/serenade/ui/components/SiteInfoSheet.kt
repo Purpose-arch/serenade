@@ -96,7 +96,17 @@ fun SiteInfoSheet(
     val progress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
 
-    BackHandler(enabled = visible, onBack = onDismiss)
+    androidx.activity.compose.PredictiveBackHandler(enabled = visible) { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
+                dragOffsetY.snapTo(p * (sheetHeightPx * 0.35f).coerceAtLeast(48f))
+            }
+            onDismiss()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
+        }
+    }
 
     LaunchedEffect(visible, motionMode) {
         if (visible) {
@@ -279,7 +289,17 @@ fun SiteInfoSheet(
                 )
             }
 
-            if (showTrackerDetails && recentBlocked.isNotEmpty()) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showTrackerDetails && recentBlocked.isNotEmpty(),
+                enter = androidx.compose.animation.fadeIn(SereneMotion.modeAwareFade(motionMode, 160)) +
+                    androidx.compose.animation.expandVertically(
+                        animationSpec = if (motionMode == SereneMotionMode.FULL) SereneMotion.SpatialSizeSpring else SereneMotion.modeAwareFade(motionMode),
+                    ),
+                exit = androidx.compose.animation.fadeOut(SereneMotion.modeAwareFade(motionMode, 120)) +
+                    androidx.compose.animation.shrinkVertically(
+                        animationSpec = if (motionMode == SereneMotionMode.FULL) SereneMotion.SpatialSizeSpring else SereneMotion.modeAwareFade(motionMode),
+                    ),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     recentBlocked.take(6).forEach { ev ->
                         Text(

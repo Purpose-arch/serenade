@@ -389,19 +389,28 @@ fun SettingsScreen(
                             titleColor = palette.accent,
                             onClick = if (isRefreshingFilters) null else onRefreshFiltersNow,
                             trailing = {
-                                if (isRefreshingFilters) {
-                                    CircularProgressIndicator(
-                                        color = palette.accent,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = SerenadeIcons.Reload,
-                                        contentDescription = null,
-                                        tint = palette.accent,
-                                        modifier = Modifier.size(17.dp),
-                                    )
+                                androidx.compose.animation.Crossfade(
+                                    targetState = isRefreshingFilters,
+                                    animationSpec = SereneMotion.modeAwareFade(
+                                        dev.purpose.serenade.design.theme.rememberMotionMode(),
+                                        150,
+                                    ),
+                                    label = "refreshFiltersTrailing",
+                                ) { refreshing ->
+                                    if (refreshing) {
+                                        CircularProgressIndicator(
+                                            color = palette.accent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = SerenadeIcons.Reload,
+                                            contentDescription = null,
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
                                 }
                             },
                         )
@@ -479,19 +488,28 @@ fun SettingsScreen(
                             titleColor = if (isCheckingUpdates) palette.textSecondary else palette.textPrimary,
                             onClick = if (isCheckingUpdates) null else onCheckUpdates,
                             trailing = {
-                                if (isCheckingUpdates) {
-                                    CircularProgressIndicator(
-                                        color = palette.accent,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = SerenadeIcons.Forward,
-                                        contentDescription = null,
-                                        tint = palette.textSecondary.copy(alpha = 0.5f),
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                androidx.compose.animation.Crossfade(
+                                    targetState = isCheckingUpdates,
+                                    animationSpec = SereneMotion.modeAwareFade(
+                                        dev.purpose.serenade.design.theme.rememberMotionMode(),
+                                        150,
+                                    ),
+                                    label = "checkUpdatesTrailing",
+                                ) { checking ->
+                                    if (checking) {
+                                        CircularProgressIndicator(
+                                            color = palette.accent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = SerenadeIcons.Forward,
+                                            contentDescription = null,
+                                            tint = palette.textSecondary.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
                             },
                         )

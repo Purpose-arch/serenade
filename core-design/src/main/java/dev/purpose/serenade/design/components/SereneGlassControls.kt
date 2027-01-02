@@ -112,7 +112,8 @@ fun <T> SereneLiquidSegmentedControl(
     var dragFraction by remember { mutableFloatStateOf(selectedIndex.coerceAtLeast(0).toFloat()) }
     val animFraction = remember { Animatable(selectedIndex.coerceAtLeast(0).toFloat()) }
     val pillSpring = SereneMotion.TouchSpring
-    val reducedMotion = rememberPrefersReducedMotion()
+    val motionMode = rememberMotionMode()
+    val reducedMotion = motionMode.prefersReducedMotion
 
     LaunchedEffect(selectedIndex, isDragging, reducedMotion) {
         if (!isDragging && selectedIndex >= 0) {
@@ -230,7 +231,7 @@ fun <T> SereneLiquidSegmentedControl(
                         (index + 1) != activeIdx
                     val textColor by animateColorAsState(
                         targetValue = if (isActive) palette.textPrimary else palette.textPrimary.copy(alpha = 0.72f),
-                        animationSpec = SereneMotion.ColorTween,
+                        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
                         label = "segText",
                     )
                     Box(
@@ -365,6 +366,16 @@ fun SereneGlassCheckbox(
         animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
         label = "chkFill",
     )
+    val rimTopColor by animateColorAsState(
+        targetValue = if (checked) palette.specularLine else palette.textSecondary.copy(alpha = 0.45f),
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+        label = "chkRimTop",
+    )
+    val rimBottomColor by animateColorAsState(
+        targetValue = if (checked) palette.accent else palette.textSecondary.copy(alpha = 0.35f),
+        animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,
+        label = "chkRimBottom",
+    )
     val progress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = if (reducedMotion) snap() else SereneMotion.TouchSpring,
@@ -392,8 +403,8 @@ fun SereneGlassCheckbox(
             .sereneGlass(
                 shape = SereneShapes.Capsule,
                 fillColor = fill,
-                rimTop = if (checked) palette.specularLine else palette.textSecondary.copy(alpha = 0.45f),
-                rimBottom = if (checked) palette.accent else palette.textSecondary.copy(alpha = 0.35f),
+                rimTop = rimTopColor,
+                rimBottom = rimBottomColor,
                 rimWidth = 1.2.dp,
                 specularTopAlpha = if (checked) 0.10f else 0f,
             )
@@ -486,19 +497,21 @@ fun SereneGlassPillChip(
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
+    val motionMode = rememberMotionMode()
+    val colorSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween
     val bg by animateColorAsState(
         targetValue = if (selected) accentColor.copy(alpha = 0.22f) else palette.surfaceRow,
-        animationSpec = SereneMotion.ColorTween,
+        animationSpec = colorSpec,
         label = "chipBg",
     )
     val fg by animateColorAsState(
         targetValue = if (selected) palette.textPrimary else palette.textSecondary,
-        animationSpec = SereneMotion.ColorTween,
+        animationSpec = colorSpec,
         label = "chipFg",
     )
     val border by animateColorAsState(
         targetValue = if (selected) accentColor.copy(alpha = 0.60f) else palette.rimTop,
-        animationSpec = SereneMotion.ColorTween,
+        animationSpec = colorSpec,
         label = "chipBorder",
     )
     Row(

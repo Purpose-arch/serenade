@@ -246,26 +246,35 @@ fun PageTextExtractorSheet(
                 }
             }
 
-            when {
-                isLoading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            color = palette.accent,
-                            strokeWidth = 2.4.dp,
-                            modifier = Modifier.size(28.dp),
-                        )
+            androidx.compose.animation.Crossfade(
+                targetState = when {
+                    isLoading -> "loading"
+                    filteredBlocks.isEmpty() -> "empty"
+                    else -> "list"
+                },
+                animationSpec = SereneMotion.modeAwareFade(motionMode, 180),
+                label = "textExtractorState",
+            ) { state ->
+                when (state) {
+                    "loading" -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
+                                color = palette.accent,
+                                strokeWidth = 2.4.dp,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
                     }
-                }
-                filteredBlocks.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(R.string.no_text_found).lowercase(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = palette.textSecondary,
-                        )
+                    "empty" -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = stringResource(R.string.no_text_found).lowercase(),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textSecondary,
+                            )
+                        }
                     }
-                }
-                else -> {
+                    else -> {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
@@ -410,6 +419,7 @@ fun PageTextExtractorSheet(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
