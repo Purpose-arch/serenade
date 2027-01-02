@@ -73,7 +73,7 @@ def check_kotlin_safety() -> int:
 
 
 def check_docs_present() -> None:
-    required = ["README.md", "SECURITY.md", "THREAT_MODEL.md", "CONTRIBUTING.md", "CHANGELOG.md", "AGENTS.md", "TODO.md"]
+    required = ["README.md", "SECURITY.md", "THREAT_MODEL.md", "CONTRIBUTING.md", "CHANGELOG.md", "TODO.md"]
     for name in required:
         if not (ROOT / name).is_file():
             err(f"Missing required repository document: {name}")

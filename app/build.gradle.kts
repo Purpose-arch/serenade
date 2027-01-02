@@ -13,8 +13,8 @@ android {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
         targetSdk = 36
-        versionCode = 86
-        versionName = "0.2.0-beta.14"
+        versionCode = 87
+        versionName = "0.2.0-beta.15"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -136,12 +136,14 @@ val verifyBundledAdblock = tasks.register("verifyBundledAdblock") {
 }
 
 val verifyReleaseSigning = tasks.register("verifyReleaseSigning") {
+    val hasKeystore = !providers.environmentVariable("KEYSTORE_PATH").orNull.isNullOrBlank()
+    val allowDebug = providers.gradleProperty("allowDebugReleaseSigning")
+        .map { it.equals("true", ignoreCase = true) }
+        .getOrElse(false)
+    inputs.property("hasKeystorePath", hasKeystore)
+    inputs.property("allowDebugReleaseSigning", allowDebug)
     doLast {
-        val ksPath = System.getenv("KEYSTORE_PATH")
-        val allowDebug = providers.gradleProperty("allowDebugReleaseSigning")
-            .map { it.equals("true", ignoreCase = true) }
-            .getOrElse(false)
-        if (ksPath.isNullOrBlank() && !allowDebug) {
+        if (!hasKeystore && !allowDebug) {
             throw GradleException(
                 "Missing KEYSTORE_PATH for release signing. Configure KEYSTORE_PATH/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD " +
                     "(or pass -PallowDebugReleaseSigning=true explicitly for local testing).",
