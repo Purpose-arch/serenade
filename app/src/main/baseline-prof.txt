@@ -16,7 +16,6 @@ HSPLdev/purpose/serenade/ui/components/DepthStackTabSwitcherKt;->**(**)**
 HSPLdev/purpose/serenade/ui/components/PrismMorphMenuKt;->**(**)**
 HSPLdev/purpose/serenade/ui/components/BottomOmniboxSheetKt;->**(**)**
 HSPLdev/purpose/serenade/ui/components/SettingsScreenKt;->**(**)**
-HSPLdev/purpose/serenade/design/theme/BarHidePlan;->**(**)**
 HSPLdev/purpose/serenade/design/theme/TabFanGeometry;->**(**)**
 HSPLdev/purpose/serenade/design/theme/SpringPresets;-><clinit>()V
 Ldev/purpose/serenade/MainActivity;

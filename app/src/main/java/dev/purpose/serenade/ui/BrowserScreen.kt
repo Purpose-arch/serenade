@@ -520,8 +520,10 @@ fun BrowserScreen(
                                     )
                                 }
                             }
+                            // Leave left edge to system Predictive Back (enableOnBackInvokedCallback);
+                            // handle right-edge forward swipe smoothly with glass chevron.
                             EdgeSwipeNavigator(
-                                canGoBack = activeTab.canGoBack,
+                                canGoBack = false,
                                 canGoForward = activeTab.canGoForward,
                                 onGoBack = { viewModel.webViewPool.getExisting(activeTab.id)?.goBack() },
                                 onGoForward = { viewModel.webViewPool.getExisting(activeTab.id)?.goForward() },

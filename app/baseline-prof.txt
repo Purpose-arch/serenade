@@ -8,7 +8,6 @@ HSPLdev/purpose/serenade/engine/CosmeticScriptInstaller;->**(**)**
 HSPLdev/purpose/serenade/engine/HttpsUpgradeCache;->**(**)**
 HSPLdev/purpose/serenade/adblock/AdblockSnapshotLoader;->**(**)**
 HSPLdev/purpose/serenade/adblock/AdblockNativeBridge;->**(**)**
-HSPLdev/purpose/serenade/design/theme/BarHidePlan;->**(**)**
 HSPLdev/purpose/serenade/design/theme/TabFanGeometry;->**(**)**
 HSPLdev/purpose/serenade/design/theme/SpringPresets;-><clinit>()V
 Ldev/purpose/serenade/MainActivity;

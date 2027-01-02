@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -60,15 +61,15 @@ import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.data.db.DownloadEntity
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.theme.LocalSerenePalette
-import dev.purpose.serenade.design.theme.MotionArchetype
+import dev.purpose.serenade.design.theme.SereneDockPhysics
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
-import dev.purpose.serenade.design.theme.animateRetargetable
 import dev.purpose.serenade.design.theme.performSereneDownloadDone
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -189,27 +190,42 @@ fun DownloadProgressPillHost(
                         alpha = 1f - fade * 0.65f
                     }
                     .pointerInput(item.id, dismissThresholdPx) {
+                        val vt = VelocityTracker()
                         detectVerticalDragGestures(
+                            onDragStart = {
+                                vt.resetTracking()
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.stop() }
+                            },
                             onDragCancel = {
-                                scope.launch {
-                                    dragOffsetY.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
-                                }
+                                scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
                             },
                             onDragEnd = {
-                                if (dragOffsetY.value >= dismissThresholdPx) {
+                                val vy = vt.calculateVelocity().y
+                                val projected = dragOffsetY.value + vy * 0.12f
+                                if (projected >= dismissThresholdPx) {
                                     view.performSereneSegmentTick()
                                     dismissedId = item.id
                                 } else {
                                     scope.launch {
-                                        dragOffsetY.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
+                                        dragOffsetY.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = SereneMotion.SettleSpring,
+                                            initialVelocity = vy,
+                                        )
                                     }
                                 }
                             },
                             onVerticalDrag = { change, dragAmount ->
-                                val next = (dragOffsetY.value + dragAmount).coerceAtLeast(-12f)
+                                vt.addPosition(change.uptimeMillis, change.position)
+                                val raw = dragOffsetY.value + dragAmount
+                                val damped = if (raw < 0f) {
+                                    -SereneDockPhysics.rubberBand(-raw, 18f * density.density)
+                                } else {
+                                    raw
+                                }
                                 change.consume()
-                                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                    dragOffsetY.snapTo(next)
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    dragOffsetY.snapTo(damped)
                                 }
                             },
                         )
