@@ -15,39 +15,61 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.lang.ref.WeakReference
 
 /**
  * Media3 foreground `MediaSessionService` keeping WebView audio alive in the background
- * with `AudioFocus` handling and synced title/domain metadata from `MediaHub`.
+ * with proper `AudioFocus` transient-loss tracking and synced metadata from `MediaHub`.
  */
 class BackgroundMediaService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
+    private var bridgePlayer: BridgeMediaPlayer? = null
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
+    private var pausedByTransientLoss: Boolean = false
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        val player = bridgePlayer ?: return@OnAudioFocusChangeListener
         when (change) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            -> {
-                mediaSession?.player?.pause()
-                onPlayStateChanged?.invoke(false)
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientLoss = false
+                if (player.playWhenReady) {
+                    player.pause()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (player.playWhenReady) {
+                    pausedByTransientLoss = true
+                    player.pause()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Keep playback running without pausing; WebView manages system audio ducking.
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                mediaSession?.player?.play()
+                if (pausedByTransientLoss) {
+                    pausedByTransientLoss = false
+                    player.play()
+                }
             }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = WeakReference(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val bridgePlayer = BridgeMediaPlayer(
+        val player = BridgeMediaPlayer(
             looper = Looper.getMainLooper(),
             onRequestFocus = { requestAudioFocus() },
             onAbandonFocus = { abandonAudioFocus() },
         )
-        mediaSession = MediaSession.Builder(this, bridgePlayer).build()
+        bridgePlayer = player
+        mediaSession = MediaSession.Builder(this, player).build()
+    }
+
+    private fun refreshMetadata() {
+        bridgePlayer?.refresh()
     }
 
     private fun requestAudioFocus(): Boolean {
@@ -88,18 +110,24 @@ class BackgroundMediaService : MediaSessionService() {
         mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        pausedByTransientLoss = false
         mediaSession?.player?.pause()
         abandonAudioFocus()
         stopSelf()
     }
 
     override fun onDestroy() {
+        if (activeInstance?.get() === this) {
+            activeInstance = null
+        }
+        pausedByTransientLoss = false
         abandonAudioFocus()
         mediaSession?.run {
             player.release()
             release()
         }
         mediaSession = null
+        bridgePlayer = null
         super.onDestroy()
     }
 
@@ -109,6 +137,10 @@ class BackgroundMediaService : MediaSessionService() {
         private val onAbandonFocus: () -> Unit,
     ) : SimpleBasePlayer(looper) {
         private var playing: Boolean = false
+
+        fun refresh() {
+            invalidateState()
+        }
 
         override fun getState(): State {
             val meta = currentMetadata
@@ -149,19 +181,25 @@ class BackgroundMediaService : MediaSessionService() {
             if (playWhenReady && !onRequestFocus()) {
                 return Futures.immediateVoidFuture()
             }
+            val changed = playing != playWhenReady
             if (!playWhenReady) {
                 onAbandonFocus()
             }
             playing = playWhenReady
-            onPlayStateChanged?.invoke(playWhenReady)
+            if (changed) {
+                onPlayStateChanged?.invoke(playWhenReady)
+            }
             invalidateState()
             return Futures.immediateVoidFuture()
         }
 
         override fun handleStop(): ListenableFuture<*> {
+            val wasPlaying = playing
             playing = false
             onAbandonFocus()
-            onPlayStateChanged?.invoke(false)
+            if (wasPlaying) {
+                onPlayStateChanged?.invoke(false)
+            }
             invalidateState()
             return Futures.immediateVoidFuture()
         }
@@ -174,9 +212,20 @@ class BackgroundMediaService : MediaSessionService() {
 
     companion object {
         @Volatile
+        private var activeInstance: WeakReference<BackgroundMediaService>? = null
+
+        @Volatile
         var onPlayStateChanged: ((isPlaying: Boolean) -> Unit)? = null
 
         @Volatile
         var currentMetadata: ActiveMediaMetadata? = null
+            set(value) {
+                field = value
+                activeInstance?.get()?.refreshMetadata()
+            }
+
+        fun clearPlayStateListener() {
+            onPlayStateChanged = null
+        }
     }
 }

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
+import java.util.Locale
 
 /**
  * Opens a downloaded file via the system viewer using `content://` (MediaStore) or
@@ -73,17 +74,17 @@ object DownloadOpener {
         declaredMime: String?,
         fileName: String?,
     ): String {
-        val cleaned = declaredMime?.trim()?.lowercase().orEmpty()
+        val cleaned = declaredMime?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (cleaned.isNotBlank() && cleaned != "application/octet-stream") {
             return cleaned
         }
         val fromResolver = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-            ?.trim()?.lowercase().orEmpty()
+            ?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (fromResolver.isNotBlank() && fromResolver != "application/octet-stream") {
             return fromResolver
         }
         val ext = fileName?.substringAfterLast('.', "")
-            ?.trim()?.lowercase().orEmpty()
+            ?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (ext.isNotBlank()) {
             val guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             if (!guessed.isNullOrBlank()) return guessed

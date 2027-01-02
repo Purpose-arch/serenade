@@ -4,15 +4,18 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.browser.customtabs.CustomTabsService
 import androidx.browser.customtabs.CustomTabsSessionToken
+
 import dev.purpose.serenade.engine.EngineBootstrap
-import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Exported CustomTabsService with session tracking and `mayLaunchUrl` engine pre-warming
- * so links opened from messengers start instantaneously.
+ * Exported CustomTabsService with bounded LRU session tracking, cleanup on disconnect,
+ * and `mayLaunchUrl` engine pre-warming so links opened from messengers start instantaneously.
  */
 class SerenadeCustomTabsService : CustomTabsService() {
-    private val sessions = ConcurrentHashMap<CustomTabsSessionToken, Uri?>()
+    private val sessions = object : LinkedHashMap<CustomTabsSessionToken, Uri?>(MAX_SESSIONS + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CustomTabsSessionToken, Uri?>?): Boolean =
+            size > MAX_SESSIONS
+    }
 
     override fun warmup(flags: Long): Boolean {
         runCatching { EngineBootstrap.warmUp(applicationContext) }
@@ -20,8 +23,17 @@ class SerenadeCustomTabsService : CustomTabsService() {
     }
 
     override fun newSession(sessionToken: CustomTabsSessionToken): Boolean {
-        sessions[sessionToken] = null
+        synchronized(sessions) {
+            sessions[sessionToken] = null
+        }
         return true
+    }
+
+    override fun cleanUpSession(sessionToken: CustomTabsSessionToken): Boolean {
+        synchronized(sessions) {
+            sessions.remove(sessionToken)
+        }
+        return super.cleanUpSession(sessionToken)
     }
 
     override fun mayLaunchUrl(
@@ -31,7 +43,9 @@ class SerenadeCustomTabsService : CustomTabsService() {
         otherLikelyBundles: List<Bundle>?,
     ): Boolean {
         if (url != null) {
-            sessions[sessionToken] = url
+            synchronized(sessions) {
+                sessions[sessionToken] = url
+            }
             runCatching { EngineBootstrap.warmUp(applicationContext) }
         }
         return true
@@ -68,4 +82,8 @@ class SerenadeCustomTabsService : CustomTabsService() {
         purpose: Int,
         extras: Bundle?,
     ): Boolean = false
+
+    companion object {
+        private const val MAX_SESSIONS = 32
+    }
 }

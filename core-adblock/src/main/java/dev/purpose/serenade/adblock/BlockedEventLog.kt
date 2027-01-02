@@ -2,6 +2,7 @@ package dev.purpose.serenade.adblock
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.Locale
 
 /**
  * Lightweight, privacy-preserving in-memory ring buffer of blocked requests per tab.
@@ -19,7 +20,7 @@ class TabBlockStats(private val maxRecent: Int = DEFAULT_MAX_RECENT) {
     private val recentByHost = LinkedHashMap<String, BlockedEvent>(maxRecent + 1, 0.75f, true)
 
     fun record(host: String, requestType: String, isRedirect: Boolean) {
-        val h = host.lowercase().trim()
+        val h = host.lowercase(Locale.ROOT).trim()
         if (h.isEmpty()) return
         totalCount.incrementAndGet()
         synchronized(recentByHost) {

@@ -1,5 +1,7 @@
 package dev.purpose.serenade.adblock
 
+import java.util.Locale
+
 /**
  * In-memory phishing/malware host cache populated from downloaded threat-intelligence
  * lists (replaces hardcoded 2-domain stub in `AdblockManager`).
@@ -12,7 +14,7 @@ class PhishingDomainCache {
         val normalized = HashSet<String>(newDomains.size + DEFAULT_TEST_DOMAINS.size)
         normalized.addAll(DEFAULT_TEST_DOMAINS)
         for (raw in newDomains) {
-            val host = raw.trim().lowercase().removePrefix("||").substringBefore('^').substringBefore('/')
+            val host = raw.trim().lowercase(Locale.ROOT).removePrefix("||").substringBefore('^').substringBefore('/')
             if (host.isNotEmpty() && '.' in host && !host.startsWith('!') && !host.startsWith('#')) {
                 normalized.add(host)
             }
@@ -22,7 +24,7 @@ class PhishingDomainCache {
 
     fun isBlocked(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
-        var candidate = host.lowercase().trim()
+        var candidate = host.lowercase(Locale.ROOT).trim()
         while (candidate.isNotEmpty()) {
             if (candidate in domains) return true
             val dot = candidate.indexOf('.')

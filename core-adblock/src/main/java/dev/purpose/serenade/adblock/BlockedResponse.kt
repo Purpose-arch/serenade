@@ -25,6 +25,7 @@ object BlockedResponse {
     )
 
     private val EMPTY_BYTES = ByteArray(0)
+    private val EMPTY_JSON_BYTES = "{}".toByteArray(Charsets.UTF_8)
 
     internal val BASE_HEADERS = mapOf(
         "Access-Control-Allow-Origin" to "*",
@@ -39,7 +40,7 @@ object BlockedResponse {
             "UTF-8",
             200,
             "OK",
-            BASE_HEADERS + mapOf("Content-Type" to "application/javascript; charset=utf-8"),
+            BASE_HEADERS,
             EMPTY_BYTES.inputStream(),
         )
         "stylesheet" -> WebResourceResponse(
@@ -47,7 +48,7 @@ object BlockedResponse {
             "UTF-8",
             200,
             "OK",
-            BASE_HEADERS + mapOf("Content-Type" to "text/css; charset=utf-8"),
+            BASE_HEADERS,
             EMPTY_BYTES.inputStream(),
         )
         "image" -> WebResourceResponse(
@@ -55,7 +56,7 @@ object BlockedResponse {
             "binary",
             200,
             "OK",
-            BASE_HEADERS + mapOf("Content-Type" to "image/gif"),
+            BASE_HEADERS,
             TRANSPARENT_GIF.inputStream(),
         )
         "xmlhttprequest", "xhr", "fetch" -> WebResourceResponse(
@@ -63,15 +64,15 @@ object BlockedResponse {
             "UTF-8",
             200,
             "OK",
-            BASE_HEADERS + mapOf("Content-Type" to "application/json; charset=utf-8"),
-            EMPTY_BYTES.inputStream(),
+            BASE_HEADERS,
+            EMPTY_JSON_BYTES.inputStream(),
         )
         "media" -> WebResourceResponse(
             "video/mp4",
             "binary",
             200,
             "OK",
-            BASE_HEADERS + mapOf("Content-Type" to "video/mp4"),
+            BASE_HEADERS,
             EMPTY_BYTES.inputStream(),
         )
         "font" -> WebResourceResponse(
@@ -79,7 +80,7 @@ object BlockedResponse {
             "binary",
             200,
             "OK",
-            BASE_HEADERS + mapOf("Content-Type" to "font/woff2"),
+            BASE_HEADERS,
             EMPTY_BYTES.inputStream(),
         )
         "main_frame" -> WebResourceResponse(
@@ -95,7 +96,7 @@ object BlockedResponse {
             "UTF-8",
             200,
             "OK",
-            BASE_HEADERS + mapOf("Content-Type" to "text/plain; charset=utf-8"),
+            BASE_HEADERS,
             EMPTY_BYTES.inputStream(),
         )
     }

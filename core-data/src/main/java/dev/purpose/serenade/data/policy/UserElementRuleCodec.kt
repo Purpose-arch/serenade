@@ -1,6 +1,7 @@
 package dev.purpose.serenade.data.policy
 
 import dev.purpose.serenade.data.db.UserElementRuleEntity
+import java.util.Locale
 
 /**
  * Import/export codec for user element-hiding rules in uBlock `domain##selector` text format.
@@ -9,7 +10,7 @@ object UserElementRuleCodec {
 
     fun export(rules: List<UserElementRuleEntity>): String = buildString {
         appendLine("! serenade user element rules")
-        rules.sortedWith(compareBy({ it.host.lowercase() }, { it.selector })).forEach { rule ->
+        rules.sortedWith(compareBy({ it.host.lowercase(Locale.ROOT) }, { it.selector })).forEach { rule ->
             val h = SitePolicy.normalizeHost(rule.host)
             val s = rule.selector.trim()
             if (h.isNotEmpty() && s.isNotEmpty()) {

@@ -1,6 +1,15 @@
 (function () {
   if (window.__serenadeColorInstalled) return;
-  window.__serenadeColorInstalled = true;
+  try {
+    Object.defineProperty(window, '__serenadeColorInstalled', {
+      value: true,
+      enumerable: false,
+      writable: false,
+      configurable: false
+    });
+  } catch (_) {
+    window.__serenadeColorInstalled = true;
+  }
 
   var _canvas = null;
   var _ctx = null;
@@ -55,7 +64,8 @@
 
   function samplePointColor(x, y, bgCache) {
     var el = document.elementFromPoint(x, y);
-    while (el) {
+    var depth = 0;
+    while (el && depth < 16) {
       var bg;
       if (bgCache.has(el)) {
         bg = bgCache.get(el);
@@ -65,6 +75,7 @@
       }
       if (bg) return bg;
       el = el.parentElement;
+      depth++;
     }
     return null;
   }

@@ -36,35 +36,37 @@ class PredictiveBackState {
     fun onBackProgressed(rawProgress: Float, edge: Int, mode: SereneMotionMode = SereneMotionMode.FULL) {
         swipeEdge = edge
         progress = if (mode == SereneMotionMode.OFF) 0f else rawProgress.coerceIn(0f, 1f)
-        isActive = true
+        if (!isActive) isActive = true
     }
 
     fun onBackCancelled() {
-        progress = 0f
         isActive = false
     }
 
     fun onBackInvoked() {
-        progress = 0f
         isActive = false
     }
 
     /** Push-back scale factor for layer 0 (`1.0 → 0.94` matching §0.4). */
-    fun layerScale(mode: SereneMotionMode): Float =
-        if (mode != SereneMotionMode.FULL) 1f else 1f - 0.06f * progress
+    fun layerScale(mode: SereneMotionMode, smoothedProgress: Float = progress): Float =
+        if (mode != SereneMotionMode.FULL) 1f else 1f - 0.06f * smoothedProgress
 
     /** Horizontal preview shift for back/forward history swipe. */
-    fun layerTranslationX(viewportWidthPx: Float, mode: SereneMotionMode): Float {
+    fun layerTranslationX(
+        viewportWidthPx: Float,
+        mode: SereneMotionMode,
+        smoothedProgress: Float = progress,
+    ): Float {
         if (mode != SereneMotionMode.FULL) return 0f
         val dir = if (swipeEdge == 1) -1f else 1f
-        return dir * progress * viewportWidthPx * 0.14f
+        return dir * smoothedProgress * viewportWidthPx * 0.14f
     }
 
     /** Leading corner radius (`0 → 24dp`) during active predictive back pull. */
-    fun layerCornerRadiusDp(mode: SereneMotionMode): Float =
+    fun layerCornerRadiusDp(mode: SereneMotionMode, smoothedProgress: Float = progress): Float =
         if (mode != SereneMotionMode.FULL) {
             0f
         } else {
-            (progress * SereneMotion.CornerLeadMultiplier).coerceIn(0f, 1f) * 24f
+            (smoothedProgress * SereneMotion.CornerLeadMultiplier).coerceIn(0f, 1f) * 24f
         }
 }

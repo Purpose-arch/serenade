@@ -27,6 +27,19 @@ class AutoconsentReloadLoopDetector(
     fun recordAndShouldPause(host: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val h = SitePolicy.normalizeHost(host)
         if (h.isEmpty()) return false
+        if (timestampsByHost.size >= MAX_TRACKED_HOSTS && !timestampsByHost.containsKey(h)) {
+            timestampsByHost.entries.removeIf { (_, deque) ->
+                while (deque.isNotEmpty() && (nowMs - deque.first()) > windowMs) {
+                    deque.removeFirst()
+                }
+                deque.isEmpty()
+            }
+            if (timestampsByHost.size >= MAX_TRACKED_HOSTS) {
+                timestampsByHost.keys().takeIf { it.hasMoreElements() }?.nextElement()?.let {
+                    timestampsByHost.remove(it)
+                }
+            }
+        }
         val deque = timestampsByHost.getOrPut(h) { ArrayDeque() }
         while (deque.isNotEmpty() && (nowMs - deque.first()) > windowMs) {
             deque.removeFirst()
@@ -48,5 +61,6 @@ class AutoconsentReloadLoopDetector(
     companion object {
         const val MAX_RELOADS = 2
         const val WINDOW_MS = 10_000L
+        private const val MAX_TRACKED_HOSTS = 256
     }
 }

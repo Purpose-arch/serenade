@@ -243,7 +243,9 @@ fn is_label_char(b: u8) -> bool {
 }
 
 fn is_hosts_redirect(host: &str) -> bool {
-    HOSTS_REDIRECT_NAMES.iter().any(|name| host.ends_with(*name))
+    HOSTS_REDIRECT_NAMES
+        .iter()
+        .any(|name| host == *name || host.ends_with(&format!(".{name}")))
         || host.rfind("ip6-").is_some_and(|index| {
             let tail = &host[index + 4..];
             !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')

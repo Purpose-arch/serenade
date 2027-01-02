@@ -6,9 +6,8 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONObject
 
 /**
@@ -40,8 +39,8 @@ interface MessageHandlerPlugin {
 class ContentBridge(
     private val onMessage: (type: String, payload: JSONObject, sourceOrigin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy?) -> Unit,
 ) {
-    private val windowStartMs = AtomicLong(0L)
-    private val windowCount = AtomicInteger(0)
+    private data class RateBucket(val windowStartMs: Long, val count: Int)
+    private val rateBuckets = ConcurrentHashMap<String, RateBucket>()
     private val plugins = CopyOnWriteArrayList<MessageHandlerPlugin>()
 
     fun registerPlugin(plugin: MessageHandlerPlugin) {
@@ -64,10 +63,11 @@ class ContentBridge(
             ) { _, message: WebMessageCompat, sourceOrigin: Uri, isMainFrame: Boolean, replyProxy: JavaScriptReplyProxy ->
                 val raw = message.data ?: return@addWebMessageListener
                 if (raw.length > MAX_PAYLOAD_BYTES) return@addWebMessageListener
-                if (!allowRate()) return@addWebMessageListener
+                if (raw.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) return@addWebMessageListener
                 val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return@addWebMessageListener
                 val type = obj.optString("type", "")
                 if (type.isEmpty()) return@addWebMessageListener
+                if (!allowRate(sourceOrigin, isMainFrame, type)) return@addWebMessageListener
                 if (!isMainFrame && type in MAIN_FRAME_ONLY_TYPES) return@addWebMessageListener
 
                 for (plugin in plugins) {
@@ -77,22 +77,44 @@ class ContentBridge(
                         return@addWebMessageListener
                     }
                 }
+                if (!isMainFrame && type !in IFRAME_ALLOWED_TYPES) return@addWebMessageListener
                 onMessage(type, obj, sourceOrigin, isMainFrame, replyProxy)
             }
             true
         }.getOrDefault(false)
     }
 
-    @Synchronized
-    private fun allowRate(): Boolean {
+    private fun allowRate(sourceOrigin: Uri, isMainFrame: Boolean, type: String): Boolean {
         val now = System.currentTimeMillis()
-        val start = windowStartMs.get()
-        if (now - start >= RATE_WINDOW_MS) {
-            windowStartMs.set(now)
-            windowCount.set(1)
-            return true
+        if (rateBuckets.size > MAX_RATE_BUCKETS) {
+            rateBuckets.entries.removeIf { now - it.value.windowStartMs >= RATE_WINDOW_MS }
+            if (rateBuckets.size > MAX_RATE_BUCKETS) {
+                rateBuckets.clear()
+            }
         }
-        return windowCount.incrementAndGet() <= MAX_MESSAGES_PER_WINDOW
+        val isBlobChunk = isMainFrame && type == "blob_download_chunk"
+        val key = when {
+            isBlobChunk -> "blob:$sourceOrigin"
+            isMainFrame -> "main:$sourceOrigin"
+            else -> "sub:$sourceOrigin"
+        }
+        val limit = when {
+            isBlobChunk -> MAX_BLOB_CHUNKS_PER_WINDOW
+            isMainFrame -> MAX_MESSAGES_PER_WINDOW
+            else -> MAX_IFRAME_MESSAGES_PER_WINDOW
+        }
+        var allowed = false
+        rateBuckets.compute(key) { _, existing ->
+            if (existing == null || now - existing.windowStartMs >= RATE_WINDOW_MS) {
+                allowed = true
+                RateBucket(now, 1)
+            } else {
+                val nextCount = existing.count + 1
+                allowed = nextCount <= limit
+                existing.copy(count = nextCount)
+            }
+        }
+        return allowed
     }
 
     companion object {
@@ -100,6 +122,14 @@ class ContentBridge(
         private const val MAX_PAYLOAD_BYTES = 65_536
         private const val RATE_WINDOW_MS = 1_000L
         private const val MAX_MESSAGES_PER_WINDOW = 40
+        private const val MAX_BLOB_CHUNKS_PER_WINDOW = 200
+        private const val MAX_IFRAME_MESSAGES_PER_WINDOW = 10
+        private const val MAX_RATE_BUCKETS = 64
+        private val SAFE_JS_FN_NAME_REGEX = Regex("^[A-Za-z_$][A-Za-z0-9_.$]*$")
+
+        val IFRAME_ALLOWED_TYPES = setOf(
+            "media_state_subframe",
+        )
 
         val MAIN_FRAME_ONLY_TYPES = setOf(
             "element_rule_add",
@@ -110,6 +140,9 @@ class ContentBridge(
             "edge_color",
             "ptr_state",
             "blob_download",
+            "blob_download_start",
+            "blob_download_chunk",
+            "blob_download_end",
             "autoconsent_result",
             "clipboard_read_attempt",
         )
@@ -139,6 +172,7 @@ class ContentBridge(
          * Builds a safe `evaluateJavascript` call with every string argument JSON-quoted.
          */
         fun buildSafeJsCall(fnName: String, vararg args: String): String {
+            require(SAFE_JS_FN_NAME_REGEX.matches(fnName)) { "Unsafe JS function name: $fnName" }
             val quoted = args.joinToString(",") { JSONObject.quote(it) }
             return "if(typeof $fnName==='function'){$fnName($quoted);}"
         }

@@ -47,6 +47,7 @@ import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
+import java.util.Locale
 
 private fun insetGroupRowShape(index: Int, count: Int): RoundedCornerShape = when {
     count <= 1 -> RoundedCornerShape(24.dp)
@@ -83,7 +84,7 @@ private fun IosSheetScaffold(
             trailing = if (actionLabel != null && onAction != null) {
                 {
                     Text(
-                        text = actionLabel.lowercase(),
+                        text = actionLabel.lowercase(Locale.ROOT),
                         style = MaterialTheme.typography.bodyLarge,
                         color = palette.danger,
                         modifier = Modifier
@@ -118,7 +119,7 @@ private fun IosSheetScaffold(
             if (empty) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = stringResource(R.string.empty_list).lowercase(),
+                        text = stringResource(R.string.empty_list).lowercase(Locale.ROOT),
                         style = MaterialTheme.typography.bodyLarge,
                         color = palette.textSecondary,
                     )
@@ -194,7 +195,7 @@ fun BookmarksSheet(
                             ) {
                                 Icon(
                                     imageVector = SerenadeIcons.Trash,
-                                    contentDescription = "delete",
+                                    contentDescription = stringResource(R.string.delete),
                                     tint = palette.danger.copy(alpha = 0.85f),
                                     modifier = Modifier.size(17.dp),
                                 )
@@ -336,7 +337,7 @@ fun DownloadsSheet(
                             ) {
                                 Icon(
                                     imageVector = SerenadeIcons.Trash,
-                                    contentDescription = "delete",
+                                    contentDescription = stringResource(R.string.delete),
                                     tint = palette.danger.copy(alpha = 0.85f),
                                     modifier = Modifier.size(17.dp),
                                 )
@@ -383,7 +384,16 @@ fun DownloadsSheet(
     }
 }
 
+@Composable
 private fun formatDownloadSubtitle(item: DownloadEntity): String {
+    val statusText = when (item.status.lowercase(Locale.ROOT)) {
+        "queued" -> stringResource(R.string.download_status_queued)
+        "downloading" -> stringResource(R.string.download_status_downloading)
+        "completed" -> stringResource(R.string.download_status_completed)
+        "failed" -> stringResource(R.string.download_status_failed)
+        "canceled", "cancelled" -> stringResource(R.string.download_status_canceled)
+        else -> item.status
+    }
     val bytesPart = when {
         item.totalBytes > 0 && item.status == "downloading" ->
             "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
@@ -391,11 +401,12 @@ private fun formatDownloadSubtitle(item: DownloadEntity): String {
         item.downloadedBytes > 0 -> formatBytes(item.downloadedBytes)
         else -> null
     }
-    return if (bytesPart != null) "$bytesPart · ${item.status}" else item.status
+    return if (bytesPart != null) "$bytesPart · $statusText" else statusText
 }
 
+@Composable
 private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> String.format(java.util.Locale.ROOT, "%.1f mb", bytes / (1024f * 1024f))
-    bytes >= 1024L -> "${bytes / 1024L} kb"
-    else -> "$bytes b"
+    bytes >= 1024L * 1024L -> String.format(java.util.Locale.ROOT, "%.1f %s", bytes / (1024f * 1024f), stringResource(R.string.unit_mb))
+    bytes >= 1024L -> "${bytes / 1024L} ${stringResource(R.string.unit_kb)}"
+    else -> "$bytes ${stringResource(R.string.unit_b)}"
 }

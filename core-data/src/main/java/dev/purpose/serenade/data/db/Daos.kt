@@ -4,6 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
+import androidx.room3.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -159,6 +160,12 @@ interface OpenTabDao {
 
     @Query("DELETE FROM open_tabs")
     suspend fun clearAll()
+
+    @Transaction
+    suspend fun replaceAll(tabs: List<OpenTabEntity>) {
+        clearAll()
+        if (tabs.isNotEmpty()) insertAll(tabs)
+    }
 }
 
 @Dao

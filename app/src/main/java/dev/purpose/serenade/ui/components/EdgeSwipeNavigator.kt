@@ -61,9 +61,13 @@ fun EdgeSwipeNavigator(
     val lockSlopPx = with(density) { SereneMotion.GestureLockThresholdDp.dp.toPx() }
     val triggerPx = with(density) { 78.dp.toPx() }
     val maxDragPx = with(density) { 120.dp.toPx() }
+    val chevronStartOffsetPx = with(density) { 22.dp.toPx() }
+    val chevronTravelPx = with(density) { 30.dp.toPx() }
 
     val dragX = remember { Animatable(0f) }
+    val chevronPath = remember { Path() }
     var activeEdge by remember { mutableIntStateOf(0) } // -1 back (left), +1 forward (right)
+    var gestureId by remember { mutableIntStateOf(0) }
 
     Box(
         modifier = modifier
@@ -78,6 +82,7 @@ fun EdgeSwipeNavigator(
                         else -> 0
                     }
                     if (edge == 0) return@awaitEachGesture
+                    val currentGestureId = ++gestureId
                     activeEdge = edge
                     scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                         dragX.stop()
@@ -125,7 +130,9 @@ fun EdgeSwipeNavigator(
                         }
                         scope.launch {
                             dragX.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
-                            activeEdge = 0
+                            if (gestureId == currentGestureId) {
+                                activeEdge = 0
+                            }
                         }
                     }
                 }
@@ -133,20 +140,20 @@ fun EdgeSwipeNavigator(
     ) {
         content { if (motionMode == SereneMotionMode.FULL) dragX.value * 0.18f else 0f }
 
-        val progress = (abs(dragX.value) / triggerPx).coerceIn(0f, 1f)
-        if (activeEdge != 0 && progress > 0.04f && motionMode != SereneMotionMode.OFF) {
+        if (activeEdge != 0 && motionMode != SereneMotionMode.OFF) {
             val isBack = activeEdge == -1
             Box(
                 modifier = Modifier
                     .align(if (isBack) Alignment.CenterStart else Alignment.CenterEnd)
                     .size(44.dp)
                     .graphicsLayer {
+                        val progress = (abs(dragX.value) / triggerPx).coerceIn(0f, 1f)
                         translationX = if (isBack) {
-                            -22f + progress * 30f
+                            -chevronStartOffsetPx + progress * chevronTravelPx
                         } else {
-                            22f - progress * 30f
+                            chevronStartOffsetPx - progress * chevronTravelPx
                         }
-                        alpha = progress
+                        alpha = if (progress > 0.04f) progress else 0f
                         val s = 0.72f + 0.28f * progress
                         scaleX = s
                         scaleY = s
@@ -156,6 +163,8 @@ fun EdgeSwipeNavigator(
                 val accent = palette.accent
                 val bg = palette.surfaceElevated.copy(alpha = 0.90f)
                 Canvas(modifier = Modifier.size(38.dp)) {
+                    val progress = (abs(dragX.value) / triggerPx).coerceIn(0f, 1f)
+                    if (progress <= 0.04f) return@Canvas
                     drawCircle(color = bg)
                     drawCircle(
                         color = Color.White.copy(alpha = if (palette.isDark) 0.16f else 0.70f),
@@ -164,19 +173,18 @@ fun EdgeSwipeNavigator(
                     val cx = size.width / 2f
                     val cy = size.height / 2f
                     val off = 4.5.dp.toPx()
-                    val path = Path().apply {
-                        if (isBack) {
-                            moveTo(cx + off * 0.5f, cy - off)
-                            lineTo(cx - off * 0.5f, cy)
-                            lineTo(cx + off * 0.5f, cy + off)
-                        } else {
-                            moveTo(cx - off * 0.5f, cy - off)
-                            lineTo(cx + off * 0.5f, cy)
-                            lineTo(cx - off * 0.5f, cy + off)
-                        }
+                    chevronPath.reset()
+                    if (isBack) {
+                        chevronPath.moveTo(cx + off * 0.5f, cy - off)
+                        chevronPath.lineTo(cx - off * 0.5f, cy)
+                        chevronPath.lineTo(cx + off * 0.5f, cy + off)
+                    } else {
+                        chevronPath.moveTo(cx - off * 0.5f, cy - off)
+                        chevronPath.lineTo(cx + off * 0.5f, cy)
+                        chevronPath.lineTo(cx - off * 0.5f, cy + off)
                     }
                     drawPath(
-                        path = path,
+                        path = chevronPath,
                         color = if (progress >= 0.99f) accent else palette.textPrimary,
                         style = Stroke(
                             width = 2.1.dp.toPx(),

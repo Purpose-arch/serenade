@@ -49,6 +49,7 @@ import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneRowSurface
+import java.util.Locale
 
 private val IosGroupShape = RoundedCornerShape(24.dp)
 
@@ -109,20 +110,20 @@ fun SereneIosNavBar(
             ) {
                 Icon(
                     imageVector = SerenadeIcons.Back,
-                    contentDescription = "back",
+                    contentDescription = backLabel.lowercase(Locale.getDefault()),
                     tint = palette.accent,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(2.dp))
                 Text(
-                    text = backLabel.lowercase(),
+                    text = backLabel.lowercase(Locale.getDefault()),
                     style = MaterialTheme.typography.bodyLarge,
                     color = palette.accent,
                 )
             }
 
             Text(
-                text = title.lowercase(),
+                text = title.lowercase(Locale.getDefault()),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = palette.textPrimary,
                 maxLines = 1,
@@ -154,7 +155,7 @@ fun SereneSectionHeader(
 ) {
     val palette = LocalSerenePalette.current
     Text(
-        text = title.lowercase(),
+        text = title.lowercase(Locale.getDefault()),
         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal),
         color = palette.textSecondary,
         modifier = modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp, top = 6.dp),
@@ -168,7 +169,7 @@ fun SereneSectionFooter(
 ) {
     val palette = LocalSerenePalette.current
     Text(
-        text = text.lowercase(),
+        text = text.lowercase(Locale.getDefault()),
         style = MaterialTheme.typography.bodySmall,
         color = palette.textSecondary.copy(alpha = 0.85f),
         modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
@@ -176,7 +177,7 @@ fun SereneSectionFooter(
 }
 
 /**
- * Authentic iOS 15 inset-grouped card container (`10.dp` corner radius).
+ * Inset-grouped card container (`24.dp` corner radius).
  */
 @Composable
 fun SereneInsetGroupCard(
@@ -277,7 +278,7 @@ fun SereneInsetRow(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title.lowercase(),
+                text = title.lowercase(Locale.getDefault()),
                 style = MaterialTheme.typography.bodyLarge,
                 color = titleColor ?: palette.textPrimary,
                 maxLines = 1,
@@ -286,7 +287,7 @@ fun SereneInsetRow(
             if (!subtitle.isNullOrBlank()) {
                 Spacer(Modifier.height(1.dp))
                 Text(
-                    text = subtitle.lowercase(),
+                    text = subtitle.lowercase(Locale.getDefault()),
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                     maxLines = 2,

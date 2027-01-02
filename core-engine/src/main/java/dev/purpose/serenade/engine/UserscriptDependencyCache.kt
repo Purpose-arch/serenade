@@ -31,17 +31,28 @@ class UserscriptDependencyCache(
         if (!expectedSha256Hex.isNullOrBlank() && !actualHash.equals(expectedSha256Hex.trim(), ignoreCase = true)) {
             return false
         }
+        if (entries.size >= MAX_ENTRIES && !entries.containsKey(cleanUrl)) {
+            pruneExpired(nowMs)
+            if (entries.size >= MAX_ENTRIES) {
+                entries.entries.minByOrNull { it.value.fetchedAtMs }?.key?.let { entries.remove(it) }
+            }
+        }
         entries[cleanUrl] = CachedDependency(cleanUrl, content, actualHash, nowMs)
         return true
     }
 
     fun getFresh(url: String, nowMs: Long = System.currentTimeMillis()): CachedDependency? {
-        val dep = entries[url.trim()] ?: return null
+        val cleanUrl = url.trim()
+        val dep = entries[cleanUrl] ?: return null
         if (nowMs - dep.fetchedAtMs > maxAgeMs) {
-            entries.remove(url.trim())
+            entries.remove(cleanUrl)
             return null
         }
         return dep
+    }
+
+    private fun pruneExpired(nowMs: Long) {
+        entries.entries.removeIf { (_, dep) -> nowMs - dep.fetchedAtMs > maxAgeMs }
     }
 
     fun clear() {
@@ -50,6 +61,7 @@ class UserscriptDependencyCache(
 
     companion object {
         const val DEFAULT_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+        private const val MAX_ENTRIES = 128
 
         fun sha256Hex(text: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))

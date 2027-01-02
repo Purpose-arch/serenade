@@ -29,6 +29,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +58,7 @@ import dev.purpose.serenade.design.theme.performSereneTabClose
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Closed-tabs archive sheet in iOS 15 inset-grouped style.
@@ -90,14 +92,14 @@ fun ArchiveSheet(
     ) {
         SereneIosNavBar(
             title = stringResource(R.string.archive),
-            backLabel = "tabs",
+            backLabel = stringResource(R.string.tabs),
             onBack = onClose,
             showDivider = scrolled,
             backgroundColor = groupedBg,
             trailing = if (items.isNotEmpty()) {
                 {
                     Text(
-                        text = stringResource(R.string.clear).lowercase(),
+                        text = stringResource(R.string.clear).lowercase(Locale.ROOT),
                         style = MaterialTheme.typography.bodyLarge,
                         color = palette.danger,
                         modifier = Modifier
@@ -127,7 +129,7 @@ fun ArchiveSheet(
         if (items.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = stringResource(R.string.empty_list).lowercase(),
+                    text = stringResource(R.string.empty_list).lowercase(Locale.ROOT),
                     style = MaterialTheme.typography.bodyLarge,
                     color = palette.textSecondary,
                 )
@@ -143,20 +145,9 @@ fun ArchiveSheet(
                     items = items,
                     key = { _, item -> item.id },
                 ) { index, item ->
-                    val reveal = remember(item.id) {
-                        Animatable(if (motionMode == SereneMotionMode.FULL) 0f else 1f)
-                    }
                     val swipeX = remember(item.id) { Animatable(0f) }
-
-                    LaunchedEffect(item.id, motionMode) {
-                        if (motionMode != SereneMotionMode.FULL) {
-                            reveal.snapTo(1f)
-                        } else {
-                            val d = SereneMotion.staggerDelayMs(index).toLong()
-                            if (d > 0L) delay(d)
-                            reveal.animateTo(1f, SereneMotion.SpatialSpring)
-                        }
-                    }
+                    var isSwipingRow by remember(item.id) { androidx.compose.runtime.mutableStateOf(false) }
+                    val swipeLiveX = remember(item.id) { androidx.compose.runtime.mutableFloatStateOf(0f) }
 
                     val shape = when {
                         items.size == 1 -> RoundedCornerShape(24.dp)
@@ -170,33 +161,34 @@ fun ArchiveSheet(
                             .fillMaxWidth()
                             .animateItem()
                             .graphicsLayer {
-                                val r = reveal.value
-                                translationX = swipeX.value
-                                translationY = (1f - r) * 14f * density.density
-                                alpha = r.coerceIn(0f, 1f)
-                                val s = 0.96f + 0.04f * r
-                                scaleX = s
-                                scaleY = s
+                                translationX = if (isSwipingRow) swipeLiveX.floatValue else swipeX.value
                             }
                             .pointerInput(item.id, restoreThresholdPx) {
                                 detectHorizontalDragGestures(
                                     onDragCancel = {
+                                        val currentX = if (isSwipingRow) swipeLiveX.floatValue else swipeX.value
+                                        isSwipingRow = false
                                         scope.launch {
+                                            swipeX.snapTo(currentX)
                                             swipeX.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
                                         }
                                     },
                                     onDragEnd = {
-                                        if (swipeX.value >= restoreThresholdPx) {
+                                        val currentX = if (isSwipingRow) swipeLiveX.floatValue else swipeX.value
+                                        isSwipingRow = false
+                                        if (currentX >= restoreThresholdPx) {
                                             view.performSereneTabClose()
                                             onRestore(item)
                                         } else {
                                             scope.launch {
+                                                swipeX.snapTo(currentX)
                                                 swipeX.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
                                             }
                                         }
                                     },
                                     onHorizontalDrag = { change, dragAmount ->
-                                        val raw = (swipeX.value + dragAmount).coerceAtLeast(0f)
+                                        val base = if (isSwipingRow) swipeLiveX.floatValue else swipeX.value
+                                        val raw = (base + dragAmount).coerceAtLeast(0f)
                                         val banded = if (raw > restoreThresholdPx) {
                                             restoreThresholdPx + SereneDockPhysics.rubberBand(
                                                 raw - restoreThresholdPx,
@@ -206,9 +198,8 @@ fun ArchiveSheet(
                                             raw
                                         }
                                         change.consume()
-                                        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                            swipeX.snapTo(banded)
-                                        }
+                                        isSwipingRow = true
+                                        swipeLiveX.floatValue = banded
                                     },
                                 )
                             }

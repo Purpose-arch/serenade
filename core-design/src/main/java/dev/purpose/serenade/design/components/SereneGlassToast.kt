@@ -49,6 +49,7 @@ import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 data class SereneToastData(
     val id: Long,
@@ -353,7 +354,7 @@ private fun SereneToastPill(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = toast.message.lowercase(),
+                text = toast.message.lowercase(Locale.ROOT),
                 style = MaterialTheme.typography.labelLarge,
                 color = palette.textPrimary,
                 maxLines = 1,
@@ -367,7 +368,7 @@ private fun SereneToastPill(
                     color = palette.textSecondary,
                 )
                 Text(
-                    text = toast.actionLabel.lowercase(),
+                    text = toast.actionLabel.lowercase(Locale.ROOT),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.accent,
                     maxLines = 1,

@@ -56,6 +56,7 @@ import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
+import java.util.Locale
 
 private val ImageSheetShape = RoundedCornerShape(26.dp)
 private val ActionTileShape = RoundedCornerShape(16.dp)
@@ -83,11 +84,16 @@ fun ImageContextMenu(
     val minDismissThresholdPx = with(density) { 56.dp.toPx() }
     val staggerOffsetPx = with(density) { 14.dp.toPx() }
     val scope = rememberCoroutineScope()
-    var sheetHeightPx by remember { mutableFloatStateOf(1f) }
+    val fallbackHeightPx = with(density) { 200.dp.toPx() }
+    var sheetHeightPx by remember(fallbackHeightPx) { mutableFloatStateOf(fallbackHeightPx) }
     val progress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+    var isDraggingSheet by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val dragLiveOffsetY = remember { mutableFloatStateOf(0f) }
+    val currentDragY = { if (isDraggingSheet) dragLiveOffsetY.floatValue else dragOffsetY.value }
 
     androidx.activity.compose.PredictiveBackHandler(enabled = imageUrl != null) { progressFlow ->
+        dragOffsetY.stop()
         try {
             progressFlow.collect { event ->
                 val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
@@ -128,9 +134,10 @@ fun ImageContextMenu(
     val tileRimTop = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
     val tileRimBottom = if (palette.isDark) Color.White.copy(alpha = 0.03f) else Color.Black.copy(alpha = 0.03f)
     val grabberColor = if (palette.isDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.18f)
-    val displayLabel = remember(activeUrl) {
+    val imageLabel = stringResource(R.string.image_label)
+    val displayLabel = remember(activeUrl, imageLabel) {
         if (activeUrl.startsWith("data:", ignoreCase = true)) {
-            "image"
+            imageLabel
         } else {
             activeUrl.substringBefore('?').substringAfterLast('/').ifBlank { activeUrl.substringAfter("://") }
         }
@@ -141,7 +148,7 @@ fun ImageContextMenu(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val dragFactor = (1f - (dragOffsetY.value / sheetHeightPx.coerceAtLeast(1f))).coerceIn(0f, 1f)
+                    val dragFactor = (1f - (currentDragY() / sheetHeightPx.coerceAtLeast(1f))).coerceIn(0f, 1f)
                     alpha = (progress.value * dragFactor).coerceIn(0f, 1f)
                 }
                 .background(Color.Black.copy(alpha = if (palette.isDark) 0.38f else 0.18f))
@@ -162,13 +169,13 @@ fun ImageContextMenu(
                 .graphicsLayer {
                     if (reducedMotion) {
                         alpha = progress.value.coerceIn(0f, 1f)
-                        translationY = dragOffsetY.value
+                        translationY = currentDragY()
                     } else {
                         val pv = progress.value.coerceIn(0f, 1f)
                         val s = 0.94f + 0.06f * pv
                         scaleX = s
                         scaleY = s
-                        translationY = (sheetHeightPx + extraOffsetPx) * (1f - pv) + dragOffsetY.value
+                        translationY = (sheetHeightPx + extraOffsetPx) * (1f - pv) + currentDragY()
                     }
                 }
                 .pointerInput(sheetHeightPx, minDismissThresholdPx) {
@@ -176,20 +183,30 @@ fun ImageContextMenu(
                     detectVerticalDragGestures(
                         onDragStart = {
                             vt.resetTracking()
+                            dragLiveOffsetY.floatValue = currentDragY()
+                            isDraggingSheet = true
                             scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.stop() }
                         },
                         onDragCancel = {
-                            scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
+                            val current = dragLiveOffsetY.floatValue
+                            isDraggingSheet = false
+                            scope.launch {
+                                dragOffsetY.snapTo(current)
+                                dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
+                            }
                         },
                         onDragEnd = {
                             val vy = vt.calculateVelocity().y
+                            val current = dragLiveOffsetY.floatValue
+                            isDraggingSheet = false
                             val threshold = (sheetHeightPx * 0.28f).coerceAtLeast(minDismissThresholdPx)
-                            val projected = dragOffsetY.value + vy * 0.12f
+                            val projected = current + vy * 0.12f
                             if (projected > threshold) {
                                 view.performSereneSegmentTick()
                                 onDismiss()
                             } else {
                                 scope.launch {
+                                    dragOffsetY.snapTo(current)
                                     dragOffsetY.animateTo(
                                         targetValue = 0f,
                                         animationSpec = SereneMotion.SettleSpring,
@@ -200,14 +217,14 @@ fun ImageContextMenu(
                         },
                         onVerticalDrag = { change, amount ->
                             vt.addPosition(change.uptimeMillis, change.position)
-                            val raw = dragOffsetY.value + amount
+                            val raw = dragLiveOffsetY.floatValue + amount
                             val damped = if (raw < 0f) {
                                 -dev.purpose.serenade.design.theme.SereneDockPhysics.rubberBand(-raw, 28f * density.density)
                             } else {
                                 raw
                             }
                             change.consume()
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
+                            dragLiveOffsetY.floatValue = damped
                         },
                     )
                 }
@@ -236,7 +253,7 @@ fun ImageContextMenu(
             )
             Spacer(Modifier.height(12.dp))
             Text(
-                text = displayLabel.lowercase(),
+                text = displayLabel.lowercase(Locale.ROOT),
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary,
                 maxLines = 1,
@@ -363,7 +380,7 @@ private fun ImageActionTile(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = label.lowercase(),
+            text = label.lowercase(Locale.ROOT),
             style = MaterialTheme.typography.labelSmall,
             color = palette.textSecondary,
             maxLines = 1,

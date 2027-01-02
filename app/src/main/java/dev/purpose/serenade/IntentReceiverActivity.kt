@@ -1,7 +1,9 @@
 package dev.purpose.serenade
 
 import android.app.Activity
+import android.app.SearchManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 
 /**
@@ -23,8 +25,15 @@ class IntentReceiverActivity : Activity() {
                     Intent.FLAG_ACTIVITY_NO_ANIMATION,
             )
             if (target != null) {
-                action = Intent.ACTION_VIEW
-                data = android.net.Uri.parse(target)
+                val parsed = Uri.parse(target)
+                val scheme = parsed.scheme?.lowercase(java.util.Locale.ROOT)
+                if (scheme == "http" || scheme == "https") {
+                    action = Intent.ACTION_VIEW
+                    data = parsed
+                } else {
+                    action = Intent.ACTION_WEB_SEARCH
+                    putExtra(SearchManager.QUERY, target)
+                }
             } else if (incoming != null) {
                 action = incoming.action
                 data = incoming.data

@@ -83,11 +83,17 @@
     }, mode === 'reduced' ? 150 : 230);
   }
 
-  function start(host, selectors) {
+  function start(host, selectors, labels) {
     stop(true);
     var list = Array.isArray(selectors) ? selectors.slice() : [];
     if (!document.body) return false;
     ensureStyles();
+
+    var l = labels && typeof labels === 'object' ? labels : {};
+    var txtHiddenBlocks = typeof l.hiddenBlocks === 'string' && l.hiddenBlocks ? l.hiddenBlocks : 'hidden blocks';
+    var txtEmpty = typeof l.empty === 'string' && l.empty ? l.empty : 'no hidden blocks for this site';
+    var txtRestore = typeof l.restore === 'string' && l.restore ? l.restore : 'restore';
+    var txtClose = typeof l.close === 'string' && l.close ? l.close : 'close';
 
     var mode = motionMode();
     var accent = '#FF453A';
@@ -138,7 +144,7 @@
     var closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.setAttribute(ROOT_ATTR, '1');
-    closeBtn.setAttribute('aria-label', 'close');
+    closeBtn.setAttribute('aria-label', txtClose);
     closeBtn.style.cssText =
       'width:28px;height:28px;border:0;border-radius:999px;padding:0;' +
       'display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;' +
@@ -158,13 +164,24 @@
       'display:flex;flex-direction:column;gap:8px;overflow-y:auto;min-height:0;';
     bar.appendChild(listWrap);
 
+    function isSafeCssSelector(s) {
+      if (typeof s !== 'string' || !s || s.length > 512) return false;
+      if (/[{};<>]/.test(s)) return false;
+      try {
+        document.querySelector(s);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
     function applyRuleRemoval(sel) {
       if (typeof window.__serenadeApplyUserRules === 'function') {
         window.__serenadeApplyUserRules(list);
       } else {
         var st = document.getElementById(USER_RULES_STYLE_ID);
         if (st) {
-          st.textContent = list.map(function (s) {
+          st.textContent = list.filter(isSafeCssSelector).map(function (s) {
             return s + '{display:none!important;visibility:hidden!important;}';
           }).join('\n');
         }
@@ -185,14 +202,14 @@
 
     function updateHeader() {
       if (list.length) {
-        title.textContent = 'hidden blocks';
+        title.textContent = txtHiddenBlocks;
         badge.textContent = String(list.length);
         badge.style.display = 'inline-flex';
         if (typeof window.__serenadeBounceBadge === 'function') {
           window.__serenadeBounceBadge(badge);
         }
       } else {
-        title.textContent = 'no hidden blocks for this site';
+        title.textContent = txtEmpty;
         badge.style.display = 'none';
       }
     }
@@ -219,7 +236,7 @@
         var del = document.createElement('button');
         del.type = 'button';
         del.setAttribute(ROOT_ATTR, '1');
-        del.textContent = 'restore';
+        del.textContent = txtRestore;
         del.style.cssText =
           'border:0;border-radius:10px;height:32px;min-width:74px;padding:0 12px;flex-shrink:0;' +
           'background:' + accent + ';color:#FFFFFF;font-size:12px;font-weight:600;cursor:pointer;';

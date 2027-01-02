@@ -1,5 +1,6 @@
 package dev.purpose.serenade.ui.controllers
 
+import dev.purpose.serenade.data.db.SitePreferenceEntity
 import dev.purpose.serenade.data.policy.CookieMode
 import dev.purpose.serenade.data.policy.CookiesControlStore
 import dev.purpose.serenade.data.policy.SitePolicy
@@ -7,6 +8,7 @@ import dev.purpose.serenade.data.repository.BrowserRepository
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -32,6 +34,24 @@ class SitePolicyController(
                     val loaded = list.map { it.selector }
                     elementRulesCache.compute(host) { _, existing ->
                         if (existing.isNullOrEmpty()) loaded else (existing + loaded).distinct()
+                    }
+                }
+            runCatching { repository.sitePreferences.first() }
+                .getOrDefault(emptyList())
+                .forEach { entity ->
+                    val h = SitePolicy.normalizeHost(entity.host)
+                    if (h.isNotEmpty()) {
+                        val key = "${SitePolicy.DEFAULT_PROFILE_ID}::$h"
+                        policyCache.putIfAbsent(
+                            key,
+                            SitePolicy(
+                                profileId = SitePolicy.DEFAULT_PROFILE_ID,
+                                host = h,
+                                adblockEnabled = !entity.adblockDisabled,
+                                thirdPartyCookiesAllowed = entity.thirdPartyCookiesAllowed,
+                                desktopMode = entity.desktopMode,
+                            ),
+                        )
                     }
                 }
         }
@@ -90,9 +110,27 @@ class SitePolicyController(
     }
 
     fun updatePolicy(policy: SitePolicy) {
-        val key = "${policy.profileId}::${SitePolicy.normalizeHost(policy.host)}"
-        policyCache[key] = policy
-        cookiesStore.setMode(policy.host, policy.cookieMode)
+        val normalizedHost = SitePolicy.normalizeHost(policy.host)
+        val normalized = policy.copy(host = normalizedHost)
+        val key = "${normalized.profileId}::$normalizedHost"
+        policyCache[key] = normalized
+        cookiesStore.setMode(normalizedHost, normalized.cookieMode)
+        if (normalizedHost.isNotEmpty() && normalized.profileId == SitePolicy.DEFAULT_PROFILE_ID) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val existing = repository.getSitePreference(normalizedHost)
+                    repository.upsertSitePreference(
+                        SitePreferenceEntity(
+                            host = normalizedHost,
+                            darkModeOverride = existing?.darkModeOverride,
+                            thirdPartyCookiesAllowed = normalized.thirdPartyCookiesAllowed,
+                            desktopMode = normalized.desktopMode,
+                            adblockDisabled = !normalized.adblockEnabled,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     fun toggleTemporaryRelaxation(host: String): Boolean {

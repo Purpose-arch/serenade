@@ -30,6 +30,7 @@ class TabSessionController(
     private val scope: CoroutineScope,
     private val onToast: (message: String, actionLabel: String?, onAction: (() -> Unit)?) -> Unit,
     private val onActiveTabChanged: () -> Unit,
+    private val onTabClosed: (tabId: String) -> Unit = {},
 ) {
     private val initialTab = BrowserTab()
 
@@ -45,6 +46,12 @@ class TabSessionController(
     private var lastNormalTabId: String = initialTab.id
     private var lastPrivateTabId: String? = null
     private var persistJob: Job? = null
+
+    private data class ClosedUndoSnapshot(
+        val tab: BrowserTab,
+        val savedState: android.os.Bundle?,
+    )
+    private var lastClosedUndo: ClosedUndoSnapshot? = null
 
     val activeTab: BrowserTab
         get() {
@@ -111,9 +118,19 @@ class TabSessionController(
     fun closeTab(tabId: String) {
         val list = _tabs.value
         val target = list.firstOrNull { it.id == tabId } ?: return
+        val savedBundle = if (!target.isPrivate && !target.isNewTab) {
+            webViewPool.getExisting(tabId)?.let { wv ->
+                android.os.Bundle().also { b -> runCatching { wv.saveState(b) } }.takeIf { !it.isEmpty }
+            } ?: target.savedState
+        } else {
+            null
+        }
+        onTabClosed(tabId)
         webViewPool.destroyTab(tabId, target.isPrivate)
         thumbnailCache.remove(tabId)
         if (!target.isPrivate && !target.isNewTab) {
+            val snapshot = ClosedUndoSnapshot(target, savedBundle)
+            lastClosedUndo = snapshot
             val archivedIdDeferred = CompletableDeferred<Long>()
             scope.launch { archivedIdDeferred.complete(repository.archiveClosedTab(target.url, target.title)) }
             onToast("closed", "undo") {
@@ -121,7 +138,26 @@ class TabSessionController(
                     val archivedId = archivedIdDeferred.await()
                     if (archivedId > 0L) repository.removeClosedTab(archivedId)
                 }
-                openNewTab(target.url, isPrivate = false)
+                val undoSnap = lastClosedUndo?.takeIf { it.tab.id == snapshot.tab.id }
+                lastClosedUndo = null
+                if (undoSnap != null) {
+                    val restored = BrowserTab(
+                        url = undoSnap.tab.url,
+                        title = undoSnap.tab.title,
+                        isPrivate = false,
+                        isDesktopMode = undoSnap.tab.isDesktopMode,
+                        savedState = undoSnap.savedState,
+                    )
+                    lastNormalTabId = restored.id
+                    _tabs.update { it + restored }
+                    _activeTabId.value = restored.id
+                    _isPrivateMode.value = false
+                    trimPool()
+                    onActiveTabChanged()
+                    persistOpenTabs()
+                } else {
+                    openNewTab(target.url, isPrivate = false)
+                }
             }
         }
         val remaining = list.filterNot { it.id == tabId }
@@ -186,11 +222,15 @@ class TabSessionController(
     }
 
     fun closeAllPrivateTabs() {
-        _tabs.value.filter { it.isPrivate }.forEach { tab ->
+        val privateTabs = _tabs.value.filter { it.isPrivate }
+        privateTabs.forEach { tab ->
+            onTabClosed(tab.id)
             webViewPool.destroyTab(tab.id, isPrivate = true)
             thumbnailCache.remove(tab.id)
         }
-        webViewPool.wipePrivateProfile()
+        if (privateTabs.isEmpty()) {
+            webViewPool.wipePrivateProfile()
+        }
         lastPrivateTabId = null
         val normalTabs = _tabs.value.filterNot { it.isPrivate }
         if (normalTabs.isEmpty()) {
@@ -206,7 +246,9 @@ class TabSessionController(
         }
         _isPrivateMode.value = false
         onToast("private tabs cleared", null, null)
+        trimPool()
         onActiveTabChanged()
+        persistOpenTabs()
     }
 
     fun restoreClosedTab(entry: ClosedTabEntity) {
@@ -215,9 +257,13 @@ class TabSessionController(
     }
 
     fun updateTab(tabId: String, transform: (BrowserTab) -> BrowserTab) {
-        var changed = false
-        val next = _tabs.value.map { t -> if (t.id == tabId) transform(t).also { if (it !== t) changed = true } else t }
-        if (changed) _tabs.value = next
+        _tabs.update { current ->
+            var changed = false
+            val next = current.map { t ->
+                if (t.id == tabId) transform(t).also { if (it !== t) changed = true } else t
+            }
+            if (changed) next else current
+        }
     }
 
     fun captureThumbnail(tabId: String, webView: WebView?) {
@@ -250,7 +296,7 @@ class TabSessionController(
     }
 
     fun trimUnderMemoryPressure() {
-        val protected = _tabs.value.filter { it.isAudioPlaying }.map { it.id }.toSet()
+        val protected = _tabs.value.filter { it.isAudioPlaying || it.isPrivate }.map { it.id }.toSet()
         val hibernated = webViewPool.trimUnderMemoryPressure(_activeTabId.value, protected)
         if (hibernated.isEmpty()) return
         _tabs.update { list -> list.map { t -> hibernated[t.id]?.let { b -> t.copy(isHibernated = true, savedState = b) } ?: t } }

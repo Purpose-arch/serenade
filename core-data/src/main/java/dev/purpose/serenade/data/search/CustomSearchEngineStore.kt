@@ -1,5 +1,6 @@
 package dev.purpose.serenade.data.search
 
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -25,34 +26,32 @@ class CustomSearchEngineStore {
     fun addOrUpdateEngine(engine: CustomSearchEngine): Boolean {
         val cleanTemplate = engine.urlTemplate.trim()
         if (engine.id.isBlank() || engine.name.isBlank() || !cleanTemplate.contains("%s")) return false
-        if (!cleanTemplate.startsWith("https://", ignoreCase = true) &&
-            !cleanTemplate.startsWith("http://", ignoreCase = true)
-        ) {
-            return false
-        }
-        engines[engine.id.lowercase()] = engine.copy(id = engine.id.lowercase(), urlTemplate = cleanTemplate)
+        if (!isAllowedTemplateScheme(cleanTemplate)) return false
+        val normalizedId = engine.id.lowercase(Locale.ROOT)
+        engines[normalizedId] = engine.copy(id = normalizedId, urlTemplate = cleanTemplate)
         return true
     }
 
     fun removeEngine(id: String) {
-        engines.remove(id.lowercase())
+        engines.remove(id.lowercase(Locale.ROOT))
         if (activeEngineId.equals(id, ignoreCase = true)) activeEngineId = null
     }
 
-    fun listEngines(): List<CustomSearchEngine> = engines.values.sortedBy { it.name.lowercase() }
+    fun listEngines(): List<CustomSearchEngine> = engines.values.sortedBy { it.name.lowercase(Locale.ROOT) }
 
-    fun activeEngine(): CustomSearchEngine? = activeEngineId?.lowercase()?.let { engines[it] }
+    fun activeEngine(): CustomSearchEngine? = activeEngineId?.lowercase(Locale.ROOT)?.let { engines[it] }
 
     fun setBang(bang: String, urlTemplate: String): Boolean {
-        val key = bang.trim().lowercase().let { if (it.startsWith("!")) it else "!$it" }
+        val key = bang.trim().lowercase(Locale.ROOT).let { if (it.startsWith("!")) it else "!$it" }
         val cleanTemplate = urlTemplate.trim()
         if (key.length < 2 || !cleanTemplate.contains("%s")) return false
+        if (!isAllowedTemplateScheme(cleanTemplate)) return false
         bangs[key] = cleanTemplate
         return true
     }
 
     fun removeBang(bang: String) {
-        val key = bang.trim().lowercase().let { if (it.startsWith("!")) it else "!$it" }
+        val key = bang.trim().lowercase(Locale.ROOT).let { if (it.startsWith("!")) it else "!$it" }
         bangs.remove(key)
     }
 
@@ -61,10 +60,14 @@ class CustomSearchEngineStore {
         if (!trimmed.startsWith("!")) return null
         val spaceIdx = trimmed.indexOf(' ')
         if (spaceIdx <= 1) return null
-        val bang = trimmed.substring(0, spaceIdx).lowercase()
+        val bang = trimmed.substring(0, spaceIdx).lowercase(Locale.ROOT)
         val query = trimmed.substring(spaceIdx + 1).trim()
         if (query.isEmpty()) return null
         val template = bangs[bang] ?: return null
         return template.replace("%s", encode(query))
     }
+
+    private fun isAllowedTemplateScheme(template: String): Boolean =
+        template.startsWith("https://", ignoreCase = true) ||
+            template.startsWith("http://", ignoreCase = true)
 }

@@ -64,7 +64,8 @@ class DownloadsController(
             )
             if (saved != null) {
                 val (savedUri, byteCount) = saved
-                val id = repository.recordDownload(dataUrl.take(128), fileName, mimeType)
+                val marker = if (dataUrl.startsWith("data:", ignoreCase = true)) "data://local" else "blob://local"
+                val id = repository.recordDownload(marker, fileName, mimeType)
                 repository.updateDownload(id, byteCount, byteCount, "completed", savedUri)
             } else {
                 onToast("could not save: $fileName", null, null, null)

@@ -1,7 +1,6 @@
 package dev.purpose.serenade.design.components
 
 import android.content.Context
-import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -30,30 +29,14 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import dev.purpose.serenade.design.theme.AnimationPreset
-import dev.purpose.serenade.design.theme.SereneMotionState
+import dev.purpose.serenade.design.theme.isReducedMotionActive
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.tanh
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-private fun readReducedMotionSetting(context: Context): Boolean {
-    if (SereneMotionState.preset == AnimationPreset.OFF ||
-        SereneMotionState.preset == AnimationPreset.REDUCED
-    ) {
-        return true
-    }
-    return try {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    } catch (_: Throwable) {
-        false
-    }
-}
+private fun readReducedMotionSetting(context: Context): Boolean = isReducedMotionActive(context)
 
 private val PressSpatialSpring get() = dev.purpose.serenade.design.theme.SereneMotion.TouchSpring
 private val ReleaseSpatialSpring get() = dev.purpose.serenade.design.theme.SereneMotion.SettleSpring

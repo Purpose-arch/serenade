@@ -61,6 +61,7 @@ import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError
 import dev.purpose.serenade.ui.PendingExternalAppPrompt
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 private val IosAlertShape = RoundedCornerShape(24.dp)
 
@@ -111,7 +112,7 @@ private fun DialogActionButton(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = label.lowercase(),
+            text = label.lowercase(Locale.ROOT),
             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = fontWeight),
             color = color,
             modifier = Modifier.graphicsLayer {
@@ -145,12 +146,12 @@ fun MonochromeDialogFrame(
     val backScale = remember { androidx.compose.animation.core.Animatable(1f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.activity.compose.PredictiveBackHandler(enabled = true) { progressFlow ->
+        backScale.stop()
         try {
             progressFlow.collect { event ->
                 val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
                 backScale.snapTo(1f - 0.08f * p)
             }
-            backScale.snapTo(1f)
             onDismiss()
         } catch (_: kotlinx.coroutines.CancellationException) {
             scope.launch { backScale.animateTo(1f, SereneMotion.SettleSpring) }
@@ -194,7 +195,7 @@ fun MonochromeDialogFrame(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = title.lowercase(),
+                    text = title.lowercase(Locale.ROOT),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.textPrimary,
                     textAlign = TextAlign.Center,
@@ -270,35 +271,41 @@ fun BrowserDialogsHost(
     var retainedSsl by remember { mutableStateOf(sslError) }
     var retainedExternalApp by remember { mutableStateOf(externalApp) }
 
-    LaunchedEffect(permission) {
+    val permissionTransition = remember { androidx.compose.animation.core.MutableTransitionState(permission != null) }
+    val jsTransition = remember { androidx.compose.animation.core.MutableTransitionState(jsDialog != null) }
+    val sslTransition = remember { androidx.compose.animation.core.MutableTransitionState(sslError != null) }
+    val externalAppTransition = remember { androidx.compose.animation.core.MutableTransitionState(externalApp != null) }
+
+    permissionTransition.targetState = permission != null
+    jsTransition.targetState = jsDialog != null
+    sslTransition.targetState = sslError != null
+    externalAppTransition.targetState = externalApp != null
+
+    LaunchedEffect(permission, permissionTransition.isIdle, permissionTransition.currentState) {
         if (permission != null) {
             retainedPermission = permission
-        } else if (retainedPermission != null) {
-            kotlinx.coroutines.delay(260L)
+        } else if (permissionTransition.isIdle && !permissionTransition.currentState) {
             retainedPermission = null
         }
     }
-    LaunchedEffect(jsDialog) {
+    LaunchedEffect(jsDialog, jsTransition.isIdle, jsTransition.currentState) {
         if (jsDialog != null) {
             retainedJs = jsDialog
-        } else if (retainedJs != null) {
-            kotlinx.coroutines.delay(260L)
+        } else if (jsTransition.isIdle && !jsTransition.currentState) {
             retainedJs = null
         }
     }
-    LaunchedEffect(sslError) {
+    LaunchedEffect(sslError, sslTransition.isIdle, sslTransition.currentState) {
         if (sslError != null) {
             retainedSsl = sslError
-        } else if (retainedSsl != null) {
-            kotlinx.coroutines.delay(260L)
+        } else if (sslTransition.isIdle && !sslTransition.currentState) {
             retainedSsl = null
         }
     }
-    LaunchedEffect(externalApp) {
+    LaunchedEffect(externalApp, externalAppTransition.isIdle, externalAppTransition.currentState) {
         if (externalApp != null) {
             retainedExternalApp = externalApp
-        } else if (retainedExternalApp != null) {
-            kotlinx.coroutines.delay(260L)
+        } else if (externalAppTransition.isIdle && !externalAppTransition.currentState) {
             retainedExternalApp = null
         }
     }
@@ -317,7 +324,7 @@ fun BrowserDialogsHost(
     }
 
     AnimatedVisibility(
-        visible = permission != null,
+        visibleState = permissionTransition,
         enter = enterFade,
         exit = exitFade,
     ) {
@@ -344,7 +351,7 @@ fun BrowserDialogsHost(
     }
 
     AnimatedVisibility(
-        visible = jsDialog != null,
+        visibleState = jsTransition,
         enter = enterFade,
         exit = exitFade,
     ) {
@@ -412,7 +419,7 @@ fun BrowserDialogsHost(
     }
 
     AnimatedVisibility(
-        visible = sslError != null,
+        visibleState = sslTransition,
         enter = enterFade,
         exit = exitFade,
     ) {
@@ -439,7 +446,7 @@ fun BrowserDialogsHost(
     }
 
     AnimatedVisibility(
-        visible = externalApp != null,
+        visibleState = externalAppTransition,
         enter = enterFade,
         exit = exitFade,
     ) {
@@ -484,13 +491,13 @@ fun CrashRecoveryOverlay(onReload: () -> Unit) {
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = stringResource(R.string.tab_crashed).lowercase(),
+            text = stringResource(R.string.tab_crashed).lowercase(Locale.ROOT),
             style = MaterialTheme.typography.titleMedium,
             color = palette.textPrimary,
         )
         Spacer(Modifier.height(18.dp))
         SereneGlassPrimaryButton(
-            text = stringResource(R.string.reload).lowercase(),
+            text = stringResource(R.string.reload).lowercase(Locale.ROOT),
             onClick = onReload,
         )
     }

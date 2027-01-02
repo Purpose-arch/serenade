@@ -72,8 +72,12 @@ class PageToolsController(
 
     fun copyImage(imageUrl: String, userAgent: String?) {
         scope.launch {
-            val copied = ImageActionHelper.copyImage(app, imageUrl, userAgent)
-            onToast(if (copied) "image copied" else "link copied", null, null)
+            val message = when (ImageActionHelper.copyImage(app, imageUrl, userAgent)) {
+                ImageActionHelper.CopyImageResult.IMAGE -> "image copied"
+                ImageActionHelper.CopyImageResult.URL -> "link copied"
+                ImageActionHelper.CopyImageResult.FAILED -> "could not copy image"
+            }
+            onToast(message, null, null)
         }
     }
 
@@ -82,37 +86,41 @@ class PageToolsController(
     }
 
     fun startElementZapper(webView: WebView) {
-        val script = dev.purpose.serenade.engine.EngineBootstrap.loadJsAsset(app, "element_picker.js")
-        webView.post {
-            if (script.isNotBlank()) {
-                webView.evaluateJavascript(
-                    "if(typeof window.__serenadeStartElementZapper!=='function'){$script};if(typeof window.__serenadeStartElementZapper==='function'){window.__serenadeStartElementZapper();}",
-                    null,
-                )
-            } else {
-                webView.evaluateJavascript(
-                    "if(typeof window.__serenadeStartElementZapper==='function'){window.__serenadeStartElementZapper();}",
-                    null,
-                )
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val script = dev.purpose.serenade.engine.EngineBootstrap.loadJsAsset(app, "element_picker.js")
+            webView.post {
+                if (script.isNotBlank()) {
+                    webView.evaluateJavascript(
+                        "if(typeof window.__serenadeStartElementZapper!=='function'){$script};if(typeof window.__serenadeStartElementZapper==='function'){window.__serenadeStartElementZapper();}",
+                        null,
+                    )
+                } else {
+                    webView.evaluateJavascript(
+                        "if(typeof window.__serenadeStartElementZapper==='function'){window.__serenadeStartElementZapper();}",
+                        null,
+                    )
+                }
             }
         }
     }
 
     fun startElementUnpicker(webView: WebView, host: String, selectors: List<String>) {
-        val script = dev.purpose.serenade.engine.EngineBootstrap.loadJsAsset(app, "unpicker.js")
         val arr = org.json.JSONArray(selectors).toString()
         val qHost = org.json.JSONObject.quote(host)
-        webView.post {
-            if (script.isNotBlank()) {
-                webView.evaluateJavascript(
-                    "if(typeof window.__serenadeStartElementUnpicker!=='function'){$script};if(typeof window.__serenadeStartElementUnpicker==='function'){window.__serenadeStartElementUnpicker($qHost,$arr);}",
-                    null,
-                )
-            } else {
-                webView.evaluateJavascript(
-                    "if(typeof window.__serenadeStartElementUnpicker==='function'){window.__serenadeStartElementUnpicker($qHost,$arr);}",
-                    null,
-                )
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val script = dev.purpose.serenade.engine.EngineBootstrap.loadJsAsset(app, "unpicker.js")
+            webView.post {
+                if (script.isNotBlank()) {
+                    webView.evaluateJavascript(
+                        "if(typeof window.__serenadeStartElementUnpicker!=='function'){$script};if(typeof window.__serenadeStartElementUnpicker==='function'){window.__serenadeStartElementUnpicker($qHost,$arr);}",
+                        null,
+                    )
+                } else {
+                    webView.evaluateJavascript(
+                        "if(typeof window.__serenadeStartElementUnpicker==='function'){window.__serenadeStartElementUnpicker($qHost,$arr);}",
+                        null,
+                    )
+                }
             }
         }
     }

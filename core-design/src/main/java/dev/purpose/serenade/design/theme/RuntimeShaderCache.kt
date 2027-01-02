@@ -7,16 +7,19 @@ import androidx.annotation.RequiresApi
 /**
  * Thread-safe AGSL RuntimeShader cache (modeled after `AndroidLiquidGlass/backdrop/.../RuntimeShaderCache.kt`).
  * Supports warmup precompilation and safe fallback on compilation failure or API < 33.
+ * Callers that mutate uniforms across multiple concurrent composables should pass a
+ * unique `ownerKey` (or use [obtainFresh]) so instances do not overwrite each other's uniforms.
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 class RuntimeShaderCache {
     private val cache = LinkedHashMap<String, RuntimeShader>(8, 0.75f, true)
 
     @Synchronized
-    fun obtain(key: String, source: String): RuntimeShader {
-        cache[key]?.let { return it }
+    fun obtain(key: String, source: String, ownerKey: Any? = null): RuntimeShader {
+        val scopedKey = if (ownerKey != null) "$key@${System.identityHashCode(ownerKey)}" else key
+        cache[scopedKey]?.let { return it }
         val compiled = RuntimeShader(source)
-        cache[key] = compiled
+        cache[scopedKey] = compiled
         while (cache.size > MAX_SHADERS) {
             val it = cache.entries.iterator()
             if (!it.hasNext()) break
@@ -27,8 +30,11 @@ class RuntimeShaderCache {
     }
 
     @Synchronized
-    fun obtainOrNull(key: String, source: String): RuntimeShader? =
-        runCatching { obtain(key, source) }.getOrNull()
+    fun obtainOrNull(key: String, source: String, ownerKey: Any? = null): RuntimeShader? =
+        runCatching { obtain(key, source, ownerKey) }.getOrNull()
+
+    fun obtainFresh(source: String): RuntimeShader? =
+        runCatching { RuntimeShader(source) }.getOrNull()
 
     /** Precompiles core Liquid Glass lens shaders off the critical draw path. */
     @Synchronized

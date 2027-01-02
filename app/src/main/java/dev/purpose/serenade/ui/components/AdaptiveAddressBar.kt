@@ -64,7 +64,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import dev.purpose.serenade.R
 import dev.purpose.serenade.data.prefs.AddressBarPosition
 import dev.purpose.serenade.design.components.AdaptiveColorUtils
@@ -84,6 +83,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.tanh
+import java.util.Locale
 
 /**
  * Clean, constant-height adaptive TOP (or BOTTOM) address bar:
@@ -110,6 +110,7 @@ fun AdaptiveAddressBar(
     onDragPreview: (dxFraction: Float, dyFraction: Float) -> Unit = { _, _ -> },
     onDragRelease: (committed: Boolean) -> Unit = {},
     onLockClick: () -> Unit = {},
+    onBarIconPolarityChanged: (lightIcons: Boolean) -> Unit = {},
     isNewTab: Boolean = false,
     isPrivate: Boolean = false,
 ) {
@@ -137,17 +138,12 @@ fun AdaptiveAddressBar(
     )
     val barColors = remember(animatedBg) { AdaptiveColorUtils.resolveBarColors(animatedBg) }
 
-    LaunchedEffect(barColors.lightStatusBarIcons, position) {
-        val activity = view.context as? android.app.Activity ?: return@LaunchedEffect
-        val controller = WindowCompat.getInsetsController(activity.window, view)
-        if (position == AddressBarPosition.TOP) {
-            controller.isAppearanceLightStatusBars = barColors.lightStatusBarIcons
-        } else {
-            controller.isAppearanceLightNavigationBars = barColors.lightStatusBarIcons
-        }
+    val currentOnBarIconPolarityChanged by rememberUpdatedState(onBarIconPolarityChanged)
+    LaunchedEffect(barColors.lightStatusBarIcons) {
+        currentOnBarIconPolarityChanged(barColors.lightStatusBarIcons)
     }
 
-    val shimmerProgress = if (isLoading && motionMode == SereneMotionMode.FULL) {
+    val shimmerProgressState = if (isLoading && motionMode == SereneMotionMode.FULL) {
         val shimmerTransition = rememberInfiniteTransition(label = "glassShimmer")
         shimmerTransition.animateFloat(
             initialValue = -0.5f,
@@ -157,9 +153,9 @@ fun AdaptiveAddressBar(
                 repeatMode = RepeatMode.Restart,
             ),
             label = "shimmerX",
-        ).value
+        )
     } else {
-        -0.5f
+        remember { mutableFloatStateOf(-0.5f) }
     }
 
     val density = LocalDensity.current
@@ -295,6 +291,7 @@ fun AdaptiveAddressBar(
                             )
                         }
                         if (isLoading) {
+                            val shimmerProgress = shimmerProgressState.value
                             val startX = size.width * (shimmerProgress - 0.38f)
                             val endX = size.width * (shimmerProgress + 0.38f)
                             drawRect(
@@ -491,7 +488,7 @@ fun AdaptiveAddressBar(
                         }
                     }
                     Spacer(Modifier.width(if (isNewTab) 8.dp else 6.dp))
-                    val displayText = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase()
+                    val displayText = if (isNewTab) stringResource(R.string.search_or_url) else domain.lowercase(Locale.ROOT)
                     AnimatedContent(
                         targetState = displayText,
                         transitionSpec = {

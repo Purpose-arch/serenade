@@ -229,34 +229,79 @@ object SereneMotion {
         )
 }
 
+private object SystemAnimatorScaleObserver {
+    private var observer: ContentObserver? = null
+    private var appResolver: android.content.ContentResolver? = null
+    private var refCount = 0
+    var scale: Float by mutableFloatStateOf(1f)
+        private set
+
+    @Synchronized
+    fun acquire(context: android.content.Context) {
+        val resolver = context.applicationContext.contentResolver
+        if (refCount == 0) {
+            appResolver = resolver
+            scale = readSystemAnimatorScale(resolver)
+            val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+            val obs = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    appResolver?.let { scale = readSystemAnimatorScale(it) }
+                }
+            }
+            observer = obs
+            runCatching { resolver.registerContentObserver(uri, false, obs) }
+        }
+        refCount++
+    }
+
+    @Synchronized
+    fun release() {
+        if (refCount <= 0) return
+        refCount--
+        if (refCount == 0) {
+            val obs = observer
+            val resolver = appResolver
+            observer = null
+            appResolver = null
+            if (obs != null && resolver != null) {
+                runCatching { resolver.unregisterContentObserver(obs) }
+            }
+        }
+    }
+
+    fun isInitialized(): Boolean = appResolver != null
+}
+
 /**
- * Observes `Settings.Global.ANIMATOR_DURATION_SCALE` live via `ContentObserver`
- * so changing system animation scale takes effect immediately without restarting.
+ * Returns whether reduced motion is currently active using the shared cached
+ * `SystemAnimatorScaleObserver` value (avoiding per-touch binder calls).
+ */
+fun isReducedMotionActive(context: android.content.Context): Boolean {
+    if (SereneMotionState.preset == AnimationPreset.OFF ||
+        SereneMotionState.preset == AnimationPreset.REDUCED
+    ) {
+        return true
+    }
+    val scale = if (SystemAnimatorScaleObserver.isInitialized()) {
+        SystemAnimatorScaleObserver.scale
+    } else {
+        readSystemAnimatorScale(context.applicationContext.contentResolver)
+    }
+    return scale < 0.6f
+}
+
+/**
+ * Observes `Settings.Global.ANIMATOR_DURATION_SCALE` live via a single shared
+ * ref-counted `ContentObserver` so multiple composables never duplicate binder calls.
  */
 @Composable
 fun rememberMotionMode(): SereneMotionMode {
     val context = LocalContext.current
-    val contentResolver = context.contentResolver
-    var systemScale by remember(contentResolver) {
-        mutableFloatStateOf(readSystemAnimatorScale(contentResolver))
+    DisposableEffect(context.applicationContext) {
+        SystemAnimatorScaleObserver.acquire(context)
+        onDispose { SystemAnimatorScaleObserver.release() }
     }
-
-    DisposableEffect(contentResolver) {
-        val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                systemScale = readSystemAnimatorScale(contentResolver)
-            }
-        }
-        runCatching {
-            contentResolver.registerContentObserver(uri, false, observer)
-        }
-        onDispose {
-            runCatching {
-                contentResolver.unregisterContentObserver(observer)
-            }
-        }
-    }
+    val systemScale = SystemAnimatorScaleObserver.scale
 
     return when {
         SereneMotionState.preset == AnimationPreset.OFF || systemScale <= 0.01f -> SereneMotionMode.OFF

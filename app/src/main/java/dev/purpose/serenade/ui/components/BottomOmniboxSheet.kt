@@ -111,6 +111,9 @@ fun BottomOmniboxSheet(
 
         val progress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+    var isDraggingSheet by remember { mutableStateOf(false) }
+    val dragLiveOffsetY = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val currentDragY = { if (isDraggingSheet) dragLiveOffsetY.floatValue else dragOffsetY.value }
     val predictiveBackScale = remember { Animatable(1f) }
     var isRendered by remember { mutableStateOf(visible) }
     var imeWasVisible by remember { mutableStateOf(false) }
@@ -118,7 +121,6 @@ fun BottomOmniboxSheet(
     val imeBottomPx = WindowInsets.ime.getBottom(densityObj)
     val isImeVisible = imeBottomPx > 0
 
-    var retainedText by remember { mutableStateOf(initialText) }
     var field by remember {
         mutableStateOf(
             TextFieldValue(
@@ -129,7 +131,6 @@ fun BottomOmniboxSheet(
     }
     LaunchedEffect(visible, initialText) {
         if (visible) {
-            retainedText = initialText
             field = TextFieldValue(
                 text = initialText,
                 selection = TextRange(0, initialText.length),
@@ -147,7 +148,11 @@ fun BottomOmniboxSheet(
         val candidate = withContext(Dispatchers.IO) {
             runCatching {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                val desc = cm?.primaryClipDescription ?: return@runCatching ""
+                val hasText = desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                    desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_HTML)
+                if (!hasText) return@runCatching ""
+                val raw = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
                 if (raw.isNotEmpty() && raw.length <= 200 && '\n' !in raw && '\r' !in raw) raw else ""
             }.getOrDefault("")
         }
@@ -162,13 +167,14 @@ fun BottomOmniboxSheet(
     }
 
     androidx.activity.compose.PredictiveBackHandler(enabled = visible) { progressFlow ->
+        dragOffsetY.stop()
+        predictiveBackScale.stop()
         try {
             progressFlow.collect { event ->
                 val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
                 dragOffsetY.snapTo(p * 42f * density)
                 predictiveBackScale.snapTo(1f - 0.05f * p)
             }
-            predictiveBackScale.snapTo(1f)
             dismissNow()
         } catch (_: kotlinx.coroutines.CancellationException) {
             scope.launch { predictiveBackScale.animateTo(1f, SereneMotion.SettleSpring) }
@@ -184,7 +190,21 @@ fun BottomOmniboxSheet(
         if (isImeVisible) {
             imeWasVisible = true
         } else if (imeWasVisible) {
-            dismissNow()
+            // Confirm IME remains collapsed on the next frame to avoid auto-closing on brief flicker.
+            withFrameNanos { }
+            if (visible && imeBottomPx == 0 && !isImeVisible) {
+                dismissNow()
+            }
+        }
+    }
+
+    LaunchedEffect(visible, isRendered) {
+        if (visible && isRendered) {
+            withFrameNanos { }
+            runCatching {
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            }
         }
     }
 
@@ -193,11 +213,6 @@ fun BottomOmniboxSheet(
             isRendered = true
             imeWasVisible = false
             dragOffsetY.snapTo(0f)
-            withFrameNanos { }
-            runCatching {
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            }
             if (reducedMotion) {
                 progress.snapTo(1f)
             } else {
@@ -233,7 +248,7 @@ fun BottomOmniboxSheet(
             .fillMaxSize()
             .graphicsLayer {
                 val p = progress.value
-                val dragFade = (1f - (dragOffsetY.value / (180f * density))).coerceIn(0f, 1f)
+                val dragFade = (1f - (currentDragY() / (180f * density))).coerceIn(0f, 1f)
                 alpha = (p * dragFade).coerceIn(0f, 1f)
             }
             .background(Color.Black.copy(alpha = if (palette.isDark) 0.44f else 0.20f))
@@ -253,7 +268,7 @@ fun BottomOmniboxSheet(
                 .graphicsLayer {
                     val p = progress.value
                     val inv = 1f - p
-                    translationY = (if (reducedMotion) 0f else inv * 52f * density) + dragOffsetY.value
+                    translationY = (if (reducedMotion) 0f else inv * 52f * density) + currentDragY()
                     val baseScale = if (reducedMotion) 1f else 0.965f + 0.035f * p
                     val s = baseScale * predictiveBackScale.value
                     scaleX = s
@@ -265,19 +280,29 @@ fun BottomOmniboxSheet(
                     detectVerticalDragGestures(
                         onDragStart = {
                             vt.resetTracking()
+                            dragLiveOffsetY.floatValue = currentDragY()
+                            isDraggingSheet = true
                             scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.stop() }
                         },
                         onDragCancel = {
-                            scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
+                            val current = dragLiveOffsetY.floatValue
+                            isDraggingSheet = false
+                            scope.launch {
+                                dragOffsetY.snapTo(current)
+                                dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
+                            }
                         },
                         onDragEnd = {
                             val vy = vt.calculateVelocity().y
-                            val projected = dragOffsetY.value + vy * 0.12f
+                            val current = dragLiveOffsetY.floatValue
+                            isDraggingSheet = false
+                            val projected = current + vy * 0.12f
                             if (projected > dismissThresholdPx) {
                                 view.performSereneSegmentTick()
                                 dismissNow()
                             } else {
                                 scope.launch {
+                                    dragOffsetY.snapTo(current)
                                     dragOffsetY.animateTo(
                                         targetValue = 0f,
                                         animationSpec = SereneMotion.SettleSpring,
@@ -288,14 +313,14 @@ fun BottomOmniboxSheet(
                         },
                         onVerticalDrag = { change, dragAmount ->
                             vt.addPosition(change.uptimeMillis, change.position)
-                            val raw = dragOffsetY.value + dragAmount
+                            val raw = dragLiveOffsetY.floatValue + dragAmount
                             val damped = if (raw < 0f) {
                                 -SereneDockPhysics.rubberBand(-raw, 24f * density)
                             } else {
                                 raw
                             }
                             change.consume()
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
+                            dragLiveOffsetY.floatValue = damped
                         },
                     )
                 }

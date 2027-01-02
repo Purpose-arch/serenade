@@ -10,10 +10,14 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.util.Locale
 
 private val Context.serenadeDataStore: DataStore<Preferences> by preferencesDataStore(name = "serenade_prefs")
 
 enum class AddressBarPosition { TOP, BOTTOM }
+
+fun defaultAppLanguage(locale: Locale = Locale.getDefault()): String =
+    if (locale.language.equals("ru", ignoreCase = true)) "ru" else "en"
 
 data class BrowserSettings(
     val themePreset: String = "SYSTEM",
@@ -25,7 +29,7 @@ data class BrowserSettings(
     val adblockEnabled: Boolean = true,
     val prefetchEnabled: Boolean = false,
     val bfCacheEnabled: Boolean = true,
-    val appLanguage: String = "en",
+    val appLanguage: String = defaultAppLanguage(),
     val lastUpdateCheckAt: Long = 0L,
     val lastFilterUpdateAt: Long = 0L,
     val includeBetaUpdates: Boolean = true,
@@ -73,7 +77,7 @@ class BrowserPreferences(private val context: Context) {
         adblockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
         prefetchEnabled = prefs[Keys.PREFETCH_ENABLED] ?: false,
         bfCacheEnabled = prefs[Keys.BFCACHE_ENABLED] ?: true,
-        appLanguage = prefs[Keys.APP_LANGUAGE] ?: "ru",
+        appLanguage = prefs[Keys.APP_LANGUAGE] ?: defaultAppLanguage(),
         lastUpdateCheckAt = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,
         lastFilterUpdateAt = prefs[Keys.LAST_FILTER_UPDATE] ?: 0L,
         includeBetaUpdates = prefs[Keys.INCLUDE_BETA_UPDATES] ?: true,

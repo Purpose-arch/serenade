@@ -45,6 +45,14 @@ object AdblockNativeBridge {
     ): String?
 
     @JvmStatic
+    external fun nativeShouldBlockWithMethod(
+        url: String,
+        sourceUrl: String,
+        requestType: String,
+        method: String,
+    ): String?
+
+    @JvmStatic
     external fun nativeShouldBlockDebug(
         url: String,
         sourceUrl: String,

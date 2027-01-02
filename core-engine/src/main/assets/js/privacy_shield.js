@@ -23,9 +23,7 @@
   } catch (_) {}
 
   // 2. WebSocket tracker blocking via native Rust adblock-rust engine ($websocket rules).
-  // Android WebView's shouldInterceptRequest never receives WebSocket handshakes, so we
-  // intercept `new WebSocket(url, protocols)` at document-start and simulate a clean
-  // async error/close if the Rust engine marks the socket URL as blocked.
+  // Uses Proxy so subclassing (`class MyWS extends WebSocket {}`) stays intact.
   try {
     var NativeWebSocket = window.WebSocket;
     if (typeof NativeWebSocket === 'function') {
@@ -109,69 +107,98 @@
         return sock;
       };
 
-      var WrappedWebSocket = function (url, protocols) {
-        var resolved = resolveWsUrl(url);
-        if (shouldBlockWs(resolved)) {
-          return createBlockedSocket(resolved);
-        }
-        if (protocols !== undefined) {
-          return new NativeWebSocket(url, protocols);
-        }
-        return new NativeWebSocket(url);
-      };
-      WrappedWebSocket.prototype = NativeWebSocket.prototype;
-      WrappedWebSocket.CONNECTING = NativeWebSocket.CONNECTING;
-      WrappedWebSocket.OPEN = NativeWebSocket.OPEN;
-      WrappedWebSocket.CLOSING = NativeWebSocket.CLOSING;
-      WrappedWebSocket.CLOSED = NativeWebSocket.CLOSED;
+      var WebSocketProxy = typeof Proxy === 'function'
+        ? new Proxy(NativeWebSocket, {
+            construct: function (target, args, newTarget) {
+              var resolved = resolveWsUrl(args && args[0]);
+              if (shouldBlockWs(resolved)) {
+                return createBlockedSocket(resolved);
+              }
+              return Reflect.construct(target, args, newTarget);
+            },
+          })
+        : NativeWebSocket;
 
       Object.defineProperty(window, 'WebSocket', {
-        value: WrappedWebSocket,
-        writable: true,
-        configurable: true,
+        value: WebSocketProxy,
+        writable: false,
+        configurable: false,
       });
     }
   } catch (_) {}
 
-  // 3. WebRTC local/private IP leak hardening.
-  // Filters host candidates exposing LAN IPv4/IPv6 addresses (10.x, 172.16-31.x,
-  // 192.168.x, 169.254.x, fc00:/fd00:/fe80:) before they reach page scripts.
+  // 3. WebRTC local/private/loopback IP leak hardening.
+  // Filters host/srflx/prflx candidates exposing private or loopback IPv4/IPv6 addresses.
   try {
-    var privateIpRe = /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|f[cd][0-9a-f]{2}:|fe80:)/i;
+    var privateIpRe = /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|f[cd][0-9a-f]{2}:|fe80:)|(?:^|\s)::1(?:\s|$)/i;
     var isLeakingCandidate = function (cand) {
       if (!cand || !cand.candidate) return false;
       var line = String(cand.candidate);
-      if (line.indexOf(' typ host') === -1 && line.indexOf(' typ srflx') === -1) return false;
+      if (
+        line.indexOf(' typ host') === -1 &&
+        line.indexOf(' typ srflx') === -1 &&
+        line.indexOf(' typ prflx') === -1
+      ) {
+        return false;
+      }
       return privateIpRe.test(line);
     };
+
+    var iceWrapperMap = typeof WeakMap === 'function' ? new WeakMap() : null;
+    var iceOnMap = typeof WeakMap === 'function' ? new WeakMap() : null;
 
     var patchPeerConnection = function (name) {
       var NativePC = window[name];
       if (typeof NativePC !== 'function') return;
       var proto = NativePC.prototype;
       if (!proto || proto.__serenadePatched) return;
-      proto.__serenadePatched = true;
+      try {
+        Object.defineProperty(proto, '__serenadePatched', {
+          value: true,
+          enumerable: false,
+          configurable: true,
+          writable: false,
+        });
+      } catch (_) {
+        return;
+      }
 
       var origAddEventListener = proto.addEventListener;
+      var origRemoveEventListener = proto.removeEventListener;
       if (typeof origAddEventListener === 'function') {
         proto.addEventListener = function (type, listener, options) {
           if (type === 'icecandidate' && typeof listener === 'function') {
-            var wrapped = function (event) {
-              if (event && event.candidate && isLeakingCandidate(event.candidate)) return;
-              return listener.call(this, event);
-            };
+            var wrapped = iceWrapperMap ? iceWrapperMap.get(listener) : null;
+            if (!wrapped) {
+              wrapped = function (event) {
+                if (event && event.candidate && isLeakingCandidate(event.candidate)) return;
+                return listener.call(this, event);
+              };
+              if (iceWrapperMap) iceWrapperMap.set(listener, wrapped);
+            }
             return origAddEventListener.call(this, type, wrapped, options);
           }
           return origAddEventListener.call(this, type, listener, options);
+        };
+      }
+      if (typeof origRemoveEventListener === 'function') {
+        proto.removeEventListener = function (type, listener, options) {
+          if (type === 'icecandidate' && typeof listener === 'function' && iceWrapperMap) {
+            var wrapped = iceWrapperMap.get(listener);
+            if (wrapped) {
+              return origRemoveEventListener.call(this, type, wrapped, options);
+            }
+          }
+          return origRemoveEventListener.call(this, type, listener, options);
         };
       }
 
       var desc = Object.getOwnPropertyDescriptor(proto, 'onicecandidate');
       if (desc && typeof desc.set === 'function') {
         Object.defineProperty(proto, 'onicecandidate', {
-          get: function () { return this.__serenadeOnIce || null; },
+          get: function () { return iceOnMap ? (iceOnMap.get(this) || null) : null; },
           set: function (fn) {
-            this.__serenadeOnIce = fn;
+            if (iceOnMap) iceOnMap.set(this, fn);
             var wrapped = typeof fn === 'function'
               ? function (event) {
                 if (event && event.candidate && isLeakingCandidate(event.candidate)) return;

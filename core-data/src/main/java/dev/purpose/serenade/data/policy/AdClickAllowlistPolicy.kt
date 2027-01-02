@@ -14,6 +14,12 @@ class AdClickAllowlistPolicy(
     fun grantTemporary(host: String, nowMs: Long = System.currentTimeMillis()) {
         val h = SitePolicy.normalizeHost(host)
         if (h.isEmpty()) return
+        if (allowedUntilByHost.size >= MAX_TRACKED_HOSTS && !allowedUntilByHost.containsKey(h)) {
+            allowedUntilByHost.entries.removeIf { (_, until) -> nowMs >= until }
+            if (allowedUntilByHost.size >= MAX_TRACKED_HOSTS) {
+                allowedUntilByHost.entries.minByOrNull { it.value }?.key?.let { allowedUntilByHost.remove(it) }
+            }
+        }
         allowedUntilByHost[h] = nowMs + ttlMs
     }
 
@@ -32,5 +38,6 @@ class AdClickAllowlistPolicy(
 
     companion object {
         const val DEFAULT_TTL_MS = 10_000L
+        private const val MAX_TRACKED_HOSTS = 256
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -183,7 +184,9 @@ fun SerenadeTheme(
     animationPreset: AnimationPreset = AnimationPreset.FULL,
     content: @Composable () -> Unit,
 ) {
-    SereneMotionState.preset = animationPreset
+    SideEffect {
+        SereneMotionState.preset = animationPreset
+    }
 
     val target = remember(themePreset) { resolveSerenePalette(themePreset) }
     val useDark = target.isDark

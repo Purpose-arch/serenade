@@ -1,6 +1,7 @@
 package dev.purpose.serenade.engine
 
 import android.net.http.SslError
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -27,24 +28,36 @@ class WebViewSslPolicy(
         mainFrameHost: String,
         nowMs: Long = System.currentTimeMillis(),
     ): Action {
-        val err = errorHost.lowercase().trim()
-        val main = mainFrameHost.lowercase().trim()
+        val err = errorHost.lowercase(Locale.ROOT).trim()
+        val main = mainFrameHost.lowercase(Locale.ROOT).trim()
         if (err.isNotEmpty() && main.isNotEmpty() && err != main) {
             return Action.CANCEL_SUBRESOURCE
         }
         val key = err.ifEmpty { main }
         if (key.isNotEmpty()) {
-            val prev = lastPromptAtMs[key]
-            if (prev != null && nowMs - prev < promptCooldownMs) {
-                return Action.CANCEL_DUPLICATE
+            if (lastPromptAtMs.size > MAX_TRACKED_HOSTS) {
+                lastPromptAtMs.entries.removeIf { nowMs - it.value >= promptCooldownMs }
+                if (lastPromptAtMs.size > MAX_TRACKED_HOSTS) {
+                    lastPromptAtMs.clear()
+                }
             }
-            lastPromptAtMs[key] = nowMs
+            var shouldPrompt = false
+            lastPromptAtMs.compute(key) { _, prev ->
+                if (prev != null && nowMs - prev < promptCooldownMs) {
+                    shouldPrompt = false
+                    prev
+                } else {
+                    shouldPrompt = true
+                    nowMs
+                }
+            }
+            if (!shouldPrompt) return Action.CANCEL_DUPLICATE
         }
         return Action.PROMPT_USER
     }
 
     fun clearHost(host: String) {
-        lastPromptAtMs.remove(host.lowercase().trim())
+        lastPromptAtMs.remove(host.lowercase(Locale.ROOT).trim())
     }
 
     fun describeError(primaryError: Int): String = when (primaryError) {
@@ -58,5 +71,6 @@ class WebViewSslPolicy(
 
     companion object {
         const val DEFAULT_COOLDOWN_MS = 10_000L
+        private const val MAX_TRACKED_HOSTS = 256
     }
 }

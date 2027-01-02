@@ -173,12 +173,23 @@ class DampedSpring(
 
     fun x(t: Double): Double {
         if (t <= 0.0) return start
-        return if (dampingRatio < 1.0) {
-            val env = exp(-decay * t)
-            end + env * (delta * cos(omegaD * t) + (decay * delta / omegaD) * sin(omegaD * t))
-        } else {
-            val env = exp(-omega0 * t)
-            end + env * (delta + omega0 * delta * t)
+        return when {
+            dampingRatio < 1.0 -> {
+                val env = exp(-decay * t)
+                end + env * (delta * cos(omegaD * t) + (decay * delta / omegaD) * sin(omegaD * t))
+            }
+            dampingRatio > 1.0 -> {
+                val root = sqrt(dampingRatio * dampingRatio - 1.0)
+                val r1 = -omega0 * (dampingRatio - root)
+                val r2 = -omega0 * (dampingRatio + root)
+                val c2 = (r1 * delta) / (r1 - r2)
+                val c1 = delta - c2
+                end + c1 * exp(r1 * t) + c2 * exp(r2 * t)
+            }
+            else -> {
+                val env = exp(-omega0 * t)
+                end + env * (delta + omega0 * delta * t)
+            }
         }
     }
 }

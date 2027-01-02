@@ -28,7 +28,7 @@
     } catch (e) {}
   }
 
-  function collectVideos(root, doc, win, out, depth, frameChain) {
+  function collectVideos(root, doc, win, out, depth, frameChain, includeShadow) {
     if (!root || !doc || depth > 6) return;
     var nodes;
     try {
@@ -51,13 +51,14 @@
           if (el.contentDocument && el.contentWindow) {
             var nextChain = frameChain.slice();
             nextChain.push({ el: el, doc: doc, contentDoc: el.contentDocument });
-            collectVideos(el.contentDocument, el.contentDocument, el.contentWindow, out, depth + 1, nextChain);
+            collectVideos(el.contentDocument, el.contentDocument, el.contentWindow, out, depth + 1, nextChain, includeShadow);
           }
         } catch (e) {
           // Cross-origin iframe: skip safely.
         }
       }
     }
+    if (!includeShadow) return;
     var all;
     try {
       all = root.querySelectorAll('*');
@@ -67,7 +68,7 @@
     for (var j = 0; j < all.length; j++) {
       var host = all[j];
       if (host && host.shadowRoot) {
-        collectVideos(host.shadowRoot, doc, win, out, depth + 1, frameChain);
+        collectVideos(host.shadowRoot, doc, win, out, depth + 1, frameChain, true);
       }
     }
   }
@@ -104,7 +105,7 @@
 
   function findBestVideo() {
     var candidates = [];
-    collectVideos(document, document, window, candidates, 0, []);
+    collectVideos(document, document, window, candidates, 0, [], true);
     var best = null;
     var bestScore = -1;
     for (var i = 0; i < candidates.length; i++) {
@@ -345,7 +346,11 @@
         }
       }
       removeStyle(document);
-      if (typeof state.scrollX === 'number' && typeof state.scrollY === 'number') {
+      if (
+        state.url === location.href &&
+        typeof state.scrollX === 'number' &&
+        typeof state.scrollY === 'number'
+      ) {
         window.scrollTo(state.scrollX, state.scrollY);
       }
     } catch (e) {}
@@ -452,6 +457,7 @@
       docs: touchedDocs,
       scrollX: savedScrollX,
       scrollY: savedScrollY,
+      url: location.href,
       onVideoUpdate: onVideoUpdate,
       resizeObserver: ro,
     };
@@ -521,7 +527,7 @@
 
   function hasPlayingVideo() {
     var candidates = [];
-    collectVideos(document, document, window, candidates, 0, []);
+    collectVideos(document, document, window, candidates, 0, [], true);
     for (var i = 0; i < candidates.length; i++) {
       var v = candidates[i].video;
       if (v && !v.paused && !v.ended && v.readyState >= 2) {
@@ -534,7 +540,7 @@
 
   function hasAnyActiveMedia() {
     var candidates = [];
-    collectVideos(document, document, window, candidates, 0, []);
+    collectVideos(document, document, window, candidates, 0, [], false);
     for (var i = 0; i < candidates.length; i++) {
       var v = candidates[i].video;
       if (v && !v.paused && !v.ended && !v.muted && v.readyState >= 2) return true;
@@ -554,6 +560,7 @@
 
   var lastMediaState = null;
   var mediaTimer = null;
+  var mediaEvents = ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange'];
   function notifyMediaState() {
     if (mediaTimer) clearTimeout(mediaTimer);
     mediaTimer = setTimeout(function () {
@@ -565,12 +572,30 @@
     }, 180);
   }
 
-  if (!window.__serenadeMediaHookInstalled) {
-    window.__serenadeMediaHookInstalled = true;
-    var events = ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange'];
-    for (var k = 0; k < events.length; k++) {
-      document.addEventListener(events[k], notifyMediaState, true);
+  function detachMediaListeners() {
+    if (mediaTimer) {
+      clearTimeout(mediaTimer);
+      mediaTimer = null;
     }
+    for (var k = 0; k < mediaEvents.length; k++) {
+      document.removeEventListener(mediaEvents[k], notifyMediaState, true);
+    }
+    window.removeEventListener('pagehide', detachMediaListeners);
+    window.__serenadeMediaHookInstalled = false;
+  }
+
+  if (!window.__serenadeMediaHookInstalled) {
+    try {
+      Object.defineProperty(window, '__serenadeMediaHookInstalled', {
+        value: true, configurable: true, enumerable: false, writable: true,
+      });
+    } catch (_) {
+      window.__serenadeMediaHookInstalled = true;
+    }
+    for (var k = 0; k < mediaEvents.length; k++) {
+      document.addEventListener(mediaEvents[k], notifyMediaState, true);
+    }
+    window.addEventListener('pagehide', detachMediaListeners);
   }
 
   window.__serenadePreparePip = preparePip;

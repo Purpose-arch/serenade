@@ -33,6 +33,7 @@
   function notifyRoute() {
     if (routeTimer) clearTimeout(routeTimer);
     routeTimer = setTimeout(function () {
+      routeTimer = null;
       lastHref = location.href;
       postBridge({
         type: 'spa_route',
@@ -42,23 +43,35 @@
     }, 220);
   }
 
+  function onLocationEvent() {
+    if (location.href !== lastHref) notifyRoute();
+  }
+
+  var pushDesc = Object.getOwnPropertyDescriptor(history, 'pushState');
+  var replaceDesc = Object.getOwnPropertyDescriptor(history, 'replaceState');
   var origPush = history.pushState;
   var origReplace = history.replaceState;
-  if (typeof origPush === 'function') {
+  if (typeof origPush === 'function' && (!pushDesc || pushDesc.writable !== false)) {
     history.pushState = function () {
       var r = origPush.apply(this, arguments);
-      if (location.href !== lastHref) notifyRoute();
+      onLocationEvent();
       return r;
     };
   }
-  if (typeof origReplace === 'function') {
+  if (typeof origReplace === 'function' && (!replaceDesc || replaceDesc.writable !== false)) {
     history.replaceState = function () {
       var r = origReplace.apply(this, arguments);
-      if (location.href !== lastHref) notifyRoute();
+      onLocationEvent();
       return r;
     };
   }
 
-  window.addEventListener('popstate', notifyRoute);
-  window.addEventListener('hashchange', notifyRoute);
+  window.addEventListener('popstate', onLocationEvent);
+  window.addEventListener('hashchange', onLocationEvent);
+  window.addEventListener('pagehide', function () {
+    if (routeTimer) {
+      clearTimeout(routeTimer);
+      routeTimer = null;
+    }
+  });
 })();

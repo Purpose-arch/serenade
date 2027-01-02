@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.core.content.ContextCompat
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
@@ -24,6 +23,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
@@ -34,18 +34,45 @@ import dev.purpose.serenade.media.pip.PipController
 import dev.purpose.serenade.ui.ActiveOverlay
 import dev.purpose.serenade.ui.BrowserScreen
 import dev.purpose.serenade.ui.BrowserViewModel
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel: BrowserViewModel by viewModels()
 
+    private var appLanguageOverride: String? = null
+    private var cachedLocaleTag: String? = null
+    private var cachedLocalizedResources: android.content.res.Resources? = null
+
+    override fun getResources(): android.content.res.Resources {
+        val baseResources = super.getResources()
+        val lang = appLanguageOverride ?: return baseResources
+        val normalized = if (lang.equals("ru", ignoreCase = true)) "ru" else "en"
+        val cached = cachedLocalizedResources
+        if (cached != null && cachedLocaleTag == normalized) return cached
+        val config = Configuration(baseResources.configuration).apply {
+            setLocale(Locale.forLanguageTag(normalized))
+        }
+        return createConfigurationContext(config).resources.also {
+            cachedLocaleTag = normalized
+            cachedLocalizedResources = it
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        cachedLocalizedResources = null
+        cachedLocaleTag = null
+        super.onConfigurationChanged(newConfig)
+    }
+
     private lateinit var rootFrame: FrameLayoutCompat
     private var customVideoView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var pipTabId: String? = null
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val activeId = viewModel.uiState.value.activeTabId
+            val activeId = pipTabId ?: viewModel.uiState.value.activeTabId
             val webView = viewModel.webViewPool.getExisting(activeId)
             when (intent?.action) {
                 PipController.ACTION_PIP_PLAY_PAUSE -> PipController.togglePlayPause(this@MainActivity, webView)
@@ -62,9 +89,15 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) {
+            val mode = when (dev.purpose.serenade.design.theme.SereneMotionState.preset) {
+                AnimationPreset.OFF -> dev.purpose.serenade.design.theme.SereneMotionMode.OFF
+                AnimationPreset.REDUCED -> dev.purpose.serenade.design.theme.SereneMotionMode.REDUCED
+                AnimationPreset.FULL -> dev.purpose.serenade.design.theme.SereneMotionMode.FULL
+            }
             predictiveBack.onBackProgressed(
                 rawProgress = backEvent.progress,
                 edge = backEvent.swipeEdge,
+                mode = mode,
             )
         }
 
@@ -96,6 +129,13 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         fileUploadCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+        fileUploadCallback = null
+    }
+
+    private val singleFilePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        fileUploadCallback?.onReceiveValue(if (uri == null) null else arrayOf(uri))
         fileUploadCallback = null
     }
 
@@ -134,36 +174,56 @@ class MainActivity : ComponentActivity() {
                 val anim = runCatching { AnimationPreset.valueOf(settings.animationPreset) }
                     .getOrDefault(AnimationPreset.FULL)
                 androidx.compose.runtime.LaunchedEffect(anim) {
-                    val jsMode = anim.name.lowercase()
-                    val activeId = viewModel.uiState.value.activeTabId
-                    viewModel.webViewPool.getExisting(activeId)?.evaluateJavascript(
-                        "window.__serenadeMotionMode='$jsMode';",
-                        null,
-                    )
+                    val jsMode = anim.name.lowercase(Locale.ROOT)
+                    viewModel.webViewPool.forEachLiveWebView { wv ->
+                        wv.evaluateJavascript("window.__serenadeMotionMode='$jsMode';", null)
+                    }
                 }
 
-                SerenadeTheme(
-                    themePreset = preset,
-                    animationPreset = anim,
+                val normalizedLang = if (settings.appLanguage.equals("ru", ignoreCase = true)) "ru" else "en"
+                appLanguageOverride = normalizedLang
+                val baseConfig = androidx.compose.ui.platform.LocalConfiguration.current
+                val localizedConfig = androidx.compose.runtime.remember(baseConfig, normalizedLang) {
+                    Configuration(baseConfig).apply {
+                        setLocale(Locale.forLanguageTag(normalizedLang))
+                    }
+                }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalConfiguration provides localizedConfig,
                 ) {
-                    BrowserScreen(
-                        viewModel = viewModel,
-                        predictiveBack = predictiveBack,
-                        onShowCustomView = ::showFullscreenVideo,
-                        onHideCustomView = ::hideFullscreenVideo,
-                        onRequestFileChooser = { callback, _ ->
-                            fileUploadCallback?.onReceiveValue(null)
-                            fileUploadCallback = callback
-                            runCatching {
-                                filePickerLauncher.launch(arrayOf("*/*"))
-                            }.onFailure {
+                    SerenadeTheme(
+                        themePreset = preset,
+                        animationPreset = anim,
+                    ) {
+                        BrowserScreen(
+                            viewModel = viewModel,
+                            predictiveBack = predictiveBack,
+                            onShowCustomView = ::showFullscreenVideo,
+                            onHideCustomView = ::hideFullscreenVideo,
+                            onRequestFileChooser = { callback, params ->
                                 fileUploadCallback?.onReceiveValue(null)
-                                fileUploadCallback = null
-                                return@BrowserScreen false
-                            }
-                            true
-                        },
-                    )
+                                fileUploadCallback = callback
+                                val mimeTypes = params.acceptTypes
+                                    ?.mapNotNull { it?.trim()?.takeIf { t -> t.isNotEmpty() && t.contains('/') } }
+                                    ?.toTypedArray()
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?: arrayOf("*/*")
+                                val isMultiple = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+                                runCatching {
+                                    if (isMultiple) {
+                                        filePickerLauncher.launch(mimeTypes)
+                                    } else {
+                                        singleFilePickerLauncher.launch(mimeTypes)
+                                    }
+                                }.onFailure {
+                                    fileUploadCallback?.onReceiveValue(null)
+                                    fileUploadCallback = null
+                                    return@BrowserScreen false
+                                }
+                                true
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -205,13 +265,15 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         viewModel.setInPipMode(isInPictureInPictureMode)
-        val activeId = viewModel.uiState.value.activeTabId
-        val activeWebView = viewModel.webViewPool.getExisting(activeId)
-        if (!isInPictureInPictureMode) {
-            PipController.restorePip(activeWebView)
-            rootFrame.requestLayout()
+        if (isInPictureInPictureMode) {
+            val activeId = viewModel.uiState.value.activeTabId
+            pipTabId = activeId
+            viewModel.webViewPool.getExisting(activeId)?.requestLayout()
         } else {
-            activeWebView?.requestLayout()
+            val targetTabId = pipTabId ?: viewModel.uiState.value.activeTabId
+            pipTabId = null
+            PipController.restorePip(viewModel.webViewPool.getExisting(targetTabId))
+            rootFrame.requestLayout()
         }
     }
 
@@ -254,6 +316,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        hideFullscreenVideo()
         val activeId = viewModel.uiState.value.activeTabId
         val isMedia = viewModel.uiState.value.activeTab.isAudioPlaying
         viewModel.webViewPool.detachFromActivity(activeId, keepAliveForMedia = isMedia)

@@ -12,6 +12,7 @@ import androidx.webkit.CustomHeader
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.util.Locale
 
 /**
  * Hardened, production-grade WebView configuration combining:
@@ -35,6 +36,7 @@ object HardenedWebSettings {
         blockThirdPartyCookies: Boolean,
         desktopMode: Boolean,
         bfCacheEnabled: Boolean,
+        allowAutoplay: Boolean = false,
     ) {
         // View-level defaults aligned with Fulguris & Lightning-Browser
         webView.isFocusable = true
@@ -60,7 +62,7 @@ object HardenedWebSettings {
         @Suppress("DEPRECATION")
         settings.allowUniversalAccessFromFileURLs = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        settings.mediaPlaybackRequiresUserGesture = false
+        settings.mediaPlaybackRequiresUserGesture = !allowAutoplay
         settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = true
         settings.setNeedInitialFocus(false)
@@ -77,11 +79,11 @@ object HardenedWebSettings {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            settings.safeBrowsingEnabled = false
+            settings.safeBrowsingEnabled = true
         }
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
-            WebSettingsCompat.setSafeBrowsingEnabled(settings, false)
+            WebSettingsCompat.setSafeBrowsingEnabled(settings, true)
         }
 
         applyProfileHeaders(webView)
@@ -197,11 +199,11 @@ object HardenedWebSettings {
      */
     fun isChallengeUri(uri: Uri?): Boolean {
         if (uri == null) return false
-        val host = uri.host?.lowercase().orEmpty()
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
         if (host.isNotEmpty() && CHALLENGE_SUFFIXES.any { host == it || host.endsWith(".$it") }) {
             return true
         }
-        val path = uri.path?.lowercase().orEmpty()
+        val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
         if (path.isEmpty()) return false
         if ((host == "google.com" || host.endsWith(".google.com")) && path.startsWith("/recaptcha")) {
             return true
@@ -215,9 +217,9 @@ object HardenedWebSettings {
      */
     fun isAuthOrChallengeUri(uri: Uri?): Boolean {
         if (uri == null) return false
-        val host = uri.host?.lowercase().orEmpty()
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
         if (isAuthOrChallengeHostLower(host)) return true
-        val path = uri.path?.lowercase().orEmpty()
+        val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
         if (path.isEmpty()) return false
         if ((host == "google.com" || host.endsWith(".google.com")) &&
             (path.startsWith("/recaptcha") || path.startsWith("/o/oauth2") || path.startsWith("/signin"))
@@ -247,7 +249,7 @@ object HardenedWebSettings {
 
     fun isChallengeHost(host: String): Boolean {
         if (host.isBlank()) return false
-        val lower = host.lowercase()
+        val lower = host.lowercase(Locale.ROOT)
         return CHALLENGE_SUFFIXES.any { suffix ->
             lower == suffix || lower.endsWith(".$suffix")
         }
@@ -255,7 +257,7 @@ object HardenedWebSettings {
 
     fun isAuthOrChallengeHost(host: String): Boolean {
         if (host.isBlank()) return false
-        return isAuthOrChallengeHostLower(host.lowercase())
+        return isAuthOrChallengeHostLower(host.lowercase(Locale.ROOT))
     }
 
     private fun isAuthOrChallengeHostLower(lower: String): Boolean {

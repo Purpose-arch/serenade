@@ -1,5 +1,7 @@
 package dev.purpose.serenade.adblock
 
+import java.util.Locale
+
 /**
  * Validates downloaded/imported filter list content before passing it to the Rust engine.
  * Rejects HTML error/challenge pages (404, Cloudflare, login walls) and extracts basic metadata
@@ -29,7 +31,7 @@ object FilterListContentValidator {
             return ValidationResult(valid = false, ruleCount = 0, rejectionReason = "empty content")
         }
 
-        val probe = trimmed.take(512).lowercase()
+        val probe = trimmed.take(512).lowercase(Locale.ROOT)
         if (HTML_MARKERS.any { probe.startsWith(it) || probe.contains(it) && !probe.contains("[adblock") }) {
             return ValidationResult(valid = false, ruleCount = 0, rejectionReason = "html response instead of filter list")
         }

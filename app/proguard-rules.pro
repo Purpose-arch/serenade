@@ -11,8 +11,9 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Keep WebViewCompat WebMessageListener & Android entry points
+# Keep WebViewCompat WebMessageListener, ContentBridge & Android entry points
 -keep class * implements androidx.webkit.WebViewCompat$WebMessageListener { *; }
+-keep class dev.purpose.serenade.engine.ContentBridge* { *; }
 -keep class dev.purpose.serenade.SerenadeCustomTabsService { *; }
 -keep class dev.purpose.serenade.IntentReceiverActivity { *; }
 -keep class dev.purpose.serenade.IncomingLinkExtractor { *; }
@@ -24,12 +25,14 @@
 # Keep Room 3.0 generated classes
 -keep class * extends androidx.room3.RoomDatabase { *; }
 
-# Keep Kotlinx Serialization
+# Keep Kotlinx Serialization & bridge payload models
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class **$$serializer { *; }
 -keep class dev.purpose.serenade.media.update.GitHubReleaseInfo** { *; }
 -keep class dev.purpose.serenade.media.update.GitHubReleaseAsset** { *; }
+-keep class dev.purpose.serenade.adblock.CosmeticResources** { *; }
+-keep class dev.purpose.serenade.media.pip.PipPrepareResult** { *; }
 
 # Aggressive R8 cross-package inlining & strip verbose/debug/info logging in release
 -allowaccessmodification

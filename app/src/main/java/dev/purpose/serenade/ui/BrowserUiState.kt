@@ -60,5 +60,6 @@ data class BrowserUiState(
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId }
             ?: visibleTabs.firstOrNull()
-            ?: tabs.first()
+            ?: tabs.firstOrNull()
+            ?: BrowserTab()
 }

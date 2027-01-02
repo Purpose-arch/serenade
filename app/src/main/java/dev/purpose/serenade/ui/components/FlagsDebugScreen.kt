@@ -21,8 +21,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.purpose.serenade.R
 import dev.purpose.serenade.adblock.AdblockManager
 import dev.purpose.serenade.data.prefs.BrowserSettings
 import dev.purpose.serenade.design.components.SereneLiquidSegmentedControl
@@ -37,6 +39,7 @@ import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.SereneMotionState
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.engine.EngineBootstrap
+import java.util.Locale
 
 @Composable
 fun FlagsDebugScreen(
@@ -70,7 +73,7 @@ fun FlagsDebugScreen(
     ) {
         SereneIosNavBar(
             title = "serenade://flags",
-            backLabel = "settings",
+            backLabel = stringResource(R.string.settings),
             onBack = onClose,
             showDivider = scrolled,
             backgroundColor = groupedBg,
@@ -83,26 +86,26 @@ fun FlagsDebugScreen(
         ) {
             item(key = "engine") {
                 Column(modifier = Modifier.animateItem()) {
-                    SereneSectionHeader("engine")
+                    SereneSectionHeader(stringResource(R.string.flags_engine))
                     SereneInsetGroupCard {
-                        FlagValueRow("webview", caps.webViewVersion)
+                        FlagValueRow(stringResource(R.string.flags_webview), caps.webViewVersion)
                         SereneInsetDivider()
-                        FlagValueRow("android api", caps.sdkInt.toString())
+                        FlagValueRow(stringResource(R.string.flags_android_api), caps.sdkInt.toString())
                         SereneInsetDivider()
-                        FlagValueRow("active webviews", "$liveWebViews / 4")
+                        FlagValueRow(stringResource(R.string.flags_active_webviews), "$liveWebViews / 4")
                         SereneInsetDivider()
-                        SereneInsetRow(title = "filters", subtitle = statsJson)
+                        SereneInsetRow(title = stringResource(R.string.filters), subtitle = statsJson)
                     }
                 }
             }
 
             item(key = "motion") {
                 Column(modifier = Modifier.animateItem()) {
-                    SereneSectionHeader("motion inspector")
+                    SereneSectionHeader(stringResource(R.string.flags_motion_inspector))
                     SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(
-                            title = "animation speed",
-                            subtitle = "slows springs & curves for visual inspection",
+                            title = stringResource(R.string.flags_animation_speed),
+                            subtitle = stringResource(R.string.flags_animation_speed_desc),
                             trailing = {
                                 SereneLiquidSegmentedControl(
                                     items = speedScales.mapIndexed { i, v -> v to speedLabels[i] },
@@ -116,7 +119,7 @@ fun FlagsDebugScreen(
                         )
                         SereneInsetDivider()
                         SereneInsetRow(
-                            title = "reset motion speed",
+                            title = stringResource(R.string.flags_reset_motion_speed),
                             titleColor = palette.accent,
                             onClick = {
                                 view.performSereneSegmentTick()
@@ -129,7 +132,7 @@ fun FlagsDebugScreen(
 
             item(key = "capabilities") {
                 Column(modifier = Modifier.animateItem()) {
-                    SereneSectionHeader("capabilities")
+                    SereneSectionHeader(stringResource(R.string.flags_capabilities))
                     SereneInsetGroupCard {
                         FlagValueRow("multi_profile", caps.multiProfile.toString())
                         SereneInsetDivider()
@@ -148,7 +151,7 @@ fun FlagsDebugScreen(
 
             item(key = "experiments") {
                 Column(modifier = Modifier.animateItem()) {
-                    SereneSectionHeader("experiments")
+                    SereneSectionHeader(stringResource(R.string.flags_experiments))
                     SereneInsetGroupCard {
                         SereneInsetRow(
                             title = "back_forward_cache",
@@ -185,7 +188,7 @@ private fun FlagValueRow(label: String, value: String) {
         title = label,
         trailing = {
             Text(
-                text = value.lowercase(),
+                text = value.lowercase(Locale.ROOT),
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textSecondary,
                 maxLines = 1,

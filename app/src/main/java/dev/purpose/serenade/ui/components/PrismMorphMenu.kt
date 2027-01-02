@@ -117,11 +117,16 @@ fun PrismMorphMenu(
 
     var isRendered by remember { mutableStateOf(visible) }
     var menuPage by remember { mutableStateOf(MenuPage.ROOT) }
-    var sheetHeightPx by remember { mutableFloatStateOf(1f) }
+    val fallbackHeightPx = with(density) { 260.dp.toPx() }
+    var sheetHeightPx by remember(fallbackHeightPx) { mutableFloatStateOf(fallbackHeightPx) }
     val progress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+    var isDraggingSheet by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val dragLiveOffsetY = remember { mutableFloatStateOf(0f) }
+    val currentDragY = { if (isDraggingSheet) dragLiveOffsetY.floatValue else dragOffsetY.value }
 
     androidx.activity.compose.PredictiveBackHandler(enabled = visible) { progressFlow ->
+        dragOffsetY.stop()
         try {
             progressFlow.collect { event ->
                 val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
@@ -171,7 +176,7 @@ fun PrismMorphMenu(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val dragFactor = (1f - (dragOffsetY.value / sheetHeightPx.coerceAtLeast(1f))).coerceIn(0f, 1f)
+                    val dragFactor = (1f - (currentDragY() / sheetHeightPx.coerceAtLeast(1f))).coerceIn(0f, 1f)
                     alpha = (progress.value * dragFactor).coerceIn(0f, 1f)
                 }
                 .background(Color.Black.copy(alpha = if (palette.isDark) 0.36f else 0.18f))
@@ -194,7 +199,7 @@ fun PrismMorphMenu(
                 .graphicsLayer {
                     val p = progress.value
                     val hiddenOffset = (sheetHeightPx + extraOffsetPx) * (1f - p)
-                    translationY = hiddenOffset + dragOffsetY.value
+                    translationY = hiddenOffset + currentDragY()
                     if (motionMode == SereneMotionMode.FULL) {
                         val s = 0.96f + 0.04f * p.coerceIn(0f, 1.05f)
                         scaleX = s
@@ -216,22 +221,30 @@ fun PrismMorphMenu(
                     detectVerticalDragGestures(
                         onDragStart = {
                             vt.resetTracking()
+                            dragLiveOffsetY.floatValue = currentDragY()
+                            isDraggingSheet = true
                             scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.stop() }
                         },
                         onDragCancel = {
+                            val current = dragLiveOffsetY.floatValue
+                            isDraggingSheet = false
                             scope.launch {
+                                dragOffsetY.snapTo(current)
                                 dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
                             }
                         },
                         onDragEnd = {
                             val vy = vt.calculateVelocity().y
+                            val current = dragLiveOffsetY.floatValue
+                            isDraggingSheet = false
                             val threshold = (sheetHeightPx * 0.28f).coerceAtLeast(minDismissThresholdPx)
-                            val projected = dragOffsetY.value + vy * 0.12f
+                            val projected = current + vy * 0.12f
                             if (projected > threshold) {
                                 view.performSereneSegmentTick()
                                 onDismiss()
                             } else {
                                 scope.launch {
+                                    dragOffsetY.snapTo(current)
                                     dragOffsetY.animateTo(
                                         targetValue = 0f,
                                         animationSpec = SereneMotion.SettleSpring,
@@ -242,14 +255,14 @@ fun PrismMorphMenu(
                         },
                         onVerticalDrag = { change, dragAmount ->
                             vt.addPosition(change.uptimeMillis, change.position)
-                            val raw = dragOffsetY.value + dragAmount
+                            val raw = dragLiveOffsetY.floatValue + dragAmount
                             val damped = if (raw < 0f) {
                                 -dev.purpose.serenade.design.theme.SereneDockPhysics.rubberBand(-raw, 28f * density.density)
                             } else {
                                 raw
                             }
                             change.consume()
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
+                            dragLiveOffsetY.floatValue = damped
                         },
                     )
                 }

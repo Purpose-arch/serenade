@@ -19,6 +19,7 @@ import android.webkit.WebViewClient
 import dev.purpose.serenade.adblock.AdblockManager
 import dev.purpose.serenade.data.search.SearchResolver
 import java.io.ByteArrayInputStream
+import java.util.Locale
 
 class SerenadeWebViewClient(
     private val context: Context,
@@ -36,6 +37,7 @@ class SerenadeWebViewClient(
     private val onHistoryStateChanged: (canBack: Boolean, canForward: Boolean) -> Unit,
     private val onHttpsUpgradeFailed: (httpFallbackUrl: String) -> Unit,
     private val onExternalAppIntent: (label: String, targetSummary: String, intent: Intent, onStay: () -> Unit) -> Unit,
+    private val onNoAppForScheme: (scheme: String) -> Unit = {},
     private val onSslErrorPrompt: (PendingSslError) -> Unit,
     private val onRenderCrash: (tabId: String) -> Unit,
 ) : WebViewClient() {
@@ -74,7 +76,7 @@ class SerenadeWebViewClient(
         request: WebResourceRequest,
     ): WebResourceResponse? {
         val uri = request.url ?: return null
-        val reqHost = uri.host?.lowercase().orEmpty()
+        val reqHost = uri.host?.lowercase(Locale.ROOT).orEmpty()
         if (request.isForMainFrame && adblockManager.isPhishingDomain(reqHost)) {
             val html = "<html><body style='background:#000;color:#e5e7eb;font-family:sans-serif;padding:48px 24px;'>" +
                 "<h2 style='font-weight:500;'>blocked</h2>" +
@@ -84,9 +86,10 @@ class SerenadeWebViewClient(
         if (!adblockManager.enabled) {
             return null
         }
-        // Never intercept non-GET requests (chat/API POST, PUT, PATCH, DELETE, OPTIONS).
-        val method = request.method
-        if (!method.isNullOrEmpty() && !method.equals("GET", ignoreCase = true) && !method.equals("HEAD", ignoreCase = true)) {
+        // Check GET/HEAD and subresource POST (sendBeacon/trackers); skip main-frame POST forms & other methods.
+        val method = request.method?.trim()?.uppercase(Locale.ROOT).orEmpty().ifEmpty { "GET" }
+        val isAllowedMethod = method == "GET" || method == "HEAD" || (method == "POST" && !request.isForMainFrame)
+        if (!isAllowedMethod) {
             return null
         }
 
@@ -94,14 +97,27 @@ class SerenadeWebViewClient(
             return null
         }
 
-        val pageHost = SearchResolver.extractHost(currentPageUrl.ifBlank { uri.toString() }).orEmpty()
+        val effectiveSourceUrl = if (request.isForMainFrame) {
+            uri.toString()
+        } else {
+            val referer = request.requestHeaders?.entries
+                ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+            referer ?: currentPageUrl.ifBlank { uri.toString() }
+        }
+        val pageHost = if (request.isForMainFrame) {
+            reqHost
+        } else {
+            SearchResolver.extractHost(effectiveSourceUrl).orEmpty()
+        }
         if (pageHost.isNotEmpty() && isSiteRelaxed(pageHost)) {
             return null
         }
 
         return adblockManager.intercept(
             request = request,
-            sourceUrl = currentPageUrl.ifBlank { uri.toString() },
+            sourceUrl = effectiveSourceUrl,
             tabId = tabId,
         )
     }
@@ -109,7 +125,7 @@ class SerenadeWebViewClient(
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val uri = request.url ?: return false
         val url = uri.toString()
-        val scheme = uri.scheme?.lowercase().orEmpty()
+        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
 
         // Handle intent:// cleanly with app selection dialog and fallback URL.
         if (scheme == "intent") {
@@ -124,13 +140,15 @@ class SerenadeWebViewClient(
                 val (label, targetIntent) = resolved
                 val summary = uri.host?.takeIf { it.isNotBlank() } ?: uri.scheme.orEmpty()
                 onExternalAppIntent(label, summary, targetIntent) {}
+            } else if (scheme.isNotBlank()) {
+                onNoAppForScheme(scheme)
             }
             return true
         }
 
         // HTTPS-Only upgrade for non-LAN HTTP hosts (skip known HTTP-only hosts cached for 6h).
         if (scheme == "http" && isHttpsOnlyEnabled()) {
-            val reqHost = uri.host?.lowercase().orEmpty()
+            val reqHost = uri.host?.lowercase(Locale.ROOT).orEmpty()
             if (reqHost.isNotEmpty() && !httpsUpgradeCache.isHttpOnly(reqHost)) {
                 val upgraded = SearchResolver.maybeUpgradeHttps(url)
                 if (upgraded != url) {
@@ -150,7 +168,7 @@ class SerenadeWebViewClient(
                 val nativeMatch = findNativeAppForHttpUri(uri)
                 if (nativeMatch != null) {
                     val (label, targetIntent) = nativeMatch
-                    val summary = uri.host?.lowercase().orEmpty()
+                    val summary = uri.host?.lowercase(Locale.ROOT).orEmpty()
                     onExternalAppIntent(label, summary, targetIntent) {
                         allowedInBrowserOnce.add(url)
                         view.post { view.loadUrl(url) }
@@ -207,7 +225,7 @@ class SerenadeWebViewClient(
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: pkg.substringAfterLast('.')
-        return label.lowercase() to Intent(intent).setPackage(pkg)
+        return label.lowercase(Locale.ROOT) to Intent(intent).setPackage(pkg)
     }
 
     private fun findNativeAppForHttpUri(uri: Uri): Pair<String, Intent>? {
@@ -220,7 +238,7 @@ class SerenadeWebViewClient(
 
         val genericBrowsers = queryGenericBrowserPackages(pm)
         val currentHost = SearchResolver.extractHost(currentPageUrl).orEmpty()
-        val targetHost = uri.host?.lowercase().orEmpty()
+        val targetHost = uri.host?.lowercase(Locale.ROOT).orEmpty()
         // Never prompt when navigating within the same site (e.g. clicking inside an already-open web app).
         if (currentHost.isNotEmpty() && targetHost.isNotEmpty() && currentHost == targetHost) {
             return null
@@ -241,11 +259,15 @@ class SerenadeWebViewClient(
             .addCategory(Intent.CATEGORY_BROWSABLE)
             .setPackage(pkg)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return label.lowercase() to launchIntent
+        return label.lowercase(Locale.ROOT) to launchIntent
     }
 
     private fun queryGenericBrowserPackages(pm: PackageManager): Set<String> {
-        cachedGenericBrowsers?.let { return it }
+        val now = System.currentTimeMillis()
+        val cached = cachedGenericBrowsers
+        if (cached != null && now - cachedGenericBrowsersAtMs < GENERIC_BROWSERS_TTL_MS) {
+            return cached
+        }
         val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid"))
             .addCategory(Intent.CATEGORY_BROWSABLE)
         return runCatching {
@@ -253,7 +275,10 @@ class SerenadeWebViewClient(
                 .mapNotNull { it.activityInfo?.packageName }
                 .toSet()
         }.getOrDefault(emptySet()).also {
-            if (it.isNotEmpty()) cachedGenericBrowsers = it
+            if (it.isNotEmpty()) {
+                cachedGenericBrowsers = it
+                cachedGenericBrowsersAtMs = now
+            }
         }
     }
 
@@ -278,11 +303,16 @@ class SerenadeWebViewClient(
         val startHost = SearchResolver.extractHost(url).orEmpty()
         val startRelaxed = startHost.isNotEmpty() && isSiteRelaxed(startHost)
         if (!hasActiveChallenge && !startRelaxed && isHttpUrl(url)) {
-            val resources = adblockManager.getCosmeticResources(url)
             val userRules = if (startHost.isNotEmpty()) getUserRulesForHost(startHost) else emptyList()
-            val payload = cosmeticInstaller.buildPayload(resources, userRules)
-            if (payload.isNotEmpty()) {
-                cosmeticInstaller.installForOrigin(view, url, payload)
+            cosmeticExecutor.execute {
+                val resources = adblockManager.getCosmeticResources(url)
+                val payload = cosmeticInstaller.buildPayload(resources, userRules)
+                if (payload.isNotEmpty()) {
+                    view.post {
+                        if (currentPageUrl != url || !view.isAttachedToWindow) return@post
+                        cosmeticInstaller.installForOrigin(view, url, payload)
+                    }
+                }
             }
         }
         onPageStartedCallback(url)
@@ -317,7 +347,9 @@ class SerenadeWebViewClient(
             }
         }
         if (HardenedWebSettings.isAuthOrChallengeUrl(url)) {
-            runCatching { CookieManager.getInstance().flush() }
+            cookieFlushExecutor.execute {
+                runCatching { CookieManager.getInstance().flush() }
+            }
         }
         onHistoryStateChanged(view.canGoBack(), view.canGoForward())
         if (url != "about:blank") {
@@ -340,15 +372,17 @@ class SerenadeWebViewClient(
         val userRules = if (host.isNotEmpty() && !relaxed) getUserRulesForHost(host) else emptyList()
         if (!relaxed && lastCosmeticUrl != url && !HardenedWebSettings.isAuthOrChallengeUrl(url)) {
             lastCosmeticUrl = url
-            val resources = adblockManager.getCosmeticResources(url)
-            val payload = cosmeticInstaller.buildPayload(resources, userRules)
-            if (payload.isNotEmpty()) {
-                cosmeticInstaller.installForOrigin(view, url, payload)
-                view.evaluateJavascript(payload, null)
+            cosmeticExecutor.execute {
+                val resources = adblockManager.getCosmeticResources(url)
+                val payload = cosmeticInstaller.buildPayload(resources, userRules)
+                if (payload.isNotEmpty()) {
+                    view.post {
+                        if (currentPageUrl != url || !view.isAttachedToWindow) return@post
+                        cosmeticInstaller.installForOrigin(view, url, payload)
+                        view.evaluateJavascript(payload, null)
+                    }
+                }
             }
-        }
-        if (host.isNotEmpty() && !relaxed && userRules.isNotEmpty()) {
-            view.evaluateJavascript(CosmeticScriptInstaller.buildUserRulesScript(userRules), null)
         }
     }
 
@@ -362,7 +396,7 @@ class SerenadeWebViewClient(
             "(function(){window.__serenadeBarEdge='$edge';return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
         ) { raw ->
             if (currentPageUrl != pageUrl) return@evaluateJavascript
-            val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
+            val cleaned = raw?.trim()?.trim('"')?.lowercase(Locale.ROOT).orEmpty()
             if (cleaned.startsWith("#") && cleaned.length == 7) {
                 lastSampledEdgeUrl = pageUrl
                 onDominantColorSampled(cleaned)
@@ -382,7 +416,11 @@ class SerenadeWebViewClient(
         if (!request.isForMainFrame) return
         val failedUrl = request.url?.toString().orEmpty()
         val fallback = lastUpgradedHttpUrl
-        if (fallback != null && failedUrl.startsWith("https://", ignoreCase = true) &&
+        val isTlsOrConnectFailure = error.errorCode == ERROR_FAILED_SSL_HANDSHAKE ||
+            error.errorCode == ERROR_CONNECT
+        if (isTlsOrConnectFailure &&
+            fallback != null &&
+            failedUrl.startsWith("https://", ignoreCase = true) &&
             SearchResolver.extractHost(fallback) == SearchResolver.extractHost(failedUrl)
         ) {
             SearchResolver.extractHost(failedUrl)?.let { httpsUpgradeCache.markHttpOnly(it) }
@@ -466,9 +504,21 @@ class SerenadeWebViewClient(
 
     companion object {
         private const val TAG = "serenade.wvc"
+        private const val GENERIC_BROWSERS_TTL_MS = 5L * 60L * 1000L
         private val ALLOWED_INTERNAL_SCHEMES = setOf("http", "https", "about", "data", "blob", "serenade")
 
         @Volatile
         private var cachedGenericBrowsers: Set<String>? = null
+
+        @Volatile
+        private var cachedGenericBrowsersAtMs: Long = 0L
+
+        private val cookieFlushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "serenade-cookie-flush").apply { isDaemon = true }
+        }
+
+        private val cosmeticExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "serenade-cosmetic").apply { isDaemon = true }
+        }
     }
 }

@@ -1,6 +1,7 @@
 package dev.purpose.serenade.ui.components
 
 import android.app.Activity
+import android.content.MutableContextWrapper
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
@@ -19,7 +20,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,6 +60,7 @@ import dev.purpose.serenade.engine.SerenadeWebChromeClient
 import dev.purpose.serenade.engine.SerenadeWebViewClient
 import dev.purpose.serenade.engine.UserscriptInjector
 import dev.purpose.serenade.ui.BrowserViewModel
+import java.util.Locale
 import org.json.JSONObject
 
 @Composable
@@ -82,9 +83,8 @@ fun SerenadeWebViewHost(
     val effectiveDarkening = activeTab.darkModeOverride ?: darkeningActive
     var pullFraction by remember(activeTab.id) { mutableFloatStateOf(0f) }
     var isPullReloading by remember(activeTab.id) { mutableStateOf(false) }
-    LaunchedEffect(isPullReloading) {
-        if (isPullReloading) {
-            delay(560L)
+    LaunchedEffect(activeTab.isLoading) {
+        if (!activeTab.isLoading && isPullReloading) {
             isPullReloading = false
         }
     }
@@ -133,6 +133,7 @@ fun SerenadeWebViewHost(
                             context = context,
                             webView = webView,
                             hasEnabledScripts = viewModel.userscripts.value.any { it.enabled },
+                            enabledScripts = viewModel.userscripts.value,
                         )
                         val handlePageMessage: (JSONObject) -> Unit = { obj ->
                             when (obj.optString("type")) {
@@ -144,7 +145,7 @@ fun SerenadeWebViewHost(
                                     }
                                 }
                                 "edge_color" -> {
-                                    val color = obj.optString("color", "").lowercase()
+                                    val color = obj.optString("color", "").lowercase(Locale.ROOT)
                                     if (color.startsWith("#") && color.length == 7) {
                                         webView.post {
                                             viewModel.onDominantColor(activeTab.id, color)
@@ -159,13 +160,14 @@ fun SerenadeWebViewHost(
                                     }
                                 }
                                 "pip_state" -> {
-                                    val act = activity
-                                    if (act != null) {
-                                        val w = obj.optInt("width", 16)
-                                        val h = obj.optInt("height", 9)
-                                        val playing = obj.optBoolean("playing", true)
-                                        val rate = obj.optDouble("rate", 1.0).toFloat()
-                                        webView.post {
+                                    val w = obj.optInt("width", 16)
+                                    val h = obj.optInt("height", 9)
+                                    val playing = obj.optBoolean("playing", true)
+                                    val rate = obj.optDouble("rate", 1.0).toFloat()
+                                    webView.post {
+                                        val act = (webView.context as? MutableContextWrapper)?.baseContext as? Activity
+                                            ?: webView.context as? Activity
+                                        if (act != null && !act.isDestroyed && !act.isFinishing) {
                                             dev.purpose.serenade.media.pip.PipController.updateFromJs(
                                                 activity = act,
                                                 width = w,
@@ -177,7 +179,7 @@ fun SerenadeWebViewHost(
                                     }
                                 }
                                 "element_rule_add" -> {
-                                    val host = obj.optString("host", "").lowercase().trim()
+                                    val host = obj.optString("host", "").lowercase(Locale.ROOT).trim()
                                     val selector = obj.optString("selector", "").trim()
                                     if (host.isNotEmpty() && selector.isNotEmpty()) {
                                         webView.post {
@@ -186,7 +188,7 @@ fun SerenadeWebViewHost(
                                     }
                                 }
                                 "element_rule_remove" -> {
-                                    val host = obj.optString("host", "").lowercase().trim()
+                                    val host = obj.optString("host", "").lowercase(Locale.ROOT).trim()
                                     val selector = obj.optString("selector", "").trim()
                                     if (host.isNotEmpty() && selector.isNotEmpty()) {
                                         webView.post {
@@ -196,28 +198,79 @@ fun SerenadeWebViewHost(
                                 }
                             }
                         }
+                        val pendingBlobTransfers = PendingBlobTransfers()
                         val contentBridgeInstalled = dev.purpose.serenade.engine.ContentBridge { type, obj, _, isMainFrame, _ ->
-                            if (type == "blob_download") {
-                                if (!isMainFrame) return@ContentBridge
-                                val name = obj.optString("name", "download.bin")
-                                val mime = obj.optString("mime", "application/octet-stream")
-                                val dataUrl = obj.optString("dataUrl", "")
-                                if (dataUrl.isNotBlank()) viewModel.saveBlobDownload(name, mime, dataUrl)
-                            } else {
-                                handlePageMessage(obj)
+                            when (type) {
+                                "blob_download" -> {
+                                    if (!isMainFrame) return@ContentBridge
+                                    val name = obj.optString("name", "download.bin")
+                                    val mime = obj.optString("mime", "application/octet-stream")
+                                    val dataUrl = obj.optString("dataUrl", "")
+                                    if (dataUrl.isNotBlank()) viewModel.saveBlobDownload(name, mime, dataUrl)
+                                }
+                                "blob_download_start" -> {
+                                    if (!isMainFrame) return@ContentBridge
+                                    pendingBlobTransfers.start(
+                                        id = obj.optString("transferId", ""),
+                                        name = obj.optString("name", "download.bin"),
+                                        mime = obj.optString("mime", "application/octet-stream"),
+                                        prefix = obj.optString("prefix", ""),
+                                        totalChunks = obj.optInt("totalChunks", 0),
+                                    )
+                                }
+                                "blob_download_chunk" -> {
+                                    if (!isMainFrame) return@ContentBridge
+                                    pendingBlobTransfers.addChunk(
+                                        id = obj.optString("transferId", ""),
+                                        index = obj.optInt("index", -1),
+                                        chunk = obj.optString("chunk", ""),
+                                    )
+                                }
+                                "blob_download_end" -> {
+                                    if (!isMainFrame) return@ContentBridge
+                                    val assembled = pendingBlobTransfers.finish(obj.optString("transferId", ""))
+                                    if (assembled != null) {
+                                        viewModel.saveBlobDownload(assembled.first, assembled.second, assembled.third)
+                                    }
+                                }
+                                "gm_set_value" -> {
+                                    if (!isMainFrame) return@ContentBridge
+                                    val scriptId = obj.optLong("scriptId", 0L)
+                                    val key = obj.optString("key", "")
+                                    val value = obj.optString("value", "")
+                                    if (key.isNotEmpty() && key.length <= 256 && value.length <= 16_384) {
+                                        viewModel.saveGmValue(scriptId, key, value)
+                                    }
+                                }
+                                "gm_delete_value" -> {
+                                    if (!isMainFrame) return@ContentBridge
+                                    val scriptId = obj.optLong("scriptId", 0L)
+                                    val key = obj.optString("key", "")
+                                    if (key.isNotEmpty() && key.length <= 256) {
+                                        viewModel.deleteGmValue(scriptId, key)
+                                    }
+                                }
+                                else -> handlePageMessage(obj)
                             }
                         }.install(webView)
                         if (!contentBridgeInstalled) {
                             webView.addJavascriptInterface(
                                 object {
+                                    private var lastCallMs = 0L
                                     @JavascriptInterface
                                     fun postMessage(payload: String) {
+                                        if (payload.length > 65_536 || payload.toByteArray(Charsets.UTF_8).size > 65_536) return
+                                        val now = System.currentTimeMillis()
+                                        synchronized(this) {
+                                            if (now - lastCallMs < 150L) return
+                                            lastCallMs = now
+                                        }
                                         runCatching {
                                             val obj = JSONObject(payload)
                                             val name = obj.optString("name", "download.bin")
                                             val mime = obj.optString("mime", "application/octet-stream")
                                             val dataUrl = obj.optString("dataUrl", "")
-                                            if (dataUrl.isNotBlank()) {
+                                            if (dataUrl.startsWith("data:", ignoreCase = true)) {
                                                 viewModel.saveBlobDownload(name, mime, dataUrl)
                                             }
                                         }
@@ -227,9 +280,20 @@ fun SerenadeWebViewHost(
                             )
                             webView.addJavascriptInterface(
                                 object {
+                                    private var windowStartMs = 0L
+                                    private var windowCount = 0
                                     @JavascriptInterface
                                     fun postMessage(payload: String) {
-                                        if (payload.length > 65_536) return
+                                        if (payload.length > 65_536 || payload.toByteArray(Charsets.UTF_8).size > 65_536) return
+                                        val now = System.currentTimeMillis()
+                                        synchronized(this) {
+                                            if (now - windowStartMs >= 1_000L) {
+                                                windowStartMs = now
+                                                windowCount = 1
+                                            } else if (++windowCount > 40) {
+                                                return
+                                            }
+                                        }
                                         runCatching { handlePageMessage(JSONObject(payload)) }
                                     }
                                 },
@@ -238,8 +302,20 @@ fun SerenadeWebViewHost(
                         }
                         webView.addJavascriptInterface(
                             object {
+                                private var windowStartMs = 0L
+                                private var windowCount = 0
                                 @JavascriptInterface
                                 fun shouldBlockWebSocket(wsUrl: String, pageUrl: String): Boolean {
+                                    if (wsUrl.length > 2_048 || pageUrl.length > 2_048) return false
+                                    val now = System.currentTimeMillis()
+                                    synchronized(this) {
+                                        if (now - windowStartMs >= 1_000L) {
+                                            windowStartMs = now
+                                            windowCount = 1
+                                        } else if (++windowCount > 60) {
+                                            return false
+                                        }
+                                    }
                                     if (HardenedWebSettings.isAuthOrChallengeUrl(pageUrl)) return false
                                     val host = dev.purpose.serenade.data.search.SearchResolver.extractHost(pageUrl).orEmpty()
                                     if (host.isNotEmpty() && viewModel.sitePolicy.isTemporarilyRelaxed(host)) return false
@@ -296,15 +372,18 @@ fun SerenadeWebViewHost(
                             onHistoryStateChanged = { b, f -> viewModel.onHistoryState(activeTab.id, b, f) },
                             onHttpsUpgradeFailed = { httpUrl ->
                                 viewModel.showToast(
-                                    message = "site has no https",
-                                    actionLabel = "open http?",
+                                    message = context.getString(dev.purpose.serenade.R.string.site_no_https),
+                                    actionLabel = context.getString(dev.purpose.serenade.R.string.open_http_question),
                                     onAction = { viewModel.webViewPool.getExisting(activeTab.id)?.loadUrl(httpUrl) },
                                 )
                             },
                             onExternalAppIntent = { label, targetSummary, intent, onStay ->
-                                viewModel.offerExternalApp(label, targetSummary, intent, onStay)
+                                viewModel.offerExternalApp(label, targetSummary, intent, tabId = activeTab.id, onStay = onStay)
                             },
-                            onSslErrorPrompt = { err -> viewModel.setSslError(err) },
+                            onNoAppForScheme = { scheme ->
+                                viewModel.showToast(context.getString(dev.purpose.serenade.R.string.no_app_for_scheme, scheme))
+                            },
+                            onSslErrorPrompt = { err -> viewModel.setSslError(err, tabId = activeTab.id) },
                             onRenderCrash = { id -> viewModel.onRenderProcessCrash(id) },
                         )
                         webView.webChromeClient = SerenadeWebChromeClient(
@@ -315,8 +394,8 @@ fun SerenadeWebViewHost(
                             onShowCustomViewCallback = onShowCustomView,
                             onHideCustomViewCallback = onHideCustomView,
                             onShowFileChooserCallback = onRequestFileChooser,
-                            onPermissionPrompt = { p -> viewModel.setPermissionPrompt(p) },
-                            onJsDialog = { d -> viewModel.setJsDialog(d) },
+                            onPermissionPrompt = { p -> viewModel.setPermissionPrompt(p, tabId = activeTab.id) },
+                            onJsDialog = { d -> viewModel.setJsDialog(d, tabId = activeTab.id) },
                             onOpenNewTabUrl = { u -> viewModel.openNewTab(u) },
                         )
                         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
@@ -475,4 +554,61 @@ private fun installCoreDocumentStartScripts(
     return runCatching {
         WebViewCompat.addDocumentStartJavaScript(webView, combined, setOf("*"))
     }.isSuccess
+}
+
+private class PendingBlobTransfers {
+    private data class Transfer(
+        val name: String,
+        val mime: String,
+        val prefix: String,
+        val totalChunks: Int,
+        val startedAtMs: Long,
+        val chunks: MutableMap<Int, String> = java.util.TreeMap(),
+        var totalChars: Int = 0,
+    )
+
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Transfer>()
+    private val maxTransfers = 4
+    private val maxChunks = 1_600
+    private val maxTotalChars = 68 * 1024 * 1024
+    private val ttlMs = 60_000L
+
+    fun prune(now: Long) {
+        map.entries.removeIf { now - it.value.startedAtMs > ttlMs }
+    }
+
+    fun start(id: String, name: String, mime: String, prefix: String, totalChunks: Int) {
+        if (id.isBlank() || totalChunks !in 1..maxChunks || !prefix.startsWith("data:", ignoreCase = true)) return
+        val now = System.currentTimeMillis()
+        prune(now)
+        if (map.size >= maxTransfers) return
+        map[id] = Transfer(name, mime, prefix, totalChunks, now)
+    }
+
+    fun addChunk(id: String, index: Int, chunk: String) {
+        val t = map[id] ?: return
+        if (index !in 0 until t.totalChunks || chunk.isEmpty()) return
+        synchronized(t) {
+            if (t.totalChars + chunk.length > maxTotalChars) {
+                map.remove(id)
+                return
+            }
+            if (t.chunks.put(index, chunk) == null) {
+                t.totalChars += chunk.length
+            }
+        }
+    }
+
+    fun finish(id: String): Triple<String, String, String>? {
+        val t = map.remove(id) ?: return null
+        synchronized(t) {
+            if (t.chunks.size != t.totalChunks) return null
+            val sb = StringBuilder(t.prefix.length + t.totalChars)
+            sb.append(t.prefix)
+            for (i in 0 until t.totalChunks) {
+                sb.append(t.chunks[i] ?: return null)
+            }
+            return Triple(t.name, t.mime, sb.toString())
+        }
+    }
 }

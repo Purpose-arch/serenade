@@ -40,9 +40,7 @@ class SerenadeWebChromeClient(
     }
 
     override fun onReceivedTitle(view: WebView, title: String?) {
-        if (!title.isNullOrBlank()) {
-            onTitleChangedCallback(title)
-        }
+        onTitleChangedCallback(title?.trim().orEmpty())
     }
 
     override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
@@ -172,14 +170,24 @@ class SerenadeWebChromeClient(
         // Block unsolicited popup spam from background scripts.
         if (!isUserGesture) return false
 
-        val hit = view.hitTestResult.extra
+        val hitResult = view.hitTestResult
+        val isLinkHit = hitResult.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+            hitResult.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+        val hit = if (isLinkHit) hitResult.extra else null
         if (!hit.isNullOrBlank() && (hit.startsWith("https://", ignoreCase = true) || hit.startsWith("http://", ignoreCase = true))) {
             onOpenNewTabUrl(hit)
             return false
         }
 
         val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-        val temp = WebView(view.context)
+        val temp = WebView(view.context.applicationContext)
+        temp.settings.apply {
+            javaScriptEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            domStorageEnabled = false
+            setSupportMultipleWindows(false)
+        }
         var handled = false
         val cleanupTemp: () -> Unit = {
             runCatching {

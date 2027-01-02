@@ -1,5 +1,7 @@
 package dev.purpose.serenade.data.policy
 
+import java.util.Locale
+
 /**
  * Unified per-(profile, host) site policy model.
  * Single source of truth for shield, cookies, rendering, and media toggles.
@@ -27,7 +29,7 @@ data class SitePolicy(
         const val PRIVATE_PROFILE_ID = "private"
 
         fun normalizeHost(raw: String): String =
-            raw.trim().lowercase().trimEnd('.')
+            raw.trim().lowercase(Locale.ROOT).trimEnd('.')
     }
 }
 

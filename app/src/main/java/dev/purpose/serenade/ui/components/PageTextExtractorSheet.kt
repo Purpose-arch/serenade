@@ -72,6 +72,7 @@ import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 data class ExtractedTextBlock(
     val id: Int,
@@ -137,7 +138,7 @@ fun PageTextExtractorSheet(
                         Text(
                             text = stringResource(
                                 if (allFilteredSelected) R.string.deselect_all else R.string.select_all,
-                            ).lowercase(),
+                            ).lowercase(Locale.ROOT),
                             style = MaterialTheme.typography.labelLarge,
                             color = palette.accent,
                             modifier = Modifier
@@ -195,7 +196,7 @@ fun PageTextExtractorSheet(
                         Box(modifier = Modifier.weight(1f)) {
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = stringResource(R.string.filter_blocks).lowercase(),
+                                    text = stringResource(R.string.filter_blocks).lowercase(Locale.ROOT),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.textSecondary.copy(alpha = 0.7f),
                                 )
@@ -280,7 +281,7 @@ fun PageTextExtractorSheet(
                     "empty" -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                text = stringResource(R.string.no_text_found).lowercase(),
+                                text = stringResource(R.string.no_text_found).lowercase(Locale.ROOT),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.textSecondary,
                             )
@@ -299,18 +300,6 @@ fun PageTextExtractorSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         itemsIndexed(filteredBlocks, key = { _, b -> b.id }) { index, block ->
-                            val blockReveal = remember(block.id) {
-                                Animatable(if (motionMode != SereneMotionMode.FULL) 1f else 0f)
-                            }
-                            LaunchedEffect(block.id, motionMode) {
-                                if (motionMode != SereneMotionMode.FULL) {
-                                    blockReveal.snapTo(1f)
-                                    return@LaunchedEffect
-                                }
-                                val stagger = SereneMotion.staggerDelayMs(index).toLong()
-                                if (stagger > 0L) delay(stagger)
-                                blockReveal.animateTo(1f, SereneMotion.MorphSpring)
-                            }
                             val isSelected = block.id in selectedIds
                             val cardInteraction = remember(block.id) { MutableInteractionSource() }
                             val cardPressed by cardInteraction.collectIsPressedAsState()
@@ -347,13 +336,8 @@ fun PageTextExtractorSheet(
                                     .fillMaxWidth()
                                     .animateItem()
                                     .graphicsLayer {
-                                        val rv = blockReveal.value
-                                        alpha = rv.coerceIn(0f, 1f)
                                         scaleX = cardPressScale
                                         scaleY = cardPressScale
-                                        if (!reducedMotion) {
-                                            translationY = (1f - rv) * 14f
-                                        }
                                     }
                                     .clip(BlockCardShape)
                                     .background(fillColor, BlockCardShape)
@@ -517,7 +501,7 @@ fun PageTextExtractorSheet(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "${stringResource(R.string.copy).lowercase()} · $wordCount w",
+                        text = "${stringResource(R.string.copy).lowercase(Locale.ROOT)} · $wordCount w",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = if (palette.isDark) Color.Black else Color.White,
                     )
@@ -547,7 +531,7 @@ fun PageTextExtractorSheet(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = stringResource(R.string.save).lowercase(),
+                        text = stringResource(R.string.save).lowercase(Locale.ROOT),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                         color = palette.textPrimary,
                     )

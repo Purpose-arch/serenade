@@ -196,11 +196,16 @@
     try {
       var cs = window.getComputedStyle(el);
       if (cs && (cs.position === 'fixed' || cs.position === 'sticky')) {
-        if (document.documentElement && window.getComputedStyle(document.documentElement).overflow === 'hidden') {
-          document.documentElement.style.setProperty('overflow', 'auto', 'important');
-        }
-        if (document.body && window.getComputedStyle(document.body).overflow === 'hidden') {
-          document.body.style.setProperty('overflow', 'auto', 'important');
+        var targets = [document.documentElement, document.body];
+        for (var i = 0; i < targets.length; i++) {
+          var t = targets[i];
+          if (t && window.getComputedStyle(t).overflow === 'hidden') {
+            if (!t.hasAttribute('data-serenade-prev-overflow')) {
+              t.setAttribute('data-serenade-prev-overflow', t.style.getPropertyValue('overflow') || '');
+              t.setAttribute('data-serenade-prev-overflow-prio', t.style.getPropertyPriority('overflow') || '');
+            }
+            t.style.setProperty('overflow', 'auto', 'important');
+          }
         }
       }
     } catch (e) {}
@@ -253,7 +258,8 @@
       } catch (e) {}
     }
     pickerState.previewHidden = null;
-    setButtonLabel(pickerState.previewBtn, 'preview');
+    var previewLabel = (pickerState.labels && pickerState.labels.preview) || 'preview';
+    setButtonLabel(pickerState.previewBtn, previewLabel);
   }
 
   function setBtnEnabled(btn, enabled) {
@@ -267,10 +273,13 @@
     var el = pickerState.current;
     var isZap = pickerState.mode === 'zap';
     var h = pickerState.highlight;
+    var l = pickerState.labels || {};
     if (!el || el.nodeType !== 1 || el === document.body || el === document.documentElement) {
       h.style.opacity = '0';
       h.style.transform = 'scale(0.97)';
-      pickerState.label.textContent = isZap ? 'tap a block to zap for this session' : 'tap a block to hide it';
+      pickerState.label.textContent = isZap
+        ? (l.tapToZap || 'tap a block to zap for this session')
+        : (l.tapToHide || 'tap a block to hide it');
       if (pickerState.badge) {
         pickerState.badge.style.display = 'none';
       }
@@ -330,6 +339,17 @@
       return;
     }
     try {
+      var removed = false;
+      var finishRemove = function () {
+        if (removed) return;
+        removed = true;
+        target.removeEventListener('transitionend', onDone);
+        if (target.parentNode) target.remove();
+      };
+      var onDone = function (ev) {
+        if (ev && ev.target === target) finishRemove();
+      };
+      target.addEventListener('transitionend', onDone);
       target.style.transition = 'opacity 180ms ease, transform 180ms ' + SETTLE_BEZIER;
       target.style.transformOrigin = 'center center';
       target.style.pointerEvents = 'none';
@@ -337,9 +357,7 @@
         target.style.opacity = '0';
         target.style.transform = 'scale(0.95)';
       });
-      setTimeout(function () {
-        if (target.parentNode) target.remove();
-      }, 190);
+      setTimeout(finishRemove, 240);
     } catch (_) {
       target.remove();
     }
@@ -457,10 +475,36 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
-  function startPickerWithMode(mode) {
+  function startPickerWithMode(mode, labels) {
     stopElementPicker(true);
     if (!document.body) return false;
     ensurePickerStyles();
+
+    var l = labels && typeof labels === 'object' ? labels : {};
+    var txtTapToZap = typeof l.tapToZap === 'string' && l.tapToZap ? l.tapToZap : 'tap a block to zap for this session';
+    var txtTapToHide = typeof l.tapToHide === 'string' && l.tapToHide ? l.tapToHide : 'tap a block to hide it';
+    var txtClose = typeof l.close === 'string' && l.close ? l.close : 'close';
+    var txtUp = typeof l.up === 'string' && l.up ? l.up : 'up';
+    var txtDown = typeof l.down === 'string' && l.down ? l.down : 'down';
+    var txtSelectParent = typeof l.selectParent === 'string' && l.selectParent ? l.selectParent : 'select parent';
+    var txtSelectChild = typeof l.selectChild === 'string' && l.selectChild ? l.selectChild : 'select child';
+    var txtPreview = typeof l.preview === 'string' && l.preview ? l.preview : 'preview';
+    var txtShow = typeof l.show === 'string' && l.show ? l.show : 'show';
+    var txtZap = typeof l.zap === 'string' && l.zap ? l.zap : 'zap';
+    var txtHide = typeof l.hide === 'string' && l.hide ? l.hide : 'hide';
+    var normalizedLabels = {
+      tapToZap: txtTapToZap,
+      tapToHide: txtTapToHide,
+      close: txtClose,
+      up: txtUp,
+      down: txtDown,
+      selectParent: txtSelectParent,
+      selectChild: txtSelectChild,
+      preview: txtPreview,
+      show: txtShow,
+      zap: txtZap,
+      hide: txtHide,
+    };
 
     var pMode = motionMode();
     var isZap = mode === 'zap';
@@ -519,7 +563,7 @@
     label.style.cssText =
       'flex:1;min-width:0;font-size:12.5px;font-weight:500;letter-spacing:-0.01em;' +
       'color:rgba(243,244,246,0.90);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
-    label.textContent = isZap ? 'tap a block to zap for this session' : 'tap a block to hide it';
+    label.textContent = isZap ? txtTapToZap : txtTapToHide;
 
     var badge = document.createElement('span');
     badge.setAttribute(PICKER_ROOT_ATTR, '1');
@@ -531,7 +575,7 @@
     var closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.setAttribute(PICKER_ROOT_ATTR, '1');
-    closeBtn.setAttribute('aria-label', 'close');
+    closeBtn.setAttribute('aria-label', txtClose);
     closeBtn.style.cssText =
       'width:28px;height:28px;border:0;border-radius:999px;padding:0;' +
       'display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;' +
@@ -568,18 +612,18 @@
     }
 
     var softBtnBg = 'rgba(255,255,255,0.10)';
-    var upBtn = makeActionBtn('M6 14l6-6 6 6', 'up', softBtnBg);
-    upBtn.setAttribute('aria-label', 'select parent');
-    var downBtn = makeActionBtn('M6 10l6 6 6-6', 'down', softBtnBg);
-    downBtn.setAttribute('aria-label', 'select child');
+    var upBtn = makeActionBtn('M6 14l6-6 6 6', txtUp, softBtnBg);
+    upBtn.setAttribute('aria-label', txtSelectParent);
+    var downBtn = makeActionBtn('M6 10l6 6 6-6', txtDown, softBtnBg);
+    downBtn.setAttribute('aria-label', txtSelectChild);
     var previewBtn = makeActionBtn(
       'M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
-      'preview',
+      txtPreview,
       softBtnBg,
     );
     var hideBtn = makeActionBtn(
       isZap ? 'M13 2L4 14h7l-1 8 10-12h-7l0-8z' : 'M5 12h14',
-      isZap ? 'zap' : 'hide',
+      isZap ? txtZap : txtHide,
       accent,
       '#FFFFFF',
     );
@@ -634,7 +678,7 @@
         }
       } catch (err) {}
       pickerState.previewHidden = hidden;
-      setButtonLabel(previewBtn, 'show');
+      setButtonLabel(previewBtn, txtShow);
     });
 
     closeBtn.addEventListener('click', function (e) {
@@ -656,7 +700,8 @@
         return;
       }
       if (!pickerState.selector) return;
-      var sel = pickerState.selector;
+      var sel = sanitizeSelector(pickerState.selector);
+      if (!sel) return;
       var host = (window.location && window.location.hostname ? window.location.hostname : '').toLowerCase();
       if (pickerState.current) unlockBodyScrollIfOverlay(pickerState.current);
       clearPreview();
@@ -714,6 +759,7 @@
 
     pickerState = {
       mode: mode,
+      labels: normalizedLabels,
       overlay: overlay,
       highlight: highlight,
       bar: bar,
@@ -737,12 +783,12 @@
     return true;
   }
 
-  function startElementPicker() {
-    return startPickerWithMode('hide');
+  function startElementPicker(labels) {
+    return startPickerWithMode('hide', labels);
   }
 
-  function startElementZapper() {
-    return startPickerWithMode('zap');
+  function startElementZapper(labels) {
+    return startPickerWithMode('zap', labels);
   }
 
   setHiddenGlobal('__serenadeApplyUserRules', applyUserRules);

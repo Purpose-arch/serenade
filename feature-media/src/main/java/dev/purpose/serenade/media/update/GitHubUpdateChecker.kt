@@ -2,6 +2,7 @@ package dev.purpose.serenade.media.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -9,6 +10,8 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,6 +26,7 @@ data class GitHubReleaseAsset(
     val name: String = "",
     @SerialName("browser_download_url") val browserDownloadUrl: String = "",
     val size: Long = -1L,
+    val digest: String? = null,
 )
 
 @Serializable
@@ -53,9 +57,9 @@ sealed interface UpdateCheckResult {
 
 /**
  * GitHub Releases in-app updater supporting both stable and beta (prerelease) builds.
- * Queries `/releases?per_page=20` with ETag (`If-None-Match`) caching so `304 Not Modified`
- * responses do not consume GitHub's unauthenticated rate limit.
- * If rate limited (403/429), falls back to cached release JSON and reports retry window.
+ * Queries `/releases?per_page=30` with ETag (`If-None-Match`) caching, enforces HTTPS without
+ * SSL downgrade redirects, uses SHA-256 cache keys, and verifies APK signing certificate
+ * parity with the currently installed app before launching the package installer.
  */
 object GitHubUpdateChecker {
     private const val TAG = "serenade.update"
@@ -67,6 +71,7 @@ object GitHubUpdateChecker {
     private val metaClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .followRedirects(true)
+            .followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
@@ -75,9 +80,15 @@ object GitHubUpdateChecker {
     private val downloadClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .followRedirects(true)
+            .followSslRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .build()
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(Locale.ROOT, it) }
     }
 
     suspend fun checkLatest(
@@ -91,14 +102,16 @@ object GitHubUpdateChecker {
         if (trimmed.isBlank()) {
             return@withContext UpdateCheckResult.Error("repository is not set")
         }
-        val endpointUrl = if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+        val endpointUrl = if (trimmed.startsWith("https://", ignoreCase = true)) {
             trimmed
+        } else if (trimmed.startsWith("http://", ignoreCase = true)) {
+            return@withContext UpdateCheckResult.Error("insecure update url rejected")
         } else {
             "https://api.github.com/repos/${trimmed.trim('/')}/releases?per_page=30"
         }
 
         val prefs = context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val cacheKey = endpointUrl.hashCode().toString()
+        val cacheKey = sha256Hex(endpointUrl).take(24)
         val cachedEtag = prefs?.getString("etag_$cacheKey", null)
         val cachedBody = prefs?.getString("body_$cacheKey", null)
 
@@ -197,15 +210,20 @@ object GitHubUpdateChecker {
         downloadUrl: String,
         tagName: String,
         currentVersion: String = "0.1.0",
+        expectedSha256: String? = null,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): File? = withContext(Dispatchers.IO) {
-        if (downloadUrl.isBlank()) return@withContext null
+        if (!downloadUrl.startsWith("https://", ignoreCase = true)) {
+            Log.w(TAG, "Rejected non-HTTPS APK download URL")
+            return@withContext null
+        }
         runCatching {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
             val safeTag = tagName.replace(SAFE_TAG_REGEX, "_")
             val tmpTarget = File(dir, "serenade-$safeTag.apk.tmp")
             val target = File(dir, "serenade-$safeTag.apk")
+            val digest = MessageDigest.getInstance("SHA-256")
             val req = Request.Builder()
                 .url(downloadUrl)
                 .header("Accept", "application/octet-stream")
@@ -224,6 +242,7 @@ object GitHubUpdateChecker {
                         while (true) {
                             val read = input.read(buf)
                             if (read <= 0) break
+                            digest.update(buf, 0, read)
                             output.write(buf, 0, read)
                             downloaded += read
                             val now = SystemClock.elapsedRealtime()
@@ -240,6 +259,24 @@ object GitHubUpdateChecker {
                 tmpTarget.delete()
                 return@runCatching null
             }
+            val expectedHex = expectedSha256
+                ?.removePrefix("sha256:")
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { it.length == 64 }
+            if (expectedHex != null) {
+                val actualHex = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
+                if (actualHex != expectedHex) {
+                    Log.e(TAG, "APK SHA-256 mismatch: expected=$expectedHex actual=$actualHex")
+                    tmpTarget.delete()
+                    return@runCatching null
+                }
+            }
+            if (!verifyApkSignatureMatchesInstalled(context, tmpTarget)) {
+                Log.e(TAG, "APK signing certificate does not match installed app")
+                tmpTarget.delete()
+                return@runCatching null
+            }
             if (!tmpTarget.renameTo(target)) {
                 target.delete()
                 if (!tmpTarget.renameTo(target)) return@runCatching null
@@ -250,7 +287,48 @@ object GitHubUpdateChecker {
         }.getOrNull()
     }
 
+    @Suppress("DEPRECATION")
+    private fun verifyApkSignatureMatchesInstalled(context: Context, apkFile: File): Boolean = runCatching {
+        val pm = context.packageManager
+        val installedSigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo
+                ?.apkContentsSigners
+                ?.map { it.toByteArray() }
+        } else {
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                .signatures
+                ?.map { it.toByteArray() }
+        }.orEmpty()
+        if (installedSigs.isEmpty()) return@runCatching false
+
+        val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+        } ?: return@runCatching false
+
+        if (archiveInfo.packageName != context.packageName) return@runCatching false
+
+        val archiveSigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.signingInfo?.apkContentsSigners?.map { it.toByteArray() }
+        } else {
+            archiveInfo.signatures?.map { it.toByteArray() }
+        }.orEmpty()
+        if (archiveSigs.isEmpty()) return@runCatching false
+
+        val installedHashes = installedSigs.map { MessageDigest.getInstance("SHA-256").digest(it).contentToString() }.toSet()
+        val archiveHashes = archiveSigs.map { MessageDigest.getInstance("SHA-256").digest(it).contentToString() }.toSet()
+        installedHashes == archiveHashes
+    }.onFailure { err ->
+        Log.w(TAG, "APK signature verification error: ${err.message}")
+    }.getOrDefault(false)
+
     fun installApk(context: Context, apkFile: File): Boolean {
+        if (!verifyApkSignatureMatchesInstalled(context, apkFile)) {
+            Log.e(TAG, "Refusing to install APK with unverified or mismatched signature")
+            return false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()
         ) {
@@ -306,7 +384,7 @@ object GitHubUpdateChecker {
         val matchB = PRE_STAGE_REGEX.matchEntire(preB)
         if (matchA != null && matchB != null) {
             val stageRank = { s: String ->
-                when (s.lowercase()) {
+                when (s.lowercase(Locale.ROOT)) {
                     "alpha", "a" -> 1
                     "beta", "b" -> 2
                     "rc" -> 3

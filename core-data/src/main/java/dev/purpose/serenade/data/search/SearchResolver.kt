@@ -3,6 +3,7 @@ package dev.purpose.serenade.data.search
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 /**
  * Resolves user omnibox input into a navigable URL.
@@ -22,12 +23,12 @@ object SearchResolver {
     fun resolve(rawInput: String, appLanguage: String = "ru", httpsOnly: Boolean = true): String {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return NEW_TAB_URL
-        if (trimmed.startsWith("serenade://", ignoreCase = true)) return trimmed.lowercase()
+        if (trimmed.startsWith("serenade://", ignoreCase = true)) return trimmed.lowercase(Locale.ROOT)
 
         // Built-in bangs
         if (trimmed.startsWith("!")) {
             val parts = trimmed.split(WHITESPACE_REGEX, limit = 2)
-            val bang = parts[0].lowercase()
+            val bang = parts[0].lowercase(Locale.ROOT)
             val query = parts.getOrNull(1).orEmpty().trim()
             if (query.isNotEmpty()) {
                 val encoded = encode(query)
@@ -82,7 +83,7 @@ object SearchResolver {
     fun extractHost(url: String): String? {
         val parsed = runCatching { URI(url).host }.getOrNull()
         if (!parsed.isNullOrBlank()) {
-            return parsed.lowercase().removePrefix("www.")
+            return parsed.lowercase(Locale.ROOT).removePrefix("www.")
         }
         // Fallback for URLs with unencoded characters where URI() throws.
         val afterScheme = url.substringAfter("://", "")
@@ -93,7 +94,7 @@ object SearchResolver {
         } else {
             authority.substringBefore(':')
         }
-        return rawHost.takeIf { it.isNotBlank() }?.lowercase()?.removePrefix("www.")
+        return rawHost.takeIf { it.isNotBlank() }?.lowercase(Locale.ROOT)?.removePrefix("www.")
     }
 
     fun extractDisplayDomain(url: String): String {
@@ -103,7 +104,7 @@ object SearchResolver {
     }
 
     fun isLocalOrLanHost(host: String): Boolean {
-        val h = host.lowercase().removeSurrounding("[", "]")
+        val h = host.lowercase(Locale.ROOT).removeSurrounding("[", "]")
         if (h == "localhost" || h == "127.0.0.1" || h == "0.0.0.0" || h == "::1" || h.endsWith(".local")) return true
         // IPv6 link-local (fe80::/10) and unique local addresses (fc00::/7)
         if (h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) {

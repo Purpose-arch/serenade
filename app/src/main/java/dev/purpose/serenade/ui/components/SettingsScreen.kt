@@ -63,6 +63,7 @@ import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneMotion
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
+import java.util.Locale
 
 /**
  * Minimal iOS 15 Inset Grouped Settings:
@@ -156,20 +157,20 @@ fun SettingsScreen(
                 ) {
                     Icon(
                         imageVector = SerenadeIcons.Back,
-                        contentDescription = "back",
+                        contentDescription = stringResource(R.string.back),
                         tint = palette.accent,
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(Modifier.width(2.dp))
                     Text(
-                        text = "back",
+                        text = stringResource(R.string.back),
                         style = MaterialTheme.typography.bodyLarge,
                         color = palette.accent,
                     )
                 }
 
                 Text(
-                    text = stringResource(R.string.settings).lowercase(),
+                    text = stringResource(R.string.settings).lowercase(Locale.ROOT),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.textPrimary,
                     modifier = Modifier.align(Alignment.Center),
@@ -189,10 +190,10 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            // 1. Appearance (strictly 2 themes + address bar position)
+            // 1. Appearance (strictly 2 themes + address bar position + language)
             item(key = "appearance") {
                 Column(modifier = Modifier.animateItem()) {
-                    SereneSectionHeader("appearance")
+                    SereneSectionHeader(stringResource(R.string.appearance))
                     SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         Column(
                             modifier = Modifier
@@ -201,14 +202,14 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "theme",
+                                text = stringResource(R.string.theme),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.textPrimary,
                             )
                             SereneLiquidSegmentedControl(
                                 items = listOf(
-                                    "GRAPHITE" to "dark",
-                                    "GLASS" to "light",
+                                    "GRAPHITE" to stringResource(R.string.theme_dark),
+                                    "GLASS" to stringResource(R.string.theme_light),
                                 ),
                                 selected = when (settings.themePreset) {
                                     "GLASS" -> "GLASS"
@@ -226,17 +227,38 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "address bar",
+                                text = stringResource(R.string.address_bar),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.textPrimary,
                             )
                             SereneLiquidSegmentedControl(
                                 items = listOf(
-                                    AddressBarPosition.TOP to "top",
-                                    AddressBarPosition.BOTTOM to "bottom",
+                                    AddressBarPosition.TOP to stringResource(R.string.position_top),
+                                    AddressBarPosition.BOTTOM to stringResource(R.string.position_bottom),
                                 ),
                                 selected = settings.addressBarPosition,
                                 onSelect = { pos -> onUpdateSettings { it.copy(addressBarPosition = pos) } },
+                            )
+                        }
+                        SereneInsetDivider()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.language),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textPrimary,
+                            )
+                            SereneLiquidSegmentedControl(
+                                items = listOf(
+                                    "en" to "english",
+                                    "ru" to "русский",
+                                ),
+                                selected = if (settings.appLanguage.equals("ru", ignoreCase = true)) "ru" else "en",
+                                onSelect = { lang -> onUpdateSettings { it.copy(appLanguage = lang) } },
                             )
                         }
                     }
@@ -246,10 +268,10 @@ fun SettingsScreen(
             // 2. Privacy (minimal, essential only)
             item(key = "privacy") {
                 Column(modifier = Modifier.animateItem()) {
-                    SereneSectionHeader("privacy")
+                    SereneSectionHeader(stringResource(R.string.privacy))
                     SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(
-                            title = "search suggestions",
+                            title = stringResource(R.string.search_suggestions),
                             trailing = {
                                 SereneGlassSwitch(
                                     checked = settings.suggestionsEnabled,
@@ -259,7 +281,7 @@ fun SettingsScreen(
                         )
                         SereneInsetDivider()
                         SereneInsetRow(
-                            title = "https only",
+                            title = stringResource(R.string.https_only),
                             trailing = {
                                 SereneGlassSwitch(
                                     checked = settings.httpsOnlyEnabled,
@@ -269,7 +291,7 @@ fun SettingsScreen(
                         )
                         SereneInsetDivider()
                         SereneInsetRow(
-                            title = "third-party cookies",
+                            title = stringResource(R.string.third_party_cookies),
                             trailing = {
                                 SereneGlassSwitch(
                                     checked = !settings.blockThirdPartyCookies,
@@ -286,10 +308,10 @@ fun SettingsScreen(
             // 3. Adblock & Filter Lists
             item(key = "filters") {
                 Column(modifier = Modifier.animateItem()) {
-                    SereneSectionHeader("filters")
+                    SereneSectionHeader(stringResource(R.string.filters))
                     SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(
-                            title = "ad blocking",
+                            title = stringResource(R.string.ad_blocking),
                             trailing = {
                                 SereneGlassSwitch(
                                     checked = settings.adblockEnabled,
@@ -301,7 +323,7 @@ fun SettingsScreen(
                             SereneInsetDivider()
                             SereneInsetRow(
                                 title = list.name,
-                                subtitle = if (list.ruleCount > 0) "${list.ruleCount} rules" else list.url,
+                                subtitle = if (list.ruleCount > 0) stringResource(R.string.filter_rules_count, list.ruleCount) else list.url,
                                 trailing = {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -324,7 +346,7 @@ fun SettingsScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = SerenadeIcons.Trash,
-                                                    contentDescription = "delete",
+                                                    contentDescription = stringResource(R.string.delete),
                                                     tint = palette.danger,
                                                     modifier = Modifier.size(17.dp),
                                                 )
@@ -373,11 +395,11 @@ fun SettingsScreen(
                                 )
                             }
                             SereneGlassPrimaryButton(
-                                text = "add",
+                                text = stringResource(R.string.add),
                                 enabled = customFilterUrl.isNotBlank(),
                                 onClick = {
                                     val normalized = customFilterUrl.trim()
-                                    if (normalized.startsWith("https://") || normalized.startsWith("http://")) {
+                                    if (normalized.startsWith("https://", ignoreCase = true)) {
                                         onAddCustomFilterList(normalized)
                                         customFilterUrl = ""
                                     } else {
@@ -388,7 +410,7 @@ fun SettingsScreen(
                         }
                         SereneInsetDivider()
                         SereneInsetRow(
-                            title = if (isRefreshingFilters) "refreshing filters..." else "refresh filters",
+                            title = stringResource(if (isRefreshingFilters) R.string.refreshing_filters else R.string.refresh_filters),
                             titleColor = palette.accent,
                             onClick = if (isRefreshingFilters) null else onRefreshFiltersNow,
                             trailing = {
@@ -425,7 +447,7 @@ fun SettingsScreen(
             if (userscripts.isNotEmpty()) {
                 item(key = "userscripts") {
                     Column(modifier = Modifier.animateItem()) {
-                        SereneSectionHeader("userscripts")
+                        SereneSectionHeader(stringResource(R.string.userscripts))
                         SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                             userscripts.forEachIndexed { idx, script ->
                                 if (idx > 0) SereneInsetDivider()
@@ -453,7 +475,7 @@ fun SettingsScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = SerenadeIcons.Trash,
-                                                    contentDescription = "delete",
+                                                    contentDescription = stringResource(R.string.delete),
                                                     tint = palette.danger,
                                                     modifier = Modifier.size(17.dp),
                                                 )
@@ -474,7 +496,7 @@ fun SettingsScreen(
             // 5. About
             item(key = "about") {
                 Column(modifier = Modifier.animateItem()) {
-                    SereneSectionHeader("about")
+                    SereneSectionHeader(stringResource(R.string.about))
                     SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(
                             title = stringResource(R.string.beta_updates),
@@ -487,7 +509,7 @@ fun SettingsScreen(
                         )
                         SereneInsetDivider()
                         SereneInsetRow(
-                            title = if (isCheckingUpdates) "checking updates..." else "check for updates",
+                            title = stringResource(if (isCheckingUpdates) R.string.checking_updates else R.string.check_for_updates),
                             titleColor = if (isCheckingUpdates) palette.textSecondary else palette.textPrimary,
                             onClick = if (isCheckingUpdates) null else onCheckUpdates,
                             trailing = {
@@ -530,7 +552,7 @@ fun SettingsScreen(
                             },
                         )
                     }
-                    SereneSectionFooter("serenade ${BuildConfig.VERSION_NAME.lowercase()}")
+                    SereneSectionFooter("serenade ${BuildConfig.VERSION_NAME.lowercase(Locale.ROOT)}")
                 }
             }
 

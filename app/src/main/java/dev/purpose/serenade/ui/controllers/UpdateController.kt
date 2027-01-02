@@ -7,6 +7,7 @@ import dev.purpose.serenade.media.update.UpdateCheckResult
 import dev.purpose.serenade.ui.BrowserFeatureActions
 import dev.purpose.serenade.ui.components.InAppUpdateState
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,12 +36,17 @@ class UpdateController(
 
     fun checkForUpdates(repoSlugOrUrl: String, currentVersion: String, includeBeta: Boolean) {
         if (_isChecking.value) return
+        val slug = repoSlugOrUrl.trim()
+        if (slug.isEmpty()) {
+            onToast("update repository is not configured")
+            return
+        }
         _isChecking.value = true
         onToast("checking for updates...")
         scope.launch {
             val result = GitHubUpdateChecker.checkLatest(
                 currentVersion = currentVersion,
-                repoSlugOrUrl = repoSlugOrUrl.ifBlank { "Purpose-arch/serenade" },
+                repoSlugOrUrl = slug,
                 includeBetas = includeBeta,
                 context = app,
                 forceRefresh = true,
@@ -49,7 +55,7 @@ class UpdateController(
             when (result) {
                 is UpdateCheckResult.Available -> _updateState.value = InAppUpdateState(result.release, currentVersion)
                 is UpdateCheckResult.UpToDate -> {
-                    val tag = result.latestTag?.lowercase()
+                    val tag = result.latestTag?.lowercase(Locale.ROOT)
                     val msg = if (!tag.isNullOrBlank()) "you are up to date ($tag)" else "you are up to date"
                     onToast(msg)
                 }

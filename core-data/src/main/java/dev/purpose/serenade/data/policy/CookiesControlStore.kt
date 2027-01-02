@@ -31,7 +31,14 @@ class CookiesControlStore {
     fun allowAuthCookiesTemporarily(host: String, ttlMs: Long = DEFAULT_AUTH_TTL_MS) {
         val h = SitePolicy.normalizeHost(host)
         if (h.isEmpty()) return
-        tempAuthAllowed[h] = System.currentTimeMillis() + ttlMs
+        val nowMs = System.currentTimeMillis()
+        if (tempAuthAllowed.size >= MAX_TEMP_AUTH_HOSTS && !tempAuthAllowed.containsKey(h)) {
+            tempAuthAllowed.entries.removeIf { (_, expiresAt) -> nowMs >= expiresAt }
+            if (tempAuthAllowed.size >= MAX_TEMP_AUTH_HOSTS) {
+                tempAuthAllowed.entries.minByOrNull { it.value }?.key?.let { tempAuthAllowed.remove(it) }
+            }
+        }
+        tempAuthAllowed[h] = nowMs + ttlMs
     }
 
     fun isAuthCookieTemporarilyAllowed(host: String, nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -65,5 +72,6 @@ class CookiesControlStore {
 
     companion object {
         const val DEFAULT_AUTH_TTL_MS = 5 * 60 * 1000L
+        private const val MAX_TEMP_AUTH_HOSTS = 256
     }
 }

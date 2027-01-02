@@ -4,6 +4,7 @@
   var MAX_NODES = 22000;
   var MAX_BLOCKS = 700;
   var MAX_TOTAL_CHARS = 500000;
+  var MAX_JSON_LD_CHARS = 512000;
 
   var SKIP_TAGS = {
     SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, MATH: 1,
@@ -415,9 +416,11 @@
     }
     var scripts = document.querySelectorAll('script[type="application/ld+json"]');
     for (var i = 0; i < scripts.length; i++) {
+      var raw = scripts[i].textContent || '';
+      if (!raw || raw.length > MAX_JSON_LD_CHARS) continue;
       var data;
       try {
-        data = JSON.parse(scripts[i].textContent || '');
+        data = JSON.parse(raw);
       } catch (e) {
         continue;
       }

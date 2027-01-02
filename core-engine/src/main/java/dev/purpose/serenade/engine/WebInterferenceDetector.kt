@@ -1,5 +1,6 @@
 package dev.purpose.serenade.engine
 
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -18,8 +19,9 @@ class WebInterferenceDetector {
 
     fun recordMainFrameHttpError(host: String, statusCode: Int, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (statusCode != 403 && statusCode != 429 && statusCode != 503) return false
-        val h = host.lowercase().trim()
+        val h = host.lowercase(Locale.ROOT).trim()
         if (h.isEmpty()) return false
+        ensureCapacity(h, nowMs)
         val state = signals.getOrPut(h) { HostSignals() }
         synchronized(state) {
             prune(state.errorTimestamps, nowMs, WINDOW_MS)
@@ -33,8 +35,9 @@ class WebInterferenceDetector {
     }
 
     fun recordRedirect(host: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        val h = host.lowercase().trim()
+        val h = host.lowercase(Locale.ROOT).trim()
         if (h.isEmpty()) return false
+        ensureCapacity(h, nowMs)
         val state = signals.getOrPut(h) { HostSignals() }
         synchronized(state) {
             prune(state.redirectTimestamps, nowMs, REDIRECT_WINDOW_MS)
@@ -48,7 +51,25 @@ class WebInterferenceDetector {
     }
 
     fun clearHost(host: String) {
-        signals.remove(host.lowercase().trim())
+        signals.remove(host.lowercase(Locale.ROOT).trim())
+    }
+
+    private fun ensureCapacity(host: String, nowMs: Long) {
+        if (signals.size < MAX_TRACKED_HOSTS || signals.containsKey(host)) return
+        val iterator = signals.entries.iterator()
+        while (iterator.hasNext()) {
+            val state = iterator.next().value
+            val isStale = synchronized(state) {
+                prune(state.errorTimestamps, nowMs, WINDOW_MS)
+                prune(state.redirectTimestamps, nowMs, REDIRECT_WINDOW_MS)
+                val cooldownExpired = state.lastFlaggedAtMs?.let { nowMs - it > COOLDOWN_MS } ?: true
+                state.errorTimestamps.isEmpty() && state.redirectTimestamps.isEmpty() && cooldownExpired
+            }
+            if (isStale) iterator.remove()
+        }
+        if (signals.size >= MAX_TRACKED_HOSTS) {
+            signals.keys().takeIf { it.hasMoreElements() }?.nextElement()?.let { signals.remove(it) }
+        }
     }
 
     private fun shouldNotify(state: HostSignals, nowMs: Long): Boolean =
@@ -66,5 +87,6 @@ class WebInterferenceDetector {
         private const val COOLDOWN_MS = 60_000L
         private const val ERROR_THRESHOLD = 2
         private const val REDIRECT_THRESHOLD = 4
+        private const val MAX_TRACKED_HOSTS = 256
     }
 }

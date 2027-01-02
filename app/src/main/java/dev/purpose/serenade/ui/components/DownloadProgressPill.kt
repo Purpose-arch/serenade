@@ -73,6 +73,7 @@ import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import java.util.Locale
 
 /**
  * Floating Liquid Glass download progress pill with smooth morph enter,
@@ -93,6 +94,9 @@ fun DownloadProgressPillHost(
     val primary = activeDownloads.firstOrNull()
     var dismissedId by remember { mutableStateOf<Long?>(null) }
     val dragOffsetY = remember { Animatable(0f) }
+    var isDraggingPill by remember { mutableStateOf(false) }
+    val dragLiveOffsetY = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val currentDragY = { if (isDraggingPill) dragLiveOffsetY.floatValue else dragOffsetY.value }
     val dismissThresholdPx = with(density) { 36.dp.toPx() }
 
     LaunchedEffect(primary?.id) {
@@ -119,7 +123,7 @@ fun DownloadProgressPillHost(
         primary != null && primary.totalBytes > 0L -> (primary.downloadedBytes.toFloat() / primary.totalBytes.toFloat()).coerceIn(0f, 1f)
         else -> 0f
     }
-    val smoothProgress by animateFloatAsState(
+    val smoothProgressState = animateFloatAsState(
         targetValue = rawProgress,
         animationSpec = if (motionMode == SereneMotionMode.FULL) {
             SereneMotion.TouchSpring
@@ -166,7 +170,7 @@ fun DownloadProgressPillHost(
             val percentText = when {
                 isDone -> "done"
                 isFailed -> "error"
-                hasTotal -> "${(smoothProgress * 100f).roundToInt().coerceIn(0, 100)}%"
+                hasTotal -> "${(rawProgress * 100f).roundToInt().coerceIn(0, 100)}%"
                 else -> "..."
             }
             val bytesText = when {
@@ -186,8 +190,9 @@ fun DownloadProgressPillHost(
                 modifier = Modifier
                     .widthIn(min = 216.dp, max = 320.dp)
                     .graphicsLayer {
-                        translationY = dragOffsetY.value
-                        val fade = (dragOffsetY.value / (dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+                        val oy = currentDragY()
+                        translationY = oy
+                        val fade = (oy / (dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
                         alpha = 1f - fade * 0.65f
                     }
                     .pointerInput(item.id, dismissThresholdPx) {
@@ -195,19 +200,29 @@ fun DownloadProgressPillHost(
                         detectVerticalDragGestures(
                             onDragStart = {
                                 vt.resetTracking()
+                                dragLiveOffsetY.floatValue = currentDragY()
+                                isDraggingPill = true
                                 scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.stop() }
                             },
                             onDragCancel = {
-                                scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
+                                val current = dragLiveOffsetY.floatValue
+                                isDraggingPill = false
+                                scope.launch {
+                                    dragOffsetY.snapTo(current)
+                                    dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
+                                }
                             },
                             onDragEnd = {
                                 val vy = vt.calculateVelocity().y
-                                val projected = dragOffsetY.value + vy * 0.12f
+                                val current = dragLiveOffsetY.floatValue
+                                isDraggingPill = false
+                                val projected = current + vy * 0.12f
                                 if (projected >= dismissThresholdPx) {
                                     view.performSereneSegmentTick()
                                     dismissedId = item.id
                                 } else {
                                     scope.launch {
+                                        dragOffsetY.snapTo(current)
                                         dragOffsetY.animateTo(
                                             targetValue = 0f,
                                             animationSpec = SereneMotion.SettleSpring,
@@ -218,16 +233,14 @@ fun DownloadProgressPillHost(
                             },
                             onVerticalDrag = { change, dragAmount ->
                                 vt.addPosition(change.uptimeMillis, change.position)
-                                val raw = dragOffsetY.value + dragAmount
+                                val raw = dragLiveOffsetY.floatValue + dragAmount
                                 val damped = if (raw < 0f) {
                                     -SereneDockPhysics.rubberBand(-raw, 18f * density.density)
                                 } else {
                                     raw
                                 }
                                 change.consume()
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    dragOffsetY.snapTo(damped)
-                                }
+                                dragLiveOffsetY.floatValue = damped
                             },
                         )
                     }
@@ -369,7 +382,7 @@ fun DownloadProgressPillHost(
                                     drawArc(
                                         color = ringColor,
                                         startAngle = -90f,
-                                        sweepAngle = (smoothProgress * 360f).coerceIn(0f, 360f),
+                                        sweepAngle = (smoothProgressState.value * 360f).coerceIn(0f, 360f),
                                         useCenter = false,
                                         style = Stroke(width = strokeW, cap = StrokeCap.Round),
                                     )
@@ -388,7 +401,7 @@ fun DownloadProgressPillHost(
                         verticalArrangement = Arrangement.spacedBy(1.dp),
                     ) {
                         Text(
-                            text = item.fileName.lowercase(),
+                            text = item.fileName.lowercase(Locale.ROOT),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                             color = palette.textPrimary,
                             maxLines = 1,
@@ -428,7 +441,7 @@ fun DownloadProgressPillHost(
                         }
                         if (!isDone && !isFailed && hasTotal) {
                             SereneDigitCounter(
-                                count = (smoothProgress * 100f).roundToInt().coerceIn(0, 100),
+                                count = (rawProgress * 100f).roundToInt().coerceIn(0, 100),
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = ringColor,
                                 formatter = { "$it%" },
@@ -453,7 +466,7 @@ private fun IndeterminateDownloadRing(
     arcColor: Color,
     animate: Boolean,
 ) {
-    val spinAngle = if (animate) {
+    val spinAngleState = if (animate) {
         val infinite = rememberInfiniteTransition(label = "downloadPillSpin")
         infinite.animateFloat(
             initialValue = 0f,
@@ -463,9 +476,9 @@ private fun IndeterminateDownloadRing(
                 repeatMode = RepeatMode.Restart,
             ),
             label = "downloadSpin",
-        ).value
+        )
     } else {
-        -45f
+        remember { androidx.compose.runtime.mutableFloatStateOf(-45f) }
     }
     Canvas(modifier = Modifier.size(26.dp)) {
         val strokeW = 2.6.dp.toPx()
@@ -475,7 +488,7 @@ private fun IndeterminateDownloadRing(
         )
         drawArc(
             color = arcColor,
-            startAngle = spinAngle,
+            startAngle = spinAngleState.value,
             sweepAngle = 92f,
             useCenter = false,
             style = Stroke(width = strokeW, cap = StrokeCap.Round),

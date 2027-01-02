@@ -12,10 +12,27 @@ import java.util.ArrayDeque
  */
 class BrowserDialogQueue {
     sealed interface Entry {
-        data class Permission(val prompt: PendingPermissionPrompt) : Entry
-        data class JsDialog(val dialog: PendingJsDialog) : Entry
-        data class SslError(val error: PendingSslError) : Entry
-        data class ExternalApp(val prompt: PendingExternalAppPrompt) : Entry
+        val tabId: String?
+
+        data class Permission(
+            val prompt: PendingPermissionPrompt,
+            override val tabId: String? = null,
+        ) : Entry
+
+        data class JsDialog(
+            val dialog: PendingJsDialog,
+            override val tabId: String? = null,
+        ) : Entry
+
+        data class SslError(
+            val error: PendingSslError,
+            override val tabId: String? = null,
+        ) : Entry
+
+        data class ExternalApp(
+            val prompt: PendingExternalAppPrompt,
+            override val tabId: String? = null,
+        ) : Entry
     }
 
     private val queue = ArrayDeque<Entry>()
@@ -41,8 +58,41 @@ class BrowserDialogQueue {
     }
 
     @Synchronized
+    fun removeByTab(tabId: String): Entry? {
+        val toCancel = mutableListOf<Entry>()
+        queue.removeIf { entry ->
+            val match = entry.tabId == tabId
+            if (match) toCancel.add(entry)
+            match
+        }
+        if (active?.tabId == tabId) {
+            toCancel.add(active!!)
+            active = if (queue.isNotEmpty()) queue.removeFirst() else null
+        }
+        toCancel.forEach(::cancelEntry)
+        return active
+    }
+
+    @Synchronized
     fun clear() {
+        active?.let(::cancelEntry)
+        queue.forEach(::cancelEntry)
         queue.clear()
         active = null
+    }
+
+    private fun cancelEntry(entry: Entry) {
+        runCatching {
+            when (entry) {
+                is Entry.Permission -> entry.prompt.onDeny()
+                is Entry.JsDialog -> when (val d = entry.dialog) {
+                    is PendingJsDialog.Alert -> d.onDismiss()
+                    is PendingJsDialog.Confirm -> d.onResult(false)
+                    is PendingJsDialog.Prompt -> d.onResult(null)
+                }
+                is Entry.SslError -> entry.error.onBack()
+                is Entry.ExternalApp -> entry.prompt.onStay()
+            }
+        }
     }
 }

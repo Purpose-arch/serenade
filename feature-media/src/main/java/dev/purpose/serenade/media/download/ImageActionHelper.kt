@@ -10,6 +10,7 @@ import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,14 +22,21 @@ import okhttp3.Request
  * exposes clean Share / Copy helpers backed by FileProvider.
  */
 object ImageActionHelper {
+    enum class CopyImageResult {
+        IMAGE,
+        URL,
+        FAILED,
+    }
+
     private const val TAG = "serenade.image"
     private const val MAX_IMAGE_BYTES = 25L * 1024L * 1024L
     private const val CACHE_DIR_NAME = "shared_images"
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(DownloadRedirectInterceptor())
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
@@ -74,23 +82,23 @@ object ImageActionHelper {
         context: Context,
         imageUrl: String,
         userAgent: String? = null,
-    ): Boolean {
+    ): CopyImageResult {
         val fetched = fetchToCache(context, imageUrl, userAgent)
         return withContext(Dispatchers.Main) {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                ?: return@withContext false
+                ?: return@withContext CopyImageResult.FAILED
             if (fetched != null) {
                 val (file, _) = fetched
                 val uri = runCatching {
                     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                }.getOrNull() ?: return@withContext false
+                }.getOrNull() ?: return@withContext CopyImageResult.FAILED
                 cm.setPrimaryClip(ClipData.newUri(context.contentResolver, "image", uri))
-                true
+                CopyImageResult.IMAGE
             } else if (imageUrl.startsWith("http://", true) || imageUrl.startsWith("https://", true)) {
                 cm.setPrimaryClip(ClipData.newPlainText("image_url", imageUrl))
-                false
+                CopyImageResult.URL
             } else {
-                false
+                CopyImageResult.FAILED
             }
         }
     }
@@ -183,7 +191,7 @@ object ImageActionHelper {
     private fun guessMimeFromUrl(url: String): String? {
         val ext = url.substringBefore('?').substringBefore('#')
             .substringAfterLast('.', "")
-            .lowercase()
+            .lowercase(Locale.ROOT)
         return when (ext) {
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"

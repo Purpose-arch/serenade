@@ -1,5 +1,7 @@
 package dev.purpose.serenade.adblock
 
+import java.util.Locale
+
 /**
  * Maps HTTP request headers and URLs to accurate `adblock-rust` resource types
  * using zero-allocation header scanning to minimize `shouldInterceptRequest` overhead.
@@ -25,7 +27,7 @@ object RequestTypeMapper {
             }
 
             if (!fetchDest.isNullOrBlank()) {
-                return when (fetchDest.trim().lowercase()) {
+                return when (fetchDest.trim().lowercase(Locale.ROOT)) {
                     "document", "iframe", "frame" -> "sub_frame"
                     "embed", "object" -> "object"
                     "script", "worker", "sharedworker", "serviceworker" -> "script"
@@ -39,7 +41,7 @@ object RequestTypeMapper {
             }
 
             if (!accept.isNullOrBlank()) {
-                val acc = accept.lowercase()
+                val acc = accept.lowercase(Locale.ROOT)
                 if (acc.contains("text/html") || acc.contains("application/xhtml+xml")) return "sub_frame"
                 if (acc.contains("text/css")) return "stylesheet"
                 if (acc.contains("image/")) return "image"
@@ -54,7 +56,7 @@ object RequestTypeMapper {
 
         val extLen = endIdx - dotIdx - 1
         if (extLen <= 0 || extLen > 8) return "other"
-        return when (url.substring(dotIdx + 1, endIdx).lowercase()) {
+        return when (url.substring(dotIdx + 1, endIdx).lowercase(Locale.ROOT)) {
             "js", "mjs", "cjs" -> "script"
             "css" -> "stylesheet"
             "png", "jpg", "jpeg", "webp", "gif", "svg", "avif", "ico" -> "image"

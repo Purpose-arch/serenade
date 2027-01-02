@@ -1,5 +1,7 @@
 package dev.purpose.serenade.engine
 
+import java.util.Locale
+
 /**
  * Parses Tampermonkey/GreasyFork `==UserScript==` metadata blocks.
  */
@@ -45,14 +47,14 @@ object UserscriptMetadataParser {
             }
             if (META_END.containsMatchIn(line)) break
             val m = DIRECTIVE.matchEntire(line) ?: continue
-            val key = m.groupValues[1].lowercase()
+            val key = m.groupValues[1].lowercase(Locale.ROOT)
             val value = m.groupValues[2].trim()
             if (value.isEmpty()) continue
             when (key) {
                 "name" -> if (name == null) name = value
                 "version" -> if (version == null) version = value
                 "description" -> if (description.isEmpty()) description = value
-                "run-at" -> runAt = value.lowercase()
+                "run-at" -> runAt = value.lowercase(Locale.ROOT)
                 "match" -> matches.add(value)
                 "include" -> includes.add(value)
                 "exclude" -> excludes.add(value)

@@ -1,7 +1,6 @@
 package dev.purpose.serenade.design.icons
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -42,22 +41,10 @@ fun AnimatedReloadStopIcon(
     tint: Color,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
+    stopContentDescription: String? = null,
+    reloadContentDescription: String? = null,
 ) {
     val mode = rememberMotionMode()
-    val spinAngle = if (isLoading && mode == SereneMotionMode.FULL) {
-        val infinite = rememberInfiniteTransition(label = "reloadSpin")
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 920, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "reloadAngle",
-        ).value
-    } else {
-        0f
-    }
 
     AnimatedContent(
         targetState = isLoading,
@@ -76,11 +63,9 @@ fun AnimatedReloadStopIcon(
     ) { loading ->
         Icon(
             imageVector = if (loading) SerenadeIcons.Stop else SerenadeIcons.Reload,
-            contentDescription = if (loading) "stop" else "reload",
+            contentDescription = if (loading) stopContentDescription else reloadContentDescription,
             tint = tint,
-            modifier = Modifier
-                .size(size)
-                .graphicsLayer { rotationZ = if (loading) 0f else spinAngle },
+            modifier = Modifier.size(size),
         )
     }
 }
@@ -91,6 +76,8 @@ fun AnimatedBookmarkIcon(
     tint: Color,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
+    removeContentDescription: String? = null,
+    addContentDescription: String? = null,
 ) {
     val mode = rememberMotionMode()
     val scale by animateFloatAsState(
@@ -117,7 +104,7 @@ fun AnimatedBookmarkIcon(
     ) { saved ->
         Icon(
             imageVector = if (saved) SerenadeIcons.BookmarkFilled else SerenadeIcons.Bookmark,
-            contentDescription = if (saved) "remove bookmark" else "add bookmark",
+            contentDescription = if (saved) removeContentDescription else addContentDescription,
             tint = tint,
             modifier = Modifier
                 .size(size)
@@ -135,6 +122,8 @@ fun AnimatedSecurityLockIcon(
     tint: Color,
     modifier: Modifier = Modifier,
     size: Dp = 15.dp,
+    secureContentDescription: String? = null,
+    insecureContentDescription: String? = null,
 ) {
     val mode = rememberMotionMode()
     AnimatedContent(
@@ -152,7 +141,7 @@ fun AnimatedSecurityLockIcon(
     ) { secure ->
         Icon(
             imageVector = if (secure) SerenadeIcons.Lock else SerenadeIcons.LockOpen,
-            contentDescription = if (secure) "secure connection" else "insecure connection",
+            contentDescription = if (secure) secureContentDescription else insecureContentDescription,
             tint = tint,
             modifier = Modifier.size(size),
         )
@@ -167,6 +156,8 @@ fun AnimatedCopyCheckIcon(
     modifier: Modifier = Modifier,
     size: Dp = 18.dp,
     resetAfterMs: Long = 1500L,
+    copiedContentDescription: String? = null,
+    copyContentDescription: String? = null,
 ) {
     val mode = rememberMotionMode()
     var showCheck by remember { mutableStateOf(false) }
@@ -193,7 +184,7 @@ fun AnimatedCopyCheckIcon(
     ) { checked ->
         Icon(
             imageVector = if (checked) SerenadeIcons.Check else SerenadeIcons.Copy,
-            contentDescription = if (checked) "copied" else "copy",
+            contentDescription = if (checked) copiedContentDescription else copyContentDescription,
             tint = if (checked) accentTint else tint,
             modifier = Modifier.size(size),
         )
@@ -234,6 +225,7 @@ fun AnimatedTextBlocksIcon(
     tint: Color,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
+    contentDescription: String? = null,
 ) {
     val mode = rememberMotionMode()
     val shiftY by animateFloatAsState(
@@ -248,7 +240,7 @@ fun AnimatedTextBlocksIcon(
     )
     Icon(
         imageVector = SerenadeIcons.TextBlocks,
-        contentDescription = "page text",
+        contentDescription = contentDescription,
         tint = tint,
         modifier = modifier
             .size(size)
@@ -267,6 +259,7 @@ fun AnimatedPickerIcon(
     tint: Color,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
+    contentDescription: String? = null,
 ) {
     val mode = rememberMotionMode()
     val pulseScale = if (active && mode == SereneMotionMode.FULL) {
@@ -285,7 +278,7 @@ fun AnimatedPickerIcon(
     }
     Icon(
         imageVector = SerenadeIcons.Picker,
-        contentDescription = "element picker",
+        contentDescription = contentDescription,
         tint = tint,
         modifier = modifier
             .size(size)

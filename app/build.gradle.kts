@@ -13,8 +13,8 @@ android {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
         targetSdk = 36
-        versionCode = 85
-        versionName = "0.2.0-beta.13"
+        versionCode = 86
+        versionName = "0.2.0-beta.14"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -47,10 +47,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = if (!System.getenv("KEYSTORE_PATH").isNullOrBlank()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            val ksPath = System.getenv("KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (providers.gradleProperty("allowDebugReleaseSigning").map { it.equals("true", ignoreCase = true) }.getOrElse(false)) {
+                signingConfig = signingConfigs.getByName("debug")
             }
         }
     }
@@ -134,9 +135,24 @@ val verifyBundledAdblock = tasks.register("verifyBundledAdblock") {
     }
 }
 
+val verifyReleaseSigning = tasks.register("verifyReleaseSigning") {
+    doLast {
+        val ksPath = System.getenv("KEYSTORE_PATH")
+        val allowDebug = providers.gradleProperty("allowDebugReleaseSigning")
+            .map { it.equals("true", ignoreCase = true) }
+            .getOrElse(false)
+        if (ksPath.isNullOrBlank() && !allowDebug) {
+            throw GradleException(
+                "Missing KEYSTORE_PATH for release signing. Configure KEYSTORE_PATH/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD " +
+                    "(or pass -PallowDebugReleaseSigning=true explicitly for local testing).",
+            )
+        }
+    }
+}
+
 tasks.configureEach {
-    if (name == "packageRelease" || name == "assembleRelease") {
-        dependsOn(verifyBundledAdblock)
+    if (name == "packageRelease" || name == "assembleRelease" || name == "bundleRelease") {
+        dependsOn(verifyBundledAdblock, verifyReleaseSigning)
     } else if ((name == "packageDebug" || name == "assembleDebug") && !skipAdblockVerify) {
         dependsOn(verifyBundledAdblock)
     }

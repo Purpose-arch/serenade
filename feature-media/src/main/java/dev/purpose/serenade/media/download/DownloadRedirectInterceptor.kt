@@ -94,7 +94,7 @@ class DownloadRedirectInterceptor(
             return RedirectDecision(
                 stripCookie = isDowngrade || !sameRegistrableDomain,
                 stripAuthorization = isDowngrade || !sameHost,
-                stripReferer = isDowngrade,
+                stripReferer = isDowngrade || !sameRegistrableDomain,
                 convertPostToGet = convertPostToGet,
             )
         }

@@ -1,5 +1,7 @@
 package dev.purpose.serenade.data.policy
 
+import java.util.Locale
+
 /**
  * Descriptor for an isolated browser container/profile backed by `androidx.webkit`
  * `MULTI_PROFILE`. Each profile gets its own cookies, WebStorage, and session state.
@@ -14,7 +16,7 @@ data class BrowserProfile(
         get() = when {
             id == DEFAULT_PROFILE_ID -> "Default"
             isPrivate -> PRIVATE_PROFILE_NAME
-            else -> "serenade_profile_${id.lowercase().filter { it.isLetterOrDigit() || it == '_' }}"
+            else -> "serenade_profile_${id.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || it == '_' }}"
         }
 
     companion object {

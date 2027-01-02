@@ -34,6 +34,7 @@ import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.media.update.GitHubReleaseInfo
 import kotlin.math.roundToInt
+import java.util.Locale
 
 data class InAppUpdateState(
     val release: GitHubReleaseInfo,
@@ -56,11 +57,12 @@ fun InAppUpdateDialogHost(
     val palette = LocalSerenePalette.current
     val motionMode = rememberMotionMode()
     var retainedState by remember { mutableStateOf(updateState) }
-    LaunchedEffect(updateState) {
+    val dialogTransition = remember { androidx.compose.animation.core.MutableTransitionState(updateState != null) }
+    dialogTransition.targetState = updateState != null
+    LaunchedEffect(updateState, dialogTransition.isIdle, dialogTransition.currentState) {
         if (updateState != null) {
             retainedState = updateState
-        } else if (retainedState != null) {
-            kotlinx.coroutines.delay(260L)
+        } else if (dialogTransition.isIdle && !dialogTransition.currentState) {
             retainedState = null
         }
     }
@@ -77,7 +79,7 @@ fun InAppUpdateDialogHost(
     }
 
     AnimatedVisibility(
-        visible = updateState != null,
+        visibleState = dialogTransition,
         enter = fadeIn(SereneMotion.modeAwareFade(motionMode)),
         exit = fadeOut(SereneMotion.modeAwareFade(motionMode)),
     ) {
@@ -92,14 +94,14 @@ fun InAppUpdateDialogHost(
             .take(260)
 
         val message = buildString {
-            append("${state.currentVersion.lowercase()} → ${release.tagName.lowercase()}$badge")
+            append("${state.currentVersion.lowercase(Locale.ROOT)} → ${release.tagName.lowercase(Locale.ROOT)}$badge")
             if (notes.isNotBlank()) {
                 append("\n\n")
                 append(notes)
             }
             if (state.error != null) {
                 append("\n\n")
-                append(state.error.lowercase())
+                append(state.error.lowercase(Locale.ROOT))
             }
         }
 

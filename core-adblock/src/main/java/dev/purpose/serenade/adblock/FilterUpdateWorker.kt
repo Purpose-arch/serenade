@@ -46,12 +46,14 @@ class FilterUpdateWorker(
         }
 
         val downloaded = mutableListOf<String>()
+        val downloadedTrustFlags = mutableListOf<Boolean>()
         val pendingMeta = mutableListOf<Pair<Long, Int>>()
         var combinedChars = 0L
 
         for (list in lists) {
             if (isStopped) return@withContext Result.retry()
-            if (!list.url.startsWith("https://", ignoreCase = true) && !list.url.startsWith("http://", ignoreCase = true)) {
+            if (!list.url.startsWith("https://", ignoreCase = true)) {
+                Log.w(TAG, "Skipping non-HTTPS filter list ${list.name}: ${list.url}")
                 continue
             }
             if (combinedChars >= MAX_COMBINED_CHARS) {
@@ -100,6 +102,7 @@ class FilterUpdateWorker(
                             return@use
                         }
                         downloaded.add(body)
+                        downloadedTrustFlags.add(!list.isCustom)
                         combinedChars += body.length
                         pendingMeta.add(list.id to validation.ruleCount)
                     }
@@ -146,8 +149,9 @@ class FilterUpdateWorker(
         }
 
         if (AdblockNativeBridge.isLibraryLoaded) {
-            val ok = AdblockNativeBridge.nativeCompileAndSave(
+            val ok = AdblockNativeBridge.nativeCompileAndSaveWithTrust(
                 rawLists = downloaded.toTypedArray(),
+                trustedFlags = downloadedTrustFlags.toBooleanArray(),
                 resourcesJson = resourcesJson,
                 outPath = snapshotFile.absolutePath,
             )
@@ -159,6 +163,20 @@ class FilterUpdateWorker(
             }
         }
 
+        val snapshotDigest = sha256FileHex(snapshotFile)
+        if (snapshotDigest.isNotEmpty()) {
+            runCatching {
+                File(snapshotDir, "engine.dat.sha256").writeText(snapshotDigest, Charsets.UTF_8)
+            }
+        }
+        runCatching {
+            val digestLines = downloaded.indices.joinToString("\n") { i ->
+                val listId = pendingMeta.getOrNull(i)?.first ?: i.toLong()
+                "$listId:${sha256StringHex(downloaded[i])}"
+            }
+            File(snapshotDir, "list_digests.txt").writeText(digestLines, Charsets.UTF_8)
+        }
+
         AdblockManager.notifySnapshotUpdated()
         Result.success(
             workDataOf(
@@ -168,6 +186,26 @@ class FilterUpdateWorker(
             ),
         )
     }
+
+    private fun sha256StringHex(text: String): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val bytes = md.digest(text.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha256FileHex(file: File): String = runCatching {
+        if (!file.isFile) return@runCatching ""
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrDefault("")
 
     private fun loadResourcesJson(snapshotDir: File): String? {
         val localFile = File(snapshotDir, "resources.json")
@@ -195,7 +233,7 @@ class FilterUpdateWorker(
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .followRedirects(true)
-                .followSslRedirects(true)
+                .followSslRedirects(false)
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .build()

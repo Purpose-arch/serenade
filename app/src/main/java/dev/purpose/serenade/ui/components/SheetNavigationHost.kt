@@ -109,8 +109,13 @@ fun SheetNavigationHost(
         val edgeWidthPx = with(density) { SereneMotion.EdgeSwipeZoneDp.dp.toPx() }
         val dragX = remember(overlay) { Animatable(0f) }
         val velocityTracker = remember(overlay) { VelocityTracker() }
+        val useManualEdgeFallback = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
         androidx.activity.compose.PredictiveBackHandler(enabled = true) { progressFlow ->
+            dragX.stop()
+            if (overlay != ActiveOverlay.FLAGS) {
+                parallaxAnim.stop()
+            }
             try {
                 progressFlow.collect { event ->
                     val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
@@ -121,13 +126,23 @@ fun SheetNavigationHost(
                     }
                 }
                 swipedOutOverlay.value = overlay
-                dragX.animateRetargetable(
-                    targetValue = screenWidthPx,
-                    archetype = MotionArchetype.SETTLE,
-                    mode = motionMode,
-                )
-                if (overlay != ActiveOverlay.FLAGS) {
-                    parallaxAnim.snapTo(0f)
+                kotlinx.coroutines.coroutineScope {
+                    launch {
+                        dragX.animateRetargetable(
+                            targetValue = screenWidthPx,
+                            archetype = MotionArchetype.SETTLE,
+                            mode = motionMode,
+                        )
+                    }
+                    if (overlay != ActiveOverlay.FLAGS) {
+                        launch {
+                            parallaxAnim.animateRetargetable(
+                                targetValue = 0f,
+                                archetype = MotionArchetype.SETTLE,
+                                mode = motionMode,
+                            )
+                        }
+                    }
                 }
                 onNavigateBack(backTarget)
             } catch (_: kotlinx.coroutines.CancellationException) {
@@ -142,86 +157,101 @@ fun SheetNavigationHost(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(overlay, screenWidthPx) {
-                    var startedAtEdge = false
-                    detectHorizontalDragGestures(
-                        onDragStart = { start ->
-                            startedAtEdge = start.x <= edgeWidthPx
-                            velocityTracker.resetTracking()
-                            if (startedAtEdge) {
-                                scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                    dragX.stop()
-                                }
+        val edgeDragModifier = if (useManualEdgeFallback) {
+            Modifier.pointerInput(overlay, screenWidthPx) {
+                var startedAtEdge = false
+                detectHorizontalDragGestures(
+                    onDragStart = { start ->
+                        startedAtEdge = start.x <= edgeWidthPx
+                        velocityTracker.resetTracking()
+                        if (startedAtEdge) {
+                            scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                dragX.stop()
+                                if (overlay != ActiveOverlay.FLAGS) parallaxAnim.stop()
                             }
-                        },
-                        onDragCancel = {
-                            if (!startedAtEdge) return@detectHorizontalDragGestures
-                            startedAtEdge = false
+                        }
+                    },
+                    onDragCancel = {
+                        if (!startedAtEdge) return@detectHorizontalDragGestures
+                        startedAtEdge = false
+                        scopeSwipe.launch {
+                            dragX.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
+                        }
+                        if (overlay != ActiveOverlay.FLAGS) {
                             scopeSwipe.launch {
-                                dragX.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
+                                parallaxAnim.animateRetargetable(1f, MotionArchetype.SPATIAL, motionMode)
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        if (!startedAtEdge) return@detectHorizontalDragGestures
+                        startedAtEdge = false
+                        val vx = velocityTracker.calculateVelocity().x
+                        val projected = dragX.value + vx * SereneDockPhysics.FlingProjectionSec
+                        if (projected / screenWidthPx > 0.28f) {
+                            swipedOutOverlay.value = overlay
+                            scopeSwipe.launch {
+                                kotlinx.coroutines.coroutineScope {
+                                    launch {
+                                        dragX.animateRetargetable(
+                                            targetValue = screenWidthPx,
+                                            archetype = MotionArchetype.SETTLE,
+                                            mode = motionMode,
+                                            velocityOverride = vx,
+                                        )
+                                    }
+                                    if (overlay != ActiveOverlay.FLAGS) {
+                                        launch {
+                                            parallaxAnim.animateRetargetable(
+                                                targetValue = 0f,
+                                                archetype = MotionArchetype.SETTLE,
+                                                mode = motionMode,
+                                            )
+                                        }
+                                    }
+                                }
+                                onNavigateBack(backTarget)
+                            }
+                        } else {
+                            scopeSwipe.launch {
+                                dragX.animateRetargetable(
+                                    targetValue = 0f,
+                                    archetype = MotionArchetype.SETTLE,
+                                    mode = motionMode,
+                                    velocityOverride = vx,
+                                )
                             }
                             if (overlay != ActiveOverlay.FLAGS) {
                                 scopeSwipe.launch {
                                     parallaxAnim.animateRetargetable(1f, MotionArchetype.SPATIAL, motionMode)
                                 }
                             }
-                        },
-                        onDragEnd = {
-                            if (!startedAtEdge) return@detectHorizontalDragGestures
-                            startedAtEdge = false
-                            val vx = velocityTracker.calculateVelocity().x
-                            val projected = dragX.value + vx * SereneDockPhysics.FlingProjectionSec
-                            if (projected / screenWidthPx > 0.28f) {
-                                scopeSwipe.launch {
-                                    dragX.animateRetargetable(
-                                        targetValue = screenWidthPx,
-                                        archetype = MotionArchetype.SETTLE,
-                                        mode = motionMode,
-                                        velocityOverride = vx,
-                                    )
-                                    swipedOutOverlay.value = overlay
-                                    onNavigateBack(backTarget)
-                                }
-                                if (overlay != ActiveOverlay.FLAGS) {
-                                    scopeSwipe.launch {
-                                        parallaxAnim.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)
-                                    }
-                                }
-                            } else {
-                                scopeSwipe.launch {
-                                    dragX.animateRetargetable(
-                                        targetValue = 0f,
-                                        archetype = MotionArchetype.SETTLE,
-                                        mode = motionMode,
-                                        velocityOverride = vx,
-                                    )
-                                }
-                                if (overlay != ActiveOverlay.FLAGS) {
-                                    scopeSwipe.launch {
-                                        parallaxAnim.animateRetargetable(1f, MotionArchetype.SPATIAL, motionMode)
-                                    }
-                                }
-                            }
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            if (!startedAtEdge) return@detectHorizontalDragGestures
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            change.consume()
-                            val next = (dragX.value + dragAmount).coerceIn(0f, screenWidthPx)
+                        }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        if (!startedAtEdge) return@detectHorizontalDragGestures
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        val next = (dragX.value + dragAmount).coerceIn(0f, screenWidthPx)
+                        scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                            dragX.snapTo(next)
+                        }
+                        if (overlay != ActiveOverlay.FLAGS) {
                             scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                dragX.snapTo(next)
+                                parallaxAnim.snapTo(1f - (next / screenWidthPx))
                             }
-                            if (overlay != ActiveOverlay.FLAGS) {
-                                scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                    parallaxAnim.snapTo(1f - (next / screenWidthPx))
-                                }
-                            }
-                        },
-                    )
-                }
+                        }
+                    },
+                )
+            }
+        } else {
+            Modifier
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(edgeDragModifier)
                 .graphicsLayer { translationX = dragX.value },
         ) {
             Box(

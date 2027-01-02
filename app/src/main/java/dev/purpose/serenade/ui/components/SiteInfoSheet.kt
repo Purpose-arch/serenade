@@ -62,6 +62,7 @@ import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 private val SiteInfoSheetShape = RoundedCornerShape(26.dp)
 
@@ -97,11 +98,16 @@ fun SiteInfoSheet(
 
     var isRendered by remember { mutableStateOf(visible) }
     var showTrackerDetails by remember { mutableStateOf(false) }
-    var sheetHeightPx by remember { mutableFloatStateOf(1f) }
+    val fallbackHeightPx = with(density) { 260.dp.toPx() }
+    var sheetHeightPx by remember(fallbackHeightPx) { mutableFloatStateOf(fallbackHeightPx) }
     val progress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+    var isDraggingSheet by remember { mutableStateOf(false) }
+    val dragLiveOffsetY = remember { mutableFloatStateOf(0f) }
+    val currentDragY = { if (isDraggingSheet) dragLiveOffsetY.floatValue else dragOffsetY.value }
 
     androidx.activity.compose.PredictiveBackHandler(enabled = visible) { progressFlow ->
+        dragOffsetY.stop()
         try {
             progressFlow.collect { event ->
                 val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
@@ -136,13 +142,10 @@ fun SiteInfoSheet(
 
     if (!isRendered) return
 
-    val statusSubtitle = remember(isHttps, blockedCount, isRelaxed) {
-        when {
-            isRelaxed -> "protection paused"
-            blockedCount > 0 -> "$blockedCount trackers hidden"
-            isHttps -> "https connection"
-            else -> "not encrypted (http)"
-        }
+    val statusSubtitle = when {
+        isRelaxed -> stringResource(R.string.protection_paused)
+        isHttps -> stringResource(R.string.https_connection)
+        else -> stringResource(R.string.http_not_encrypted)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -151,7 +154,7 @@ fun SiteInfoSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val dragFactor = (1f - (dragOffsetY.value / sheetHeightPx.coerceAtLeast(1f))).coerceIn(0f, 1f)
+                    val dragFactor = (1f - (currentDragY() / sheetHeightPx.coerceAtLeast(1f))).coerceIn(0f, 1f)
                     alpha = (progress.value * dragFactor).coerceIn(0f, 1f)
                 }
                 .background(Color.Black.copy(alpha = if (palette.isDark) 0.36f else 0.18f))
@@ -175,7 +178,7 @@ fun SiteInfoSheet(
                 .graphicsLayer {
                     val p = progress.value
                     val hiddenOffset = (sheetHeightPx + extraOffsetPx) * (1f - p)
-                    translationY = hiddenOffset + dragOffsetY.value
+                    translationY = hiddenOffset + currentDragY()
                     if (motionMode == SereneMotionMode.FULL) {
                         val s = 0.96f + 0.04f * p.coerceIn(0f, 1.05f)
                         scaleX = s
@@ -197,22 +200,30 @@ fun SiteInfoSheet(
                     detectVerticalDragGestures(
                         onDragStart = {
                             vt.resetTracking()
+                            dragLiveOffsetY.floatValue = currentDragY()
+                            isDraggingSheet = true
                             scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.stop() }
                         },
                         onDragCancel = {
+                            val current = dragLiveOffsetY.floatValue
+                            isDraggingSheet = false
                             scope.launch {
+                                dragOffsetY.snapTo(current)
                                 dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
                             }
                         },
                         onDragEnd = {
                             val vy = vt.calculateVelocity().y
+                            val current = dragLiveOffsetY.floatValue
+                            isDraggingSheet = false
                             val threshold = (sheetHeightPx * 0.28f).coerceAtLeast(minDismissThresholdPx)
-                            val projected = dragOffsetY.value + vy * 0.12f
+                            val projected = current + vy * 0.12f
                             if (projected > threshold) {
                                 view.performSereneSegmentTick()
                                 onDismiss()
                             } else {
                                 scope.launch {
+                                    dragOffsetY.snapTo(current)
                                     dragOffsetY.animateTo(
                                         targetValue = 0f,
                                         animationSpec = SereneMotion.SettleSpring,
@@ -223,14 +234,14 @@ fun SiteInfoSheet(
                         },
                         onVerticalDrag = { change, dragAmount ->
                             vt.addPosition(change.uptimeMillis, change.position)
-                            val raw = dragOffsetY.value + dragAmount
+                            val raw = dragLiveOffsetY.floatValue + dragAmount
                             val damped = if (raw < 0f) {
                                 -dev.purpose.serenade.design.theme.SereneDockPhysics.rubberBand(-raw, 28f * density.density)
                             } else {
                                 raw
                             }
                             change.consume()
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
+                            dragLiveOffsetY.floatValue = damped
                         },
                     )
                 }
@@ -269,7 +280,7 @@ fun SiteInfoSheet(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = host.ifBlank { "new tab" }.lowercase(),
+                        text = host.ifBlank { stringResource(R.string.new_tab) }.lowercase(Locale.ROOT),
                         color = palette.textPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -297,7 +308,7 @@ fun SiteInfoSheet(
                                     style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 11.5.sp),
                                 )
                                 Text(
-                                    text = " trackers hidden",
+                                    text = stringResource(R.string.trackers_hidden_suffix),
                                     color = subtitleColor,
                                     fontSize = 11.5.sp,
                                     maxLines = 1,
@@ -356,7 +367,7 @@ fun SiteInfoSheet(
             ) {
                 QuietSiteAction(
                     icon = SerenadeIcons.Picker,
-                    label = "hide",
+                    label = stringResource(R.string.site_action_hide),
                     onClick = {
                         view.performSereneSegmentTick()
                         onOpenPicker()
@@ -364,7 +375,7 @@ fun SiteInfoSheet(
                 )
                 QuietSiteAction(
                     icon = SerenadeIcons.TextBlocks,
-                    label = if (userRuleCount > 0) "rules ($userRuleCount)" else "zap",
+                    label = if (userRuleCount > 0) stringResource(R.string.site_action_rules_count, userRuleCount) else stringResource(R.string.site_action_zap),
                     onClick = {
                         view.performSereneSegmentTick()
                         if (userRuleCount > 0) onOpenUnpicker() else onOpenZapper()

@@ -1,5 +1,7 @@
 package dev.purpose.serenade.data.search
 
+import java.util.Locale
+
 /**
  * Combines local history, bookmarks, and optional opt-in remote suggestions
  * with deterministic relevance ranking (modeled on `ClintBrowser/SuggestionFetcher.kt`).
@@ -22,15 +24,15 @@ object SuggestionCombiner {
         remoteEnabled: Boolean = false,
         maxResults: Int = 8,
     ): List<OmniboxSuggestion> {
-        val q = query.trim().lowercase()
+        val q = query.trim().lowercase(Locale.ROOT)
         if (q.isEmpty()) return emptyList()
 
         val seenUrls = HashSet<String>()
         val results = mutableListOf<OmniboxSuggestion>()
 
         fun scoreMatch(title: String, url: String, base: Int): Int {
-            val t = title.lowercase()
-            val u = url.lowercase()
+            val t = title.lowercase(Locale.ROOT)
+            val u = url.lowercase(Locale.ROOT)
             return when {
                 u.startsWith(q) || u.contains("://$q") -> base + 40
                 t.startsWith(q) -> base + 30

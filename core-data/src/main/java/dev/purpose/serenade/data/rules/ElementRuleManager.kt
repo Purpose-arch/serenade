@@ -1,5 +1,7 @@
 package dev.purpose.serenade.data.rules
 
+import java.util.Locale
+
 /**
  * Full management layer for user element-hiding rules (`domain##selector`),
  * supporting search, domain grouping, enable/disable toggle, selector editing,
@@ -11,7 +13,7 @@ data class ManagedElementRule(
     val selector: String,
     val enabled: Boolean = true,
 ) {
-    fun toCosmeticLine(): String = "${domain.trim().lowercase()}##${selector.trim()}"
+    fun toCosmeticLine(): String = "${domain.trim().lowercase(Locale.ROOT)}##${selector.trim()}"
 }
 
 class ElementRuleManager {
@@ -20,7 +22,7 @@ class ElementRuleManager {
 
     @Synchronized
     fun add(domain: String, selector: String, enabled: Boolean = true): ManagedElementRule? {
-        val d = domain.trim().lowercase()
+        val d = domain.trim().lowercase(Locale.ROOT)
         val s = selector.trim()
         if (d.isEmpty() || s.isEmpty() || s.contains('{') || s.contains('}')) return null
         val existing = rules.firstOrNull { it.domain == d && it.selector == s }
@@ -53,9 +55,9 @@ class ElementRuleManager {
 
     @Synchronized
     fun list(query: String = ""): List<ManagedElementRule> {
-        val q = query.trim().lowercase()
+        val q = query.trim().lowercase(Locale.ROOT)
         if (q.isEmpty()) return rules.toList()
-        return rules.filter { it.domain.contains(q) || it.selector.lowercase().contains(q) }
+        return rules.filter { it.domain.contains(q) || it.selector.lowercase(Locale.ROOT).contains(q) }
     }
 
     @Synchronized

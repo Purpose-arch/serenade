@@ -13,6 +13,7 @@ import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.SerialName
@@ -64,15 +65,11 @@ class AdblockManager(context: Context) {
             }
         }
 
-    private val localPhishingDomains: Set<String> = setOf(
-        "phishing-check.invalid",
-        "malware-test.invalid",
-    )
+    val phishingCache = PhishingDomainCache()
 
     private val emptyBytes = ByteArray(0)
 
-    @Volatile
-    private var lastObservedRevision: Long = snapshotRevision.get()
+    private val lastObservedRevision = AtomicLong(snapshotRevision.get())
 
     fun snapshotPath(): String = snapshotFile.absolutePath
 
@@ -84,10 +81,15 @@ class AdblockManager(context: Context) {
 
     private fun syncSnapshotIfUpdated() {
         val rev = snapshotRevision.get()
-        if (rev != lastObservedRevision) {
-            lastObservedRevision = rev
+        val observed = lastObservedRevision.get()
+        if (rev != observed && lastObservedRevision.compareAndSet(observed, rev)) {
             cosmeticCache.evictAll()
-            initialized.set(AdblockNativeBridge.isLibraryLoaded && snapshotFile.exists() && snapshotFile.length() > 0L)
+            if (AdblockNativeBridge.isLibraryLoaded && snapshotFile.exists() && snapshotFile.length() > 0L) {
+                initialized.set(false)
+                initialize()
+            } else {
+                initialized.set(false)
+            }
         } else if (!initialized.get() && AdblockNativeBridge.isLibraryLoaded && snapshotFile.exists() && snapshotFile.length() > 0L) {
             initialize()
         }
@@ -104,8 +106,21 @@ class AdblockManager(context: Context) {
             }
             if (tmpFile.length() == 0L) error("bundled $assetPath is empty")
             if (!tmpFile.renameTo(target)) {
-                tmpFile.copyTo(target, overwrite = true)
-                tmpFile.delete()
+                val moved = runCatching {
+                    java.nio.file.Files.move(
+                        tmpFile.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    )
+                }.isSuccess
+                if (!moved) {
+                    java.nio.file.Files.move(
+                        tmpFile.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
             }
             true
         }.onFailure { err ->
@@ -177,7 +192,7 @@ class AdblockManager(context: Context) {
         }
         if (ok) {
             cosmeticCache.evictAll()
-            lastObservedRevision = snapshotRevision.get()
+            lastObservedRevision.set(snapshotRevision.get())
             initialized.set(true)
         }
         return ok
@@ -222,11 +237,7 @@ class AdblockManager(context: Context) {
         }
     }
 
-    fun isPhishingDomain(host: String?): Boolean {
-        if (host.isNullOrEmpty()) return false
-        val h = host.lowercase()
-        return localPhishingDomains.any { h == it || h.endsWith(".$it") }
-    }
+    fun isPhishingDomain(host: String?): Boolean = phishingCache.isBlocked(host)
 
     /**
      * Evaluates a WebSocket URL (`ws://` or `wss://`) against the Rust engine using
@@ -264,9 +275,11 @@ class AdblockManager(context: Context) {
         val url = request.url?.toString() ?: return null
         if (!isHttpUrl(url)) return null
 
-        // Never block non-GET requests (POST/PUT/PATCH/DELETE/OPTIONS).
-        val method = request.method
-        if (!method.isNullOrEmpty() && !method.equals("GET", ignoreCase = true) && !method.equals("HEAD", ignoreCase = true)) {
+        // Check GET/HEAD and subresource POST (e.g. sendBeacon trackers); skip main-frame forms & other methods.
+        val rawMethod = request.method?.trim()?.uppercase(Locale.ROOT).orEmpty().ifEmpty { "GET" }
+        val method = rawMethod
+        val isAllowedMethod = rawMethod == "GET" || rawMethod == "HEAD" || (rawMethod == "POST" && !request.isForMainFrame)
+        if (!isAllowedMethod) {
             return null
         }
 
@@ -281,13 +294,25 @@ class AdblockManager(context: Context) {
         if (sourceUrl.isBlank() && (type == "xmlhttprequest" || type == "other")) return null
 
         val verdict = try {
-            AdblockNativeBridge.nativeShouldBlock(
+            AdblockNativeBridge.nativeShouldBlockWithMethod(
                 url = url,
                 sourceUrl = sourceUrl,
                 requestType = type,
+                method = rawMethod,
             )
+        } catch (_: UnsatisfiedLinkError) {
+            try {
+                AdblockNativeBridge.nativeShouldBlock(
+                    url = url,
+                    sourceUrl = sourceUrl,
+                    requestType = type,
+                )
+            } catch (err: Throwable) {
+                Log.w(TAG, "nativeShouldBlock failed: ${err.message}")
+                null
+            }
         } catch (err: Throwable) {
-            Log.w(TAG, "nativeShouldBlock failed: ${err.message}")
+            Log.w(TAG, "nativeShouldBlockWithMethod failed: ${err.message}")
             null
         } ?: return null
 

@@ -16,6 +16,7 @@ import android.os.Build
 import android.util.Log
 import android.webkit.WebView
 import androidx.annotation.RequiresApi
+import java.util.concurrent.ConcurrentHashMap
 import dev.purpose.serenade.engine.EngineBootstrap
 import dev.purpose.serenade.engine.PipAspectRatio
 import kotlinx.serialization.Serializable
@@ -73,6 +74,7 @@ object PipController {
     private const val REQ_SPEED = 402
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val speedIconCache = ConcurrentHashMap<String, Icon>()
 
     @Volatile
     private var lastWidth: Int = 16
@@ -97,16 +99,26 @@ object PipController {
         }.getOrDefault("")
     }
 
+    private val assetExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "serenade-pip-asset").apply { isDaemon = true }
+    }
+
     private fun ensurePipHookInjected(activity: Activity, webView: WebView, then: () -> Unit) {
-        val hookJs = EngineBootstrap.loadJsAsset(activity, "pip_hook.js")
-        if (hookJs.isBlank()) {
-            then()
-            return
-        }
-        webView.evaluateJavascript(
-            "if(typeof window.__serenadePreparePip!=='function'){$hookJs}",
-        ) {
-            then()
+        val appContext = activity.applicationContext
+        assetExecutor.execute {
+            val hookJs = EngineBootstrap.loadJsAsset(appContext, "pip_hook.js")
+            webView.post {
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                if (hookJs.isBlank()) {
+                    then()
+                    return@post
+                }
+                webView.evaluateJavascript(
+                    "if(typeof window.__serenadePreparePip!=='function'){$hookJs}",
+                ) {
+                    then()
+                }
+            }
         }
     }
 
@@ -139,7 +151,9 @@ object PipController {
                 lastPlaying = result.playing
                 lastRate = result.rate
                 val hint = resolveSourceRectHint(webView, result.sourceRect)
-                webView.requestLayout()
+                if (webView.isAttachedToWindow) {
+                    webView.requestLayout()
+                }
                 enterPipWithAspect(activity, lastWidth, lastHeight, lastPlaying, lastRate, hint, webView)
             }
         }
@@ -311,7 +325,9 @@ object PipController {
             Intent(ACTION_PIP_SPEED).setPackage(activity.packageName),
             flags,
         )
-        val speedIcon = Icon.createWithBitmap(createSpeedBadgeBitmap(speedLabel))
+        val speedIcon = speedIconCache.computeIfAbsent(speedLabel) {
+            Icon.createWithBitmap(createSpeedBadgeBitmap(it))
+        }
         val speedAction = RemoteAction(speedIcon, "Speed $speedLabel", "Playback speed $speedLabel", speedIntent)
 
         val builder = PictureInPictureParams.Builder()

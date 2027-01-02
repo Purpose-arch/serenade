@@ -4,6 +4,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class MediaKind {
     VIDEO,
@@ -50,9 +51,9 @@ object MediaHub {
 
     fun updatePlayback(state: TabPlaybackState) {
         if (state.tabId.isEmpty()) return
-        val next = _playbackByTab.value.toMutableMap()
-        next[state.tabId] = state
-        _playbackByTab.value = next
+        _playbackByTab.update { current ->
+            current + (state.tabId to state)
+        }
     }
 
     fun activePlayingTab(): TabPlaybackState? =
@@ -60,10 +61,8 @@ object MediaHub {
 
     fun clearTab(tabId: String) {
         resourcesByTab.remove(tabId)
-        if (_playbackByTab.value.containsKey(tabId)) {
-            val next = _playbackByTab.value.toMutableMap()
-            next.remove(tabId)
-            _playbackByTab.value = next
+        _playbackByTab.update { current ->
+            if (current.containsKey(tabId)) current - tabId else current
         }
     }
 }

@@ -51,7 +51,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -70,7 +72,6 @@ import dev.purpose.serenade.design.theme.SereneTokens
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.performSereneToggle
 import dev.purpose.serenade.design.theme.rememberMotionMode
-import dev.purpose.serenade.design.theme.rememberPrefersReducedMotion
 import dev.purpose.serenade.design.theme.sereneGlass
 import dev.purpose.serenade.design.theme.sereneRowSurface
 import kotlin.math.abs
@@ -277,7 +278,7 @@ fun SereneGlassSwitch(
     val palette = LocalSerenePalette.current
     val view = LocalView.current
     val motionMode = rememberMotionMode()
-    val reducedMotion = rememberPrefersReducedMotion()
+    val reducedMotion = motionMode.prefersReducedMotion
     var pressed by remember { mutableStateOf(false) }
     val currentChecked by rememberUpdatedState(checked)
     val currentOnChange by rememberUpdatedState(onCheckedChange)
@@ -340,10 +341,15 @@ fun SereneGlassSwitch(
                 }
             }
             .padding(2.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
+        val layoutDirection = LocalLayoutDirection.current
+        val rtlSign = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
         Box(
             modifier = Modifier
-                .offset(x = thumbOffset)
+                .graphicsLayer {
+                    translationX = rtlSign * thumbOffset.toPx()
+                }
                 .size(width = thumbWidth, height = 27.dp)
                 .shadow(elevation = 2.dp, shape = SereneShapes.Capsule)
                 .background(Color.White, SereneShapes.Capsule),
@@ -360,7 +366,7 @@ fun SereneGlassCheckbox(
     val palette = LocalSerenePalette.current
     val view = LocalView.current
     val motionMode = rememberMotionMode()
-    val reducedMotion = rememberPrefersReducedMotion()
+    val reducedMotion = motionMode.prefersReducedMotion
     val fill by animateColorAsState(
         targetValue = if (checked) palette.accent else Color.Transparent,
         animationSpec = if (motionMode == SereneMotionMode.OFF) snap() else SereneMotion.ColorTween,

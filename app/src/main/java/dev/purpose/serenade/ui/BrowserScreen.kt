@@ -187,9 +187,26 @@ fun BrowserScreen(
     }
     val isArchiveOpen = state.overlay == ActiveOverlay.ARCHIVE
 
+    // Spring-smoothed Predictive Back progress so cancelling or committing never hard-snaps
+    val pbAnim = remember { Animatable(0f) }
+    LaunchedEffect(predictiveBack, motionMode) {
+        androidx.compose.runtime.snapshotFlow {
+            predictiveBack.isActive to predictiveBack.progress
+        }.collect { (active, rawProgress) ->
+            if (motionMode == dev.purpose.serenade.design.theme.SereneMotionMode.OFF) {
+                pbAnim.snapTo(0f)
+            } else if (active) {
+                pbAnim.snapTo(rawProgress.coerceIn(0f, 1f))
+            } else if (pbAnim.value > 0.001f) {
+                pbAnim.animateTo(0f, SereneMotion.SettleSpring)
+            }
+        }
+    }
+
     // Drive underlying iOS parallax push/pop continuously in sync with sheet state
     LaunchedEffect(isMainSheetOpen, reducedMotion) {
         val target = if (isMainSheetOpen) 1f else 0f
+        if (abs(sheetParallaxProgress.value - target) < 0.001f) return@LaunchedEffect
         if (reducedMotion) {
             sheetParallaxProgress.snapTo(target)
         } else {
@@ -205,6 +222,7 @@ fun BrowserScreen(
     }
     LaunchedEffect(isArchiveOpen, reducedMotion) {
         val target = if (isArchiveOpen) 1f else 0f
+        if (abs(archiveParallaxProgress.value - target) < 0.001f) return@LaunchedEffect
         if (reducedMotion) {
             archiveParallaxProgress.snapTo(target)
         } else {
@@ -289,28 +307,36 @@ fun BrowserScreen(
     LaunchedEffect(state.overlay, state.isInPipMode) {
         if (state.overlay != ActiveOverlay.NONE || state.isInPipMode) {
             barDragX.snapTo(0f); barDragY.snapTo(0f); tabSlideOffsetX.snapTo(0f)
+            outgoingTab = null
+            outgoingDelta = 0
         }
         if (state.isInPipMode) {
             heroZoomProgress.snapTo(1f)
             sheetParallaxProgress.snapTo(0f)
             archiveParallaxProgress.snapTo(0f)
-            outgoingTab = null
-            outgoingDelta = 0
         }
     }
 
-    // Keep system status/nav bar icon polarity crisp on NewTab, Crash overlay, and every full-screen sheet
+    // Single owner for system status/nav bar icon polarity so closing overlays always restores site polarity.
+    var barUsesLightIcons by remember { mutableStateOf(!palette.isDark) }
     val overlayOverridesBars = state.overlay != ActiveOverlay.NONE || activeTab.isNewTab || activeTab.isCrashed
-    LaunchedEffect(overlayOverridesBars, palette.isDark, state.overlay) {
-        if (!overlayOverridesBars) return@LaunchedEffect
+    LaunchedEffect(overlayOverridesBars, palette.isDark, state.overlay, settings.addressBarPosition, barUsesLightIcons) {
         val act = activity ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(act.window, view)
-        val useLightIcons = when (state.overlay) {
-            ActiveOverlay.TABS, ActiveOverlay.OMNIBOX -> false
-            else -> !palette.isDark
+        if (overlayOverridesBars) {
+            val useLightIcons = when (state.overlay) {
+                ActiveOverlay.TABS, ActiveOverlay.OMNIBOX -> false
+                else -> !palette.isDark
+            }
+            controller.isAppearanceLightStatusBars = useLightIcons
+            controller.isAppearanceLightNavigationBars = useLightIcons
+        } else if (settings.addressBarPosition == AddressBarPosition.TOP) {
+            controller.isAppearanceLightStatusBars = barUsesLightIcons
+            controller.isAppearanceLightNavigationBars = !palette.isDark
+        } else {
+            controller.isAppearanceLightStatusBars = !palette.isDark
+            controller.isAppearanceLightNavigationBars = barUsesLightIcons
         }
-        controller.isAppearanceLightStatusBars = useLightIcons
-        controller.isAppearanceLightNavigationBars = useLightIcons
     }
 
     LaunchedEffect(settings.addressBarPosition, activeTab.id, activeTab.isNewTab) {
@@ -320,7 +346,7 @@ fun BrowserScreen(
         wv.evaluateJavascript(
             "(function(){window.__serenadeBarEdge='$edge';return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
         ) { raw ->
-            val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
+            val cleaned = raw?.trim()?.trim('"')?.lowercase(java.util.Locale.ROOT).orEmpty()
             if (cleaned.startsWith("#") && cleaned.length == 7) {
                 viewModel.onDominantColor(activeTab.id, cleaned)
             }
@@ -329,14 +355,15 @@ fun BrowserScreen(
 
 
     // Apply theme-linked site darkening only when theme or active tab changes (avoids recomposition churn).
-    LaunchedEffect(darkeningActive, activeTab.id, activeTab.isNewTab) {
+    val effectiveDarkening = activeTab.darkModeOverride ?: darkeningActive
+    LaunchedEffect(effectiveDarkening, activeTab.id, activeTab.isNewTab) {
         if (activeTab.isNewTab) return@LaunchedEffect
         val wv = viewModel.webViewPool.getExisting(activeTab.id) ?: return@LaunchedEffect
         val wvcChallenge = (wv.webViewClient as? SerenadeWebViewClient)?.hasActiveChallenge == true
         val isChallenge = wvcChallenge || HardenedWebSettings.isAuthOrChallengeUrl(wv.url)
         HardenedWebSettings.applyDarkening(
             webView = wv,
-            enabled = if (isChallenge) false else darkeningActive,
+            enabled = if (isChallenge) false else effectiveDarkening,
         )
     }
 
@@ -352,10 +379,11 @@ fun BrowserScreen(
                 .fillMaxSize()
                 .graphicsLayer {
                     val sp = sheetParallaxProgress.value
-                    val pbActive = state.overlay == ActiveOverlay.NONE && predictiveBack.isActive
-                    val pbScale = if (pbActive) predictiveBack.layerScale(motionMode) else 1f
-                    val pbTx = if (pbActive) predictiveBack.layerTranslationX(screenWidthPx, motionMode) else 0f
-                    val pbCorner = if (pbActive) predictiveBack.layerCornerRadiusDp(motionMode) else 0f
+                    val pbP = pbAnim.value
+                    val pbActive = state.overlay == ActiveOverlay.NONE && pbP > 0.001f
+                    val pbScale = if (pbActive) predictiveBack.layerScale(motionMode, pbP) else 1f
+                    val pbTx = if (pbActive) predictiveBack.layerTranslationX(screenWidthPx, motionMode, pbP) else 0f
+                    val pbCorner = if (pbActive) predictiveBack.layerCornerRadiusDp(motionMode, pbP) else 0f
                     translationX = -sp * screenWidthPx * 0.10f + pbTx
                     val s = (1f - sp * 0.06f) * pbScale
                     scaleX = s
@@ -371,8 +399,9 @@ fun BrowserScreen(
                 .drawWithContent {
                     drawContent()
                     val sp = sheetParallaxProgress.value
-                    val pbDim = if (state.overlay == ActiveOverlay.NONE && predictiveBack.isActive) {
-                        (predictiveBack.progress * 0.14f).coerceIn(0f, 0.14f)
+                    val pbP = pbAnim.value
+                    val pbDim = if (state.overlay == ActiveOverlay.NONE && pbP > 0.001f) {
+                        (pbP * 0.14f).coerceIn(0f, 0.14f)
                     } else {
                         0f
                     }
@@ -411,6 +440,7 @@ fun BrowserScreen(
                     onDragPreview = onBarDragPreview,
                     onDragRelease = onBarDragRelease,
                     onLockClick = { viewModel.setOverlay(ActiveOverlay.SITE_INFO) },
+                    onBarIconPolarityChanged = { barUsesLightIcons = it },
                 )
             }
 
@@ -474,7 +504,7 @@ fun BrowserScreen(
                                 )
                             } else {
                                 androidx.compose.material3.Text(
-                                    text = if (currentPreviewTab.isNewTab) "new tab" else currentPreviewTab.displayDomain.lowercase(),
+                                    text = if (currentPreviewTab.isNewTab) "new tab" else currentPreviewTab.displayDomain.lowercase(java.util.Locale.ROOT),
                                     style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
                                     color = palette.textSecondary.copy(alpha = 0.7f),
                                 )
@@ -573,22 +603,22 @@ fun BrowserScreen(
             // permanent gray WebView surface bug on bar position change).
             var topBarHeightPx by remember { mutableIntStateOf(0) }
             var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+            val barInsetSpec: androidx.compose.animation.core.AnimationSpec<androidx.compose.ui.unit.Dp> =
+                if (motionMode == dev.purpose.serenade.design.theme.SereneMotionMode.OFF) {
+                    androidx.compose.animation.core.snap()
+                } else {
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = SereneMotion.SettleSpring.dampingRatio,
+                        stiffness = SereneMotion.SettleSpring.stiffness,
+                    )
+                }
             val topBarInsetDp by androidx.compose.animation.core.animateDpAsState(
                 targetValue = if (!isBarBottom && !state.isInPipMode) {
                     with(density) { topBarHeightPx.toDp() }
                 } else {
                     0.dp
                 },
-                animationSpec = if (motionMode == dev.purpose.serenade.design.theme.SereneMotionMode.OFF) {
-                    androidx.compose.animation.core.snap()
-                } else {
-                    androidx.compose.animation.core.spring(
-                        dampingRatio = dev.purpose.serenade.design.theme.MotionArchetype.SETTLE.dampingRatio,
-                        stiffness = dev.purpose.serenade.design.theme.SereneMotionState.scaledStiffness(
-                            dev.purpose.serenade.design.theme.MotionArchetype.SETTLE.stiffness,
-                        ),
-                    )
-                },
+                animationSpec = barInsetSpec,
                 label = "topBarInsetDp",
             )
             val bottomBarInsetDp by androidx.compose.animation.core.animateDpAsState(
@@ -597,16 +627,7 @@ fun BrowserScreen(
                 } else {
                     0.dp
                 },
-                animationSpec = if (motionMode == dev.purpose.serenade.design.theme.SereneMotionMode.OFF) {
-                    androidx.compose.animation.core.snap()
-                } else {
-                    androidx.compose.animation.core.spring(
-                        dampingRatio = dev.purpose.serenade.design.theme.MotionArchetype.SETTLE.dampingRatio,
-                        stiffness = dev.purpose.serenade.design.theme.SereneMotionState.scaledStiffness(
-                            dev.purpose.serenade.design.theme.MotionArchetype.SETTLE.stiffness,
-                        ),
-                    )
-                },
+                animationSpec = barInsetSpec,
                 label = "bottomBarInsetDp",
             )
             Box(modifier = Modifier.fillMaxSize()) {
@@ -771,7 +792,7 @@ fun BrowserScreen(
                 ActiveOverlay.ARCHIVE -> ArchiveSheet(
                     items = closedTabs,
                     onRestore = { entry -> viewModel.restoreClosedTab(entry) },
-                    onClearAll = { scope.launch { viewModel.repository.clearClosedTabs() } },
+                    onClearAll = { viewModel.clearClosedTabs() },
                     onClose = { viewModel.setOverlay(ActiveOverlay.TABS) },
                 )
                 ActiveOverlay.BOOKMARKS -> BookmarksSheet(
@@ -783,7 +804,7 @@ fun BrowserScreen(
                 ActiveOverlay.HISTORY -> HistorySheet(
                     items = history,
                     onOpenUrl = { u -> viewModel.navigateActive(u) },
-                    onClearAll = { scope.launch { viewModel.repository.clearHistory() } },
+                    onClearAll = { viewModel.clearHistory() },
                     onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
                 )
                 ActiveOverlay.DOWNLOADS -> DownloadsSheet(
@@ -791,7 +812,7 @@ fun BrowserScreen(
                     onOpen = { item ->
                         viewModel.openDownload(item.localUri, item.mimeType, item.fileName)
                     },
-                    onDelete = { id -> scope.launch { viewModel.repository.deleteDownload(id) } },
+                    onDelete = { id -> viewModel.deleteDownload(id) },
                     onClose = { viewModel.setOverlay(ActiveOverlay.NONE) },
                 )
                 ActiveOverlay.TEXT_BLOCKS -> PageTextExtractorSheet(
@@ -807,13 +828,13 @@ fun BrowserScreen(
                     filterLists = filterLists,
                     userscripts = userscripts,
                     onUpdateSettings = { t -> viewModel.updateSettings(t) },
-                    onToggleFilterList = { id, en -> scope.launch { viewModel.repository.setFilterListEnabled(id, en) } },
-                    onAddCustomFilterList = { url -> scope.launch { viewModel.repository.addCustomFilterList("", url) } },
-                    onDeleteCustomFilterList = { id -> scope.launch { viewModel.repository.deleteCustomFilterList(id) } },
+                    onToggleFilterList = { id, en -> viewModel.setFilterListEnabled(id, en) },
+                    onAddCustomFilterList = { url -> viewModel.addCustomFilterList(url) },
+                    onDeleteCustomFilterList = { id -> viewModel.deleteCustomFilterList(id) },
                     onRefreshFiltersNow = { viewModel.refreshFiltersNow() },
                     isRefreshingFilters = state.isRefreshingFilters,
-                    onToggleUserscript = { id, en -> scope.launch { viewModel.repository.setUserscriptEnabled(id, en) } },
-                    onDeleteUserscript = { id -> scope.launch { viewModel.repository.deleteUserscript(id) } },
+                    onToggleUserscript = { id, en -> viewModel.setUserscriptEnabled(id, en) },
+                    onDeleteUserscript = { id -> viewModel.deleteUserscript(id) },
                     onCheckUpdates = { viewModel.checkForUpdates(BuildConfig.GITHUB_REPO_SLUG, BuildConfig.VERSION_NAME) },
                     isCheckingUpdates = state.isCheckingUpdates,
                     onOpenFlags = { viewModel.setOverlay(ActiveOverlay.FLAGS) },
@@ -831,14 +852,27 @@ fun BrowserScreen(
         }
 
         val siteInfoHost = activeTab.displayDomain
+        val siteInfoVisible = state.overlay == ActiveOverlay.SITE_INFO
+        val siteInfoBlockedCount = if (siteInfoVisible) {
+            remember(activeTab.id, siteInfoVisible) { viewModel.blockedCountForActiveTab() }
+        } else 0
+        val siteInfoRecentBlocked = if (siteInfoVisible) {
+            remember(activeTab.id, siteInfoVisible) { viewModel.recentBlockedForActiveTab() }
+        } else emptyList()
+        val siteInfoRuleCount = if (siteInfoVisible) {
+            remember(siteInfoHost, siteInfoVisible) { viewModel.getElementRulesForHostSync(siteInfoHost).size }
+        } else 0
+        val siteInfoRelaxed = if (siteInfoVisible) {
+            remember(siteInfoHost, siteInfoVisible) { viewModel.isCurrentSiteRelaxed() }
+        } else false
         SiteInfoSheet(
-            visible = state.overlay == ActiveOverlay.SITE_INFO,
+            visible = siteInfoVisible,
             host = siteInfoHost,
             isHttps = activeTab.isSecure,
-            blockedCount = viewModel.blockedCountForActiveTab(),
-            recentBlocked = viewModel.recentBlockedForActiveTab(),
-            userRuleCount = viewModel.getElementRulesForHostSync(siteInfoHost).size,
-            isRelaxed = viewModel.isCurrentSiteRelaxed(),
+            blockedCount = siteInfoBlockedCount,
+            recentBlocked = siteInfoRecentBlocked,
+            userRuleCount = siteInfoRuleCount,
+            isRelaxed = siteInfoRelaxed,
             onToggleRelaxation = { viewModel.toggleSiteRelaxationForCurrentSite() },
             onOpenPicker = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementPicker() },
             onOpenZapper = { viewModel.setOverlay(ActiveOverlay.NONE); viewModel.startElementZapper() },

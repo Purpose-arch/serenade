@@ -6,6 +6,8 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.purpose.serenade.adblock.CosmeticResources
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,12 +21,14 @@ import org.json.JSONObject
  * - per-instance randomized `scriptKey` so pages cannot probe predictable IDs
  * - bounded LRU map (max [MAX_ORIGINS]) to avoid unbounded `ScriptHandler` retention
  * - self-healing `MutationObserver` to restore the `<style>` node if a page removes it
+ * - length + SHA-256 comparison and explicit handler removal when rules become empty
  */
 class CosmeticScriptInstaller(
     private val maxOrigins: Int = MAX_ORIGINS,
 ) {
     private data class InstalledEntry(
-        val payloadHash: Int,
+        val payloadLength: Int,
+        val payloadSha256: String,
         val handler: ScriptHandler,
     )
 
@@ -69,17 +73,26 @@ class CosmeticScriptInstaller(
 
     /**
      * Installs or refreshes the per-origin `document-start` cosmetic script on [webView].
+     * When [payload] is empty, removes any previously installed script for that origin.
      * Must be called on the main/UI thread.
      */
     fun installForOrigin(webView: WebView, url: String, payload: String): Boolean {
-        if (payload.isEmpty()) return false
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
         val origin = extractOriginRule(url) ?: return false
-        val hash = payload.hashCode()
+
+        if (payload.isEmpty()) {
+            synchronized(entries) {
+                entries.remove(origin)?.let { runCatching { it.handler.remove() } }
+            }
+            return false
+        }
+
+        val length = payload.length
+        val digest = sha256Hex(payload)
 
         synchronized(entries) {
             val existing = entries[origin]
-            if (existing != null && existing.payloadHash == hash) {
+            if (existing != null && existing.payloadLength == length && existing.payloadSha256 == digest) {
                 return true
             }
             existing?.let { runCatching { it.handler.remove() } }
@@ -88,7 +101,7 @@ class CosmeticScriptInstaller(
                 WebViewCompat.addDocumentStartJavaScript(webView, payload, setOf(origin))
             }.getOrNull() ?: return false
 
-            entries[origin] = InstalledEntry(hash, handler)
+            entries[origin] = InstalledEntry(length, digest, handler)
             while (entries.size > maxOrigins) {
                 val it = entries.entries.iterator()
                 if (!it.hasNext()) break
@@ -109,11 +122,16 @@ class CosmeticScriptInstaller(
         }
     }
 
+    private fun sha256Hex(input: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(Locale.ROOT, it) }
+    }
+
     private fun extractOriginRule(url: String): String? {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
-        val scheme = uri.scheme?.lowercase() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
         if (scheme != "http" && scheme != "https") return null
-        val host = uri.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
+        val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
         val port = uri.port
         return if (port > 0 && !((scheme == "http" && port == 80) || (scheme == "https" && port == 443))) {
             "$scheme://$host:$port"

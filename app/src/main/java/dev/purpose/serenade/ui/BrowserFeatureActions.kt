@@ -49,25 +49,31 @@ object BrowserFeatureActions {
         }.getOrDefault(emptyList())
     }
 
+    private val assetExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "serenade-asset-loader").apply { isDaemon = true }
+    }
+
     fun evaluatePageTextExtractor(
         app: Application,
         webView: WebView,
         onResult: (List<ExtractedTextBlock>) -> Unit,
     ) {
-        val script = EngineBootstrap.loadJsAsset(app, "page_text_extractor.js")
-        if (script.isBlank()) {
-            android.util.Log.w("serenade.text", "page_text_extractor.js asset is missing or empty")
-            onResult(emptyList())
-            return
-        }
-        webView.post {
-            val expectedUrl = webView.url
-            webView.evaluateJavascript(script) { raw ->
-                if (webView.url != expectedUrl) return@evaluateJavascript
-                if (raw.isNullOrBlank() || raw == "null") {
-                    android.util.Log.w("serenade.text", "evaluateJavascript returned null/empty")
+        assetExecutor.execute {
+            val script = EngineBootstrap.loadJsAsset(app, "page_text_extractor.js")
+            if (script.isBlank()) {
+                android.util.Log.w("serenade.text", "page_text_extractor.js asset is missing or empty")
+                webView.post { onResult(emptyList()) }
+                return@execute
+            }
+            webView.post {
+                val expectedUrl = webView.url
+                webView.evaluateJavascript(script) { raw ->
+                    if (webView.url != expectedUrl) return@evaluateJavascript
+                    if (raw.isNullOrBlank() || raw == "null") {
+                        android.util.Log.w("serenade.text", "evaluateJavascript returned null/empty")
+                    }
+                    onResult(parseExtractedBlocks(raw))
                 }
-                onResult(parseExtractedBlocks(raw))
             }
         }
     }
@@ -192,18 +198,20 @@ object BrowserFeatureActions {
     }
 
     fun startElementPicker(app: Application, webView: WebView) {
-        val script = EngineBootstrap.loadJsAsset(app, "element_picker.js")
-        webView.post {
-            if (script.isNotBlank()) {
-                webView.evaluateJavascript(
-                    "if(typeof window.__serenadeStartElementPicker!=='function'){$script};if(typeof window.__serenadeStartElementPicker==='function'){window.__serenadeStartElementPicker();}",
-                    null,
-                )
-            } else {
-                webView.evaluateJavascript(
-                    "if(typeof window.__serenadeStartElementPicker==='function'){window.__serenadeStartElementPicker();}",
-                    null,
-                )
+        assetExecutor.execute {
+            val script = EngineBootstrap.loadJsAsset(app, "element_picker.js")
+            webView.post {
+                if (script.isNotBlank()) {
+                    webView.evaluateJavascript(
+                        "if(typeof window.__serenadeStartElementPicker!=='function'){$script};if(typeof window.__serenadeStartElementPicker==='function'){window.__serenadeStartElementPicker();}",
+                        null,
+                    )
+                } else {
+                    webView.evaluateJavascript(
+                        "if(typeof window.__serenadeStartElementPicker==='function'){window.__serenadeStartElementPicker();}",
+                        null,
+                    )
+                }
             }
         }
     }

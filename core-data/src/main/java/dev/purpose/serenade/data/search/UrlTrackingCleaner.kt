@@ -1,6 +1,7 @@
 package dev.purpose.serenade.data.search
 
 import java.net.URI
+import java.util.Locale
 
 /**
  * Universally strips known tracking query parameters (`utm_*`, `fbclid`, `gclid`, `yclid`, etc.)
@@ -43,7 +44,7 @@ object UrlTrackingCleaner {
     )
 
     fun isTrackingParam(name: String): Boolean {
-        val lower = name.lowercase()
+        val lower = name.lowercase(Locale.ROOT)
         if (lower in EXACT_TRACKING_PARAMS) return true
         return TRACKING_PREFIXES.any { lower.startsWith(it) }
     }

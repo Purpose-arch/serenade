@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
     val repository = BrowserRepository(application)
@@ -70,6 +71,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         scope = viewModelScope,
         onToast = { msg, action, onAction -> showToast(msg, action, onAction) },
         onActiveTabChanged = { refreshBookmarkState() },
+        onTabClosed = { closedTabId -> applyDialogEntry(dialogQueue.removeByTab(closedTabId)) },
     )
     private val downloadsController = DownloadsController(
         app = application,
@@ -205,14 +207,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val saved = repository.toggleBookmark(tab.url, tab.title)
             _uiState.update { it.copy(isCurrentBookmarked = saved) }
-            showToast(if (saved) "saved to bookmarks" else "removed from bookmarks")
+            showToast(localizedString(if (saved) dev.purpose.serenade.R.string.toast_saved_bookmark else dev.purpose.serenade.R.string.toast_removed_bookmark))
         }
     }
 
     fun removeBookmark(url: String, showFeedback: Boolean = false) {
         viewModelScope.launch {
             repository.removeBookmark(url); refreshBookmarkState()
-            if (showFeedback) showToast("removed from bookmarks")
+            if (showFeedback) showToast(localizedString(dev.purpose.serenade.R.string.toast_removed_bookmark))
         }
     }
 
@@ -297,6 +299,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val withinWindow = (now - tab.firstCrashAtMs) < 20_000L
         val count = if (withinWindow) tab.crashCount + 1 else 1
         val firstAt = if (withinWindow) tab.firstCrashAtMs else now
+        applyDialogEntry(dialogQueue.removeByTab(tabId))
         webViewPool.destroyTab(tabId, tab.isPrivate)
         tabSession.updateTab(tabId) {
             it.copy(crashCount = count, firstCrashAtMs = firstAt, isCrashed = count > 2, isLoading = count <= 2, savedState = null, isHibernated = false)
@@ -341,7 +344,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val app = getApplication<Application>()
         val workId = FilterUpdateWorker.triggerNow(app)
         _uiState.update { it.copy(isRefreshingFilters = true) }
-        showToast("refreshing filters...")
+        showToast(localizedString(dev.purpose.serenade.R.string.refreshing_filters))
         viewModelScope.launch {
             val info = WorkManager.getInstance(app).getWorkInfoByIdFlow(workId)
                 .first { it != null && it.state.isFinished }
@@ -349,7 +352,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             if (info?.state == WorkInfo.State.SUCCEEDED) {
                 val (lists, rules, kept) = BrowserFeatureActions.extractFilterResult(info.outputData)
                 showToast(BrowserFeatureActions.formatFilterSuccessMessage(lists, rules, kept))
-            } else showToast(info?.outputData?.getString(FilterUpdateWorker.KEY_RESULT_ERROR) ?: "failed to refresh filters")
+            } else showToast(info?.outputData?.getString(FilterUpdateWorker.KEY_RESULT_ERROR) ?: localizedString(dev.purpose.serenade.R.string.failed_refresh_filters))
         }
     }
 
@@ -367,9 +370,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun localizedString(@androidx.annotation.StringRes resId: Int, vararg formatArgs: Any): String {
+        val app = getApplication<Application>()
+        val lang = if (settings.value.appLanguage.equals("ru", ignoreCase = true)) "ru" else "en"
+        val config = android.content.res.Configuration(app.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag(lang))
+        }
+        val res = app.createConfigurationContext(config).resources
+        return if (formatArgs.isEmpty()) res.getString(resId) else res.getString(resId, *formatArgs)
+    }
+
     fun showToast(message: String, actionLabel: String? = null, onAction: (() -> Unit)? = null, onTap: (() -> Unit)? = null) {
         _uiState.update {
-            it.copy(toast = SereneToastData(id = System.nanoTime(), message = message.lowercase(), actionLabel = actionLabel?.lowercase(), onAction = onAction, onTap = onTap))
+            it.copy(toast = SereneToastData(id = System.nanoTime(), message = message.lowercase(Locale.ROOT), actionLabel = actionLabel?.lowercase(Locale.ROOT), onAction = onAction, onTap = onTap))
         }
     }
     fun dismissToast() = _uiState.update { it.copy(toast = null) }
@@ -384,22 +397,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
     }
-    fun setPermissionPrompt(prompt: PendingPermissionPrompt?) = applyDialogEntry(
-        if (prompt != null) dialogQueue.enqueue(BrowserDialogQueue.Entry.Permission(prompt)) else dialogQueue.dismissActive(),
+    fun setPermissionPrompt(prompt: PendingPermissionPrompt?, tabId: String? = null) = applyDialogEntry(
+        if (prompt != null) dialogQueue.enqueue(BrowserDialogQueue.Entry.Permission(prompt, tabId)) else dialogQueue.dismissActive(),
     )
-    fun setJsDialog(dialog: PendingJsDialog?) = applyDialogEntry(
-        if (dialog != null) dialogQueue.enqueue(BrowserDialogQueue.Entry.JsDialog(dialog)) else dialogQueue.dismissActive(),
+    fun setJsDialog(dialog: PendingJsDialog?, tabId: String? = null) = applyDialogEntry(
+        if (dialog != null) dialogQueue.enqueue(BrowserDialogQueue.Entry.JsDialog(dialog, tabId)) else dialogQueue.dismissActive(),
     )
-    fun setSslError(err: PendingSslError?) = applyDialogEntry(
-        if (err != null) dialogQueue.enqueue(BrowserDialogQueue.Entry.SslError(err)) else dialogQueue.dismissActive(),
+    fun setSslError(err: PendingSslError?, tabId: String? = null) = applyDialogEntry(
+        if (err != null) dialogQueue.enqueue(BrowserDialogQueue.Entry.SslError(err, tabId)) else dialogQueue.dismissActive(),
     )
-    fun setExternalAppPrompt(p: PendingExternalAppPrompt?) = applyDialogEntry(
-        if (p != null) dialogQueue.enqueue(BrowserDialogQueue.Entry.ExternalApp(p)) else dialogQueue.dismissActive(),
+    fun setExternalAppPrompt(p: PendingExternalAppPrompt?, tabId: String? = null) = applyDialogEntry(
+        if (p != null) dialogQueue.enqueue(BrowserDialogQueue.Entry.ExternalApp(p, tabId)) else dialogQueue.dismissActive(),
     )
-    fun offerExternalApp(label: String, targetSummary: String, intent: Intent, onStay: () -> Unit = {}) {
-        setExternalAppPrompt(PendingExternalAppPrompt(label, targetSummary, {
-            runCatching { getApplication<Application>().startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        }, onStay))
+    fun offerExternalApp(label: String, targetSummary: String, intent: Intent, tabId: String? = null, onStay: () -> Unit = {}) {
+        setExternalAppPrompt(
+            PendingExternalAppPrompt(label, targetSummary, {
+                runCatching { getApplication<Application>().startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }, onStay),
+            tabId = tabId,
+        )
     }
 
     fun checkForUpdates(repoSlugOrUrl: String, currentVersion: String) =
@@ -412,47 +428,93 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun addElementRule(host: String, selector: String) = sitePolicy.addElementRule(host, selector)
     fun removeElementRule(host: String, selector: String) {
         sitePolicy.removeElementRule(host, selector)
-        showToast("restored element for ${host.lowercase().trim()}")
+        showToast(localizedString(dev.purpose.serenade.R.string.toast_restored_element, host.lowercase(Locale.ROOT).trim()))
     }
     fun clearElementRulesForCurrentSite() {
         val tab = tabSession.activeTab
-        val h = SearchResolver.extractHost(tab.url)?.lowercase().orEmpty()
+        val h = SearchResolver.extractHost(tab.url)?.lowercase(Locale.ROOT).orEmpty()
         if (h.isEmpty()) return
         sitePolicy.clearElementRulesForHost(h)
         BrowserFeatureActions.applyElementRulesToWebView(webViewPool.getExisting(tab.id), emptyList())
     }
     fun toggleSiteRelaxationForCurrentSite(): Boolean {
         val tab = tabSession.activeTab
-        val h = SearchResolver.extractHost(tab.url)?.lowercase().orEmpty()
+        val h = SearchResolver.extractHost(tab.url)?.lowercase(Locale.ROOT).orEmpty()
         if (h.isEmpty()) return false
         val relaxed = sitePolicy.toggleTemporaryRelaxation(h)
         webViewPool.getExisting(tab.id)?.reload()
         return relaxed
     }
     fun isCurrentSiteRelaxed(): Boolean {
-        val h = SearchResolver.extractHost(tabSession.activeTab.url)?.lowercase().orEmpty()
+        val h = SearchResolver.extractHost(tabSession.activeTab.url)?.lowercase(Locale.ROOT).orEmpty()
         return h.isNotEmpty() && sitePolicy.isTemporarilyRelaxed(h)
     }
 
     fun startElementPicker() {
         val tab = tabSession.activeTab; val wv = webViewPool.getExisting(tab.id)
-        if (tab.isNewTab || wv == null) { showToast("open a website first"); return }
+        if (tab.isNewTab || wv == null) { showToast(localizedString(dev.purpose.serenade.R.string.toast_open_website_first)); return }
         pageTools.startElementPicker(wv)
     }
     fun startElementZapper() {
         val tab = tabSession.activeTab; val wv = webViewPool.getExisting(tab.id)
-        if (tab.isNewTab || wv == null) { showToast("open a website first"); return }
+        if (tab.isNewTab || wv == null) { showToast(localizedString(dev.purpose.serenade.R.string.toast_open_website_first)); return }
         pageTools.startElementZapper(wv)
     }
     fun startElementUnpicker() {
         val tab = tabSession.activeTab; val wv = webViewPool.getExisting(tab.id)
-        val h = SearchResolver.extractHost(tab.url)?.lowercase().orEmpty()
-        if (tab.isNewTab || wv == null || h.isEmpty()) { showToast("open a website first"); return }
+        val h = SearchResolver.extractHost(tab.url)?.lowercase(Locale.ROOT).orEmpty()
+        if (tab.isNewTab || wv == null || h.isEmpty()) { showToast(localizedString(dev.purpose.serenade.R.string.toast_open_website_first)); return }
         pageTools.startElementUnpicker(wv, h, sitePolicy.getElementRulesForHostSync(h))
     }
 
     fun blockedCountForActiveTab(): Int = adblockManager.eventLog.countForTab(tabSession.activeTabId.value)
     fun recentBlockedForActiveTab() = adblockManager.eventLog.recentForTab(tabSession.activeTabId.value)
+
+    fun clearClosedTabs() {
+        viewModelScope.launch { repository.clearClosedTabs() }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch { repository.clearHistory() }
+    }
+
+    fun deleteDownload(id: Long) {
+        viewModelScope.launch { repository.deleteDownload(id) }
+    }
+
+    fun setFilterListEnabled(id: Long, enabled: Boolean) {
+        viewModelScope.launch { repository.setFilterListEnabled(id, enabled) }
+    }
+
+    fun addCustomFilterList(url: String) {
+        viewModelScope.launch { repository.addCustomFilterList("", url) }
+    }
+
+    fun deleteCustomFilterList(id: Long) {
+        viewModelScope.launch { repository.deleteCustomFilterList(id) }
+    }
+
+    fun setUserscriptEnabled(id: Long, enabled: Boolean) {
+        viewModelScope.launch { repository.setUserscriptEnabled(id, enabled) }
+    }
+
+    fun deleteUserscript(id: Long) {
+        viewModelScope.launch { repository.deleteUserscript(id) }
+    }
+
+    fun saveGmValue(scriptId: Long, key: String, value: String) {
+        if (key.isEmpty() || key.length > 256 || value.length > 16_384) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.setScriptValue(scriptId, key, value) }
+        }
+    }
+
+    fun deleteGmValue(scriptId: Long, key: String) {
+        if (key.isEmpty() || key.length > 256) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.setScriptValue(scriptId, key, "") }
+        }
+    }
 
     private fun refreshBookmarkState() {
         val url = tabSession.activeTab.url
@@ -465,6 +527,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        dialogQueue.clear()
         tabSession.destroyAll()
         thumbnailCache.shutdown()
         super.onCleared()

@@ -15,7 +15,8 @@ import java.util.concurrent.Executors
 /**
  * Capped thumbnail cache for `DepthStackTabSwitcher`.
  * - In-memory LRU (`RGB_565`, maxWidth = 720px)
- * - Atomic disk WebP cache (quality 75) on a single background executor so 25+ tabs never OOM or spawn thread storms.
+ * - Atomic disk WebP cache (quality 75) on a single background executor using an independent
+ *   bitmap copy so LRU eviction or UI reads never race with disk compression.
  */
 class ThumbnailCache(context: Context) {
     private val diskDir = File(context.applicationContext.cacheDir, "tab_thumbs").apply {
@@ -71,7 +72,8 @@ class ThumbnailCache(context: Context) {
             }
             memoryCache.put(tabId, bitmap)
             if (persistToDisk) {
-                saveToDiskAsync(tabId, bitmap)
+                val copy = bitmap.copy(Bitmap.Config.RGB_565, false)
+                if (copy != null) saveToDiskAsync(tabId, copy)
             }
             bitmap
         }.getOrNull()
@@ -131,29 +133,36 @@ class ThumbnailCache(context: Context) {
         return File(diskDir, "$safeKey.webp")
     }
 
-    private fun saveToDiskAsync(tabId: String, bitmap: Bitmap) {
+    private fun saveToDiskAsync(tabId: String, bitmapCopy: Bitmap) {
         val target = thumbFile(tabId)
         val tmp = File(diskDir, "${target.name}.tmp")
-        if (diskExecutor.isShutdown) return
+        if (diskExecutor.isShutdown) {
+            bitmapCopy.recycle()
+            return
+        }
         diskExecutor.execute {
-            if (bitmap.isRecycled) return@execute
-            runCatching {
-                FileOutputStream(tmp).use { out ->
-                    val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        Bitmap.CompressFormat.WEBP_LOSSY
-                    } else {
-                        @Suppress("DEPRECATION")
-                        Bitmap.CompressFormat.WEBP
+            try {
+                if (bitmapCopy.isRecycled) return@execute
+                runCatching {
+                    FileOutputStream(tmp).use { out ->
+                        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            Bitmap.CompressFormat.WEBP_LOSSY
+                        } else {
+                            @Suppress("DEPRECATION")
+                            Bitmap.CompressFormat.WEBP
+                        }
+                        bitmapCopy.compress(format, 75, out)
+                        out.flush()
                     }
-                    bitmap.compress(format, 75, out)
-                    out.flush()
+                    if (!tmp.renameTo(target)) {
+                        target.delete()
+                        tmp.renameTo(target)
+                    }
+                }.onFailure {
+                    runCatching { tmp.delete() }
                 }
-                if (!tmp.renameTo(target)) {
-                    target.delete()
-                    tmp.renameTo(target)
-                }
-            }.onFailure {
-                runCatching { tmp.delete() }
+            } finally {
+                if (!bitmapCopy.isRecycled) bitmapCopy.recycle()
             }
         }
     }

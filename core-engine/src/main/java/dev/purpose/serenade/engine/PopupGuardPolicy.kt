@@ -1,5 +1,6 @@
 package dev.purpose.serenade.engine
 
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -20,7 +21,15 @@ class PopupGuardPolicy(
     ): Boolean {
         if (isFullscreen) return false
         if (!hasUserGesture) return false
-        val host = sourceHost.lowercase().trim().ifEmpty { "_global" }
+        val host = sourceHost.lowercase(Locale.ROOT).trim().ifEmpty { "_global" }
+        if (timestampsByHost.size >= MAX_TRACKED_HOSTS && !timestampsByHost.containsKey(host)) {
+            pruneExpired(nowMs)
+            if (timestampsByHost.size >= MAX_TRACKED_HOSTS) {
+                timestampsByHost.keys().takeIf { it.hasMoreElements() }?.nextElement()?.let {
+                    timestampsByHost.remove(it)
+                }
+            }
+        }
         val deque = timestampsByHost.getOrPut(host) { ArrayDeque() }
         synchronized(deque) {
             while (deque.isNotEmpty() && nowMs - deque.first() > windowMs) {
@@ -33,11 +42,29 @@ class PopupGuardPolicy(
     }
 
     fun clearHost(host: String) {
-        timestampsByHost.remove(host.lowercase().trim())
+        timestampsByHost.remove(host.lowercase(Locale.ROOT).trim())
+    }
+
+    private fun pruneExpired(nowMs: Long) {
+        val iterator = timestampsByHost.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val deque = entry.value
+            val isEmpty = synchronized(deque) {
+                while (deque.isNotEmpty() && nowMs - deque.first() > windowMs) {
+                    deque.removeFirst()
+                }
+                deque.isEmpty()
+            }
+            if (isEmpty) {
+                iterator.remove()
+            }
+        }
     }
 
     companion object {
         const val DEFAULT_WINDOW_MS = 5_000L
         const val DEFAULT_MAX_POPUPS = 2
+        private const val MAX_TRACKED_HOSTS = 256
     }
 }

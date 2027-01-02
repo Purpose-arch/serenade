@@ -35,6 +35,7 @@ import dev.purpose.serenade.design.theme.SereneMotionMode
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 private val NewTabTileShape = RoundedCornerShape(22.dp)
 
@@ -90,35 +91,12 @@ fun NewTabScreen(
                 itemsIndexed(favorites, key = { _, item -> item.url }) { index, item ->
                     val glyph = remember(item.host, item.title) {
                         val source = item.host.removePrefix("www.").ifBlank { item.title }
-                        source.firstOrNull()?.uppercase() ?: "•"
-                    }
-                    val reveal = remember(item.url) {
-                        Animatable(if (motionMode == SereneMotionMode.FULL) 0f else 1f)
-                    }
-                    LaunchedEffect(item.url, motionMode) {
-                        if (motionMode != SereneMotionMode.FULL) {
-                            reveal.snapTo(1f)
-                        } else {
-                            val stagger = SereneMotion.staggerDelayMs(index).toLong()
-                            if (stagger > 0L) delay(stagger)
-                            reveal.animateTo(
-                                targetValue = 1f,
-                                animationSpec = SereneMotion.MorphSpring,
-                            )
-                        }
+                        source.firstOrNull()?.uppercase(Locale.ROOT) ?: "•"
                     }
                     Box(
                         modifier = Modifier
                             .aspectRatio(1f)
                             .animateItem()
-                            .graphicsLayer {
-                                val r = reveal.value
-                                val s = 0.90f + 0.10f * r
-                                scaleX = s
-                                scaleY = s
-                                translationY = (1f - r) * 14f * density
-                                alpha = r.coerceIn(0f, 1f)
-                            }
                             .sereneTactileCapsule(
                                 shape = NewTabTileShape,
                                 pressScale = 1.05f,

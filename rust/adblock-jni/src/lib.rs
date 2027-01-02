@@ -25,7 +25,6 @@ static CHECKED_COUNT: AtomicU64 = AtomicU64::new(0);
 #[derive(Serialize)]
 struct CosmeticPayload {
     hide_selectors: Vec<String>,
-    style_injections: Vec<(String, Vec<String>)>,
     injected_script: String,
     generichide: bool,
 }
@@ -184,6 +183,45 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     })
 }
 
+fn evaluate_network_block(
+    env: &mut JNIEnv,
+    url: &JString,
+    source_url: &JString,
+    request_type: &JString,
+    method: &str,
+) -> jstring {
+    let guard_ref = ENGINE.load();
+    let Some(engine) = guard_ref.as_ref() else {
+        return std::ptr::null_mut();
+    };
+    CHECKED_COUNT.fetch_add(1, Ordering::Relaxed);
+
+    let Some(url_str) = read_jstring(env, url) else {
+        return std::ptr::null_mut();
+    };
+    let source_str = read_jstring(env, source_url).unwrap_or_default();
+    let type_str = read_jstring(env, request_type).unwrap_or_else(|| "other".to_string());
+    let normalized_method = match method.trim().to_ascii_uppercase().as_str() {
+        "GET" | "HEAD" | "POST" => method.trim().to_ascii_uppercase(),
+        _ => "GET".to_string(),
+    };
+
+    let Ok(request) = Request::new(&url_str, &source_str, &type_str, &normalized_method) else {
+        return std::ptr::null_mut();
+    };
+
+    let result = engine.check_network_request(&request);
+    let is_blocked = result.filter.is_some() && (result.exception.is_none() || result.important);
+    if is_blocked {
+        BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
+        if let Some(redirect) = result.redirect {
+            return to_jstring(env, &redirect);
+        }
+        return to_jstring(env, "__BLOCK__");
+    }
+    std::ptr::null_mut()
+}
+
 #[no_mangle]
 pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nativeShouldBlock(
     mut env: JNIEnv,
@@ -193,33 +231,22 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
     request_type: JString,
 ) -> jstring {
     guard(std::ptr::null_mut(), || {
-        let guard_ref = ENGINE.load();
-        let Some(engine) = guard_ref.as_ref() else {
-            return std::ptr::null_mut();
-        };
-        CHECKED_COUNT.fetch_add(1, Ordering::Relaxed);
+        evaluate_network_block(&mut env, &url, &source_url, &request_type, "GET")
+    })
+}
 
-        let Some(url_str) = read_jstring(&mut env, &url) else {
-            return std::ptr::null_mut();
-        };
-        let source_str = read_jstring(&mut env, &source_url).unwrap_or_default();
-        let type_str =
-            read_jstring(&mut env, &request_type).unwrap_or_else(|| "other".to_string());
-
-        let Ok(request) = Request::new(&url_str, &source_str, &type_str, "GET") else {
-            return std::ptr::null_mut();
-        };
-
-        let result = engine.check_network_request(&request);
-        let is_blocked = result.filter.is_some() && (result.exception.is_none() || result.important);
-        if is_blocked {
-            BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
-            if let Some(redirect) = result.redirect {
-                return to_jstring(&mut env, &redirect);
-            }
-            return to_jstring(&mut env, "__BLOCK__");
-        }
-        std::ptr::null_mut()
+#[no_mangle]
+pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nativeShouldBlockWithMethod(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    source_url: JString,
+    request_type: JString,
+    method: JString,
+) -> jstring {
+    guard(std::ptr::null_mut(), || {
+        let method_str = read_jstring(&mut env, &method).unwrap_or_else(|| "GET".to_string());
+        evaluate_network_block(&mut env, &url, &source_url, &request_type, &method_str)
     })
 }
 
@@ -241,7 +268,6 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
         let resources = engine.url_cosmetic_resources(&url_str);
         let payload = CosmeticPayload {
             hide_selectors: resources.hide_selectors.into_iter().collect(),
-            style_injections: Vec::new(),
             injected_script: wrap_scriptlet_script(resources.injected_script),
             generichide: resources.generichide,
         };
@@ -277,11 +303,12 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
 fn strip_untrusted_directives(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.contains("##+js(")
-            || trimmed.contains("#@#+js(")
-            || trimmed.contains("redirect=")
-            || trimmed.contains("redirect-rule=")
+        let lowered = line.trim().to_ascii_lowercase();
+        let compact: String = lowered.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        if compact.contains("##+js(")
+            || compact.contains("#@#+js(")
+            || compact.contains("redirect=")
+            || compact.contains("redirect-rule=")
         {
             continue;
         }
@@ -304,9 +331,24 @@ pub extern "system" fn Java_dev_purpose_serenade_adblock_AdblockNativeBridge_nat
         let Some(out_path_str) = read_jstring(&mut env, &out_path) else {
             return JNI_FALSE;
         };
-        let count = env.get_array_length(&raw_lists).unwrap_or(0).max(0) as usize;
+        if trusted_flags.is_null() {
+            return JNI_FALSE;
+        }
+        let count = match env.get_array_length(&raw_lists) {
+            Ok(len) if len >= 0 => len as usize,
+            _ => return JNI_FALSE,
+        };
+        let flags_count = match env.get_array_length(&trusted_flags) {
+            Ok(len) if len >= 0 => len as usize,
+            _ => return JNI_FALSE,
+        };
+        if flags_count != count {
+            return JNI_FALSE;
+        }
         let mut trust_buf = vec![0u8; count];
-        let _ = env.get_boolean_array_region(&trusted_flags, 0, &mut trust_buf);
+        if count > 0 && env.get_boolean_array_region(&trusted_flags, 0, &mut trust_buf).is_err() {
+            return JNI_FALSE;
+        }
 
         let mut filter_set = FilterSet::new(false);
         let parse_opts = ParseOptions::default();

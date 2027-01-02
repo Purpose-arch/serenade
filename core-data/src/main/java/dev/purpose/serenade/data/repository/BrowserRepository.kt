@@ -6,8 +6,8 @@ import dev.purpose.serenade.data.db.ClosedTabEntity
 import dev.purpose.serenade.data.db.DownloadEntity
 import dev.purpose.serenade.data.db.FilterListEntity
 import dev.purpose.serenade.data.db.HistoryEntryEntity
-import dev.purpose.serenade.data.db.SerenadeDatabase
 import dev.purpose.serenade.data.db.OpenTabEntity
+import dev.purpose.serenade.data.db.SerenadeDatabase
 import dev.purpose.serenade.data.db.SitePreferenceEntity
 import dev.purpose.serenade.data.db.UserElementRuleEntity
 import dev.purpose.serenade.data.db.UserscriptEntity
@@ -15,6 +15,7 @@ import dev.purpose.serenade.data.db.UserscriptValueEntity
 import dev.purpose.serenade.data.prefs.BrowserPreferences
 import dev.purpose.serenade.data.prefs.BrowserSettings
 import dev.purpose.serenade.data.search.SearchResolver
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -162,17 +163,17 @@ class BrowserRepository(context: Context) {
     suspend fun clearClosedTabs() = db.closedTabDao().clearAll()
 
     suspend fun getSitePreference(host: String): SitePreferenceEntity? =
-        db.sitePreferenceDao().get(host.lowercase())
+        db.sitePreferenceDao().get(host.lowercase(Locale.ROOT))
 
     suspend fun upsertSitePreference(pref: SitePreferenceEntity) =
-        db.sitePreferenceDao().upsert(pref.copy(host = pref.host.lowercase()))
+        db.sitePreferenceDao().upsert(pref.copy(host = pref.host.lowercase(Locale.ROOT)))
 
     suspend fun getEnabledUserscripts(): List<UserscriptEntity> = db.userscriptDao().getEnabled()
 
     suspend fun saveUserscript(name: String, matchPatterns: String, source: String): Long =
         db.userscriptDao().upsert(
             UserscriptEntity(
-                name = name.lowercase(),
+                name = name.lowercase(Locale.ROOT),
                 matchPatterns = matchPatterns,
                 source = source,
                 enabled = true,
@@ -195,12 +196,12 @@ class BrowserRepository(context: Context) {
 
     suspend fun addCustomFilterList(name: String, url: String) {
         val trimmed = url.trim()
-        if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
+        if (!trimmed.startsWith("https://", ignoreCase = true)) {
             return
         }
         db.filterListDao().upsert(
             FilterListEntity(
-                name = name.ifBlank { trimmed.substringAfterLast('/') }.lowercase(),
+                name = name.ifBlank { trimmed.substringAfterLast('/') }.lowercase(Locale.ROOT),
                 url = trimmed,
                 isCustom = true,
                 enabled = true,
@@ -240,18 +241,17 @@ class BrowserRepository(context: Context) {
     suspend fun getOpenTabs(): List<OpenTabEntity> = db.openTabDao().getAll()
 
     suspend fun saveOpenTabs(tabs: List<OpenTabEntity>) {
-        db.openTabDao().clearAll()
-        if (tabs.isNotEmpty()) db.openTabDao().insertAll(tabs)
+        db.openTabDao().replaceAll(tabs)
     }
 
     suspend fun getAllElementRules(): List<UserElementRuleEntity> =
         db.userElementRuleDao().getAll()
 
     suspend fun getElementRulesForHost(host: String): List<UserElementRuleEntity> =
-        if (host.isBlank()) emptyList() else db.userElementRuleDao().getForHost(host.lowercase())
+        if (host.isBlank()) emptyList() else db.userElementRuleDao().getForHost(host.lowercase(Locale.ROOT))
 
     suspend fun addElementRule(host: String, selector: String) {
-        val cleanHost = host.trim().lowercase()
+        val cleanHost = host.trim().lowercase(Locale.ROOT)
         val cleanSel = selector.trim()
         if (cleanHost.isEmpty() || cleanSel.isEmpty()) return
         db.userElementRuleDao().insert(
@@ -266,7 +266,7 @@ class BrowserRepository(context: Context) {
     suspend fun deleteElementRule(id: Long) = db.userElementRuleDao().deleteById(id)
 
     suspend fun clearElementRulesForHost(host: String): Int {
-        val cleanHost = host.trim().lowercase()
+        val cleanHost = host.trim().lowercase(Locale.ROOT)
         if (cleanHost.isEmpty()) return 0
         val count = db.userElementRuleDao().getForHost(cleanHost).size
         db.userElementRuleDao().clearHost(cleanHost)
