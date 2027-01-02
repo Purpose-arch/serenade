@@ -235,7 +235,12 @@ private fun SereneToastPill(
             }
             .pointerInput(toast.id, dismissThresholdPx) {
                 detectVerticalDragGestures(
-                    onDragStart = { velocityTracker.resetTracking() },
+                    onDragStart = {
+                        velocityTracker.resetTracking()
+                        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                            dragOffsetY.stop()
+                        }
+                    },
                     onDragCancel = {
                         scope.launch {
                             dragOffsetY.animateRetargetable(0f, MotionArchetype.SETTLE, motionMode)

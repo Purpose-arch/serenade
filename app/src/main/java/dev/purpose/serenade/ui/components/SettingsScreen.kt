@@ -79,6 +79,7 @@ fun SettingsScreen(
     onUpdateSettings: ((BrowserSettings) -> BrowserSettings) -> Unit,
     onToggleFilterList: (Long, Boolean) -> Unit,
     onAddCustomFilterList: (String) -> Unit,
+    onDeleteCustomFilterList: (Long) -> Unit = {},
     onRefreshFiltersNow: () -> Unit,
     isRefreshingFilters: Boolean = false,
     onToggleUserscript: (Long, Boolean) -> Unit,
@@ -300,10 +301,38 @@ fun SettingsScreen(
                                 title = list.name,
                                 subtitle = if (list.ruleCount > 0) "${list.ruleCount} rules" else list.url,
                                 trailing = {
-                                    SereneGlassSwitch(
-                                        checked = list.enabled,
-                                        onCheckedChange = { v -> onToggleFilterList(list.id, v) },
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (list.isCustom) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .sereneTactileCapsule(shape = RoundedCornerShape(10.dp), pressScale = 1.18f, maxDragDp = 4f)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = {
+                                                            view.performSereneSegmentTick()
+                                                            onDeleteCustomFilterList(list.id)
+                                                        },
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = SerenadeIcons.Trash,
+                                                    contentDescription = "delete",
+                                                    tint = palette.danger,
+                                                    modifier = Modifier.size(17.dp),
+                                                )
+                                            }
+                                        }
+                                        SereneGlassSwitch(
+                                            checked = list.enabled,
+                                            onCheckedChange = { v -> onToggleFilterList(list.id, v) },
+                                        )
+                                    }
                                 },
                             )
                         }

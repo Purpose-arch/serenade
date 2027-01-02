@@ -765,6 +765,7 @@ fun BrowserScreen(
                     onUpdateSettings = { t -> viewModel.updateSettings(t) },
                     onToggleFilterList = { id, en -> scope.launch { viewModel.repository.setFilterListEnabled(id, en) } },
                     onAddCustomFilterList = { url -> scope.launch { viewModel.repository.addCustomFilterList("", url) } },
+                    onDeleteCustomFilterList = { id -> scope.launch { viewModel.repository.deleteCustomFilterList(id) } },
                     onRefreshFiltersNow = { viewModel.refreshFiltersNow() },
                     isRefreshingFilters = state.isRefreshingFilters,
                     onToggleUserscript = { id, en -> scope.launch { viewModel.repository.setUserscriptEnabled(id, en) } },
