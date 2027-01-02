@@ -13,8 +13,8 @@ android {
         applicationId = "dev.purpose.serenade"
         minSdk = 24
         targetSdk = 36
-        versionCode = 76
-        versionName = "0.2.0-beta.4"
+        versionCode = 77
+        versionName = "0.2.0-beta.5"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -111,6 +111,10 @@ dependencies {
     implementation(libs.androidx.compose.animation)
 }
 
+val skipAdblockVerify = providers.gradleProperty("skipAdblockVerify")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
+
 val verifyBundledAdblock = tasks.register("verifyBundledAdblock") {
     val engineFile = rootProject.file("core-adblock/src/main/assets/adblock/engine.dat")
     val soFile = rootProject.file("core-adblock/src/main/jniLibs/arm64-v8a/libadblock_jni.so")
@@ -133,7 +137,9 @@ val verifyBundledAdblock = tasks.register("verifyBundledAdblock") {
 }
 
 tasks.configureEach {
-    if (name == "packageDebug" || name == "packageRelease" || name == "assembleDebug" || name == "assembleRelease") {
+    if (name == "packageRelease" || name == "assembleRelease") {
+        dependsOn(verifyBundledAdblock)
+    } else if ((name == "packageDebug" || name == "assembleDebug") && !skipAdblockVerify) {
         dependsOn(verifyBundledAdblock)
     }
 }

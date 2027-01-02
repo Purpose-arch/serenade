@@ -102,12 +102,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 isPrivateMode = tabSession.isPrivateMode.value,
             )
         }
-        EngineBootstrap.warmUp(application)
         adblockManager.installServiceWorkerInterceptor()
         sitePolicy.preload()
         tabSession.restoreSavedTabs()
 
         viewModelScope.launch(Dispatchers.IO) {
+            EngineBootstrap.warmUp(application)
             adblockManager.initialize()
             repository.ensureDefaultFilterLists()
             FilterUpdateWorker.schedulePeriodic(application)
