@@ -151,15 +151,18 @@ object PipController {
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (activity.isFinishing || activity.isDestroyed) return
-        webView.evaluateJavascript(
-            "typeof window.__serenadeHasPlayingVideo==='function'?window.__serenadeHasPlayingVideo():'{\"playing\":false}'",
-        ) { raw ->
-            if (activity.isFinishing || activity.isDestroyed) return@evaluateJavascript
-            val decoded = decodeEvaluateJson(raw)
-            val status = runCatching { json.decodeFromString<PipPlayingResult>(decoded) }
-                .getOrDefault(PipPlayingResult(playing = false))
-            if (!status.playing) return@evaluateJavascript
-            enterPip(activity, webView) {}
+        ensurePipHookInjected(activity, webView) {
+            if (activity.isFinishing || activity.isDestroyed) return@ensurePipHookInjected
+            webView.evaluateJavascript(
+                "typeof window.__serenadeHasPlayingVideo==='function'?window.__serenadeHasPlayingVideo():'{\"playing\":false}'",
+            ) { raw ->
+                if (activity.isFinishing || activity.isDestroyed) return@evaluateJavascript
+                val decoded = decodeEvaluateJson(raw)
+                val status = runCatching { json.decodeFromString<PipPlayingResult>(decoded) }
+                    .getOrDefault(PipPlayingResult(playing = false))
+                if (!status.playing) return@evaluateJavascript
+                enterPip(activity, webView) {}
+            }
         }
     }
 
@@ -329,7 +332,7 @@ object PipController {
         abs(rate - 1.25f) < 0.05f -> "1.25"
         abs(rate - 1.5f) < 0.05f -> "1.5x"
         abs(rate - 2f) < 0.05f -> "2x"
-        else -> String.format("%.1fx", rate)
+        else -> String.format(java.util.Locale.ROOT, "%.1fx", rate)
     }
 
     private fun createSpeedBadgeBitmap(label: String): Bitmap {

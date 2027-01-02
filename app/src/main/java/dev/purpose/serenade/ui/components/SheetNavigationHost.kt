@@ -54,7 +54,8 @@ fun SheetNavigationHost(
     content: @Composable (ActiveOverlay) -> Unit,
 ) {
     val density = LocalDensity.current
-    val motionMode = if (reducedMotion) SereneMotionMode.REDUCED else rememberMotionMode()
+    val currentMotionMode = rememberMotionMode()
+    val motionMode = if (reducedMotion) SereneMotionMode.REDUCED else currentMotionMode
 
     AnimatedContent(
         targetState = sheetOverlay,

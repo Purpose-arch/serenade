@@ -75,7 +75,6 @@
     if (h <= 0 || w <= 0) return null;
 
     var sampleYs;
-    var scrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
     if (edge === 'bottom') {
       sampleYs = [Math.floor(h * 0.955), Math.floor(h * 0.970), Math.floor(h * 0.985)];
     } else {

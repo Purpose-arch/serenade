@@ -120,17 +120,22 @@ fun BottomOmniboxSheet(
     val isImeVisible = imeBottomPx > 0
 
     var retainedText by remember { mutableStateOf(initialText) }
-    LaunchedEffect(visible, initialText) {
-        if (visible) retainedText = initialText
-    }
-    var field by remember(visible) {
-        val text = if (visible) initialText else retainedText
+    var field by remember {
         mutableStateOf(
             TextFieldValue(
-                text = text,
-                selection = TextRange(0, text.length),
+                text = initialText,
+                selection = TextRange(0, initialText.length),
             ),
         )
+    }
+    LaunchedEffect(visible, initialText) {
+        if (visible) {
+            retainedText = initialText
+            field = TextFieldValue(
+                text = initialText,
+                selection = TextRange(0, initialText.length),
+            )
+        }
     }
 
     // Read & filter clipboard off the main thread; ignore giant or multi-line dumps.

@@ -531,7 +531,7 @@ fun BrowserScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .graphicsLayer { translationX = edgeTranslationX },
+                                        .graphicsLayer { translationX = edgeTranslationX() },
                                 ) {
                                     SerenadeWebViewHost(
                                         viewModel = viewModel,
@@ -847,8 +847,10 @@ fun BrowserScreen(
             inFlightDownloadIds = currentInFlight
             if (newlyFinished.isNotEmpty()) {
                 lingeringDownloadIds = lingeringDownloadIds + newlyFinished
-                kotlinx.coroutines.delay(1800L)
-                lingeringDownloadIds = lingeringDownloadIds - newlyFinished
+                scope.launch {
+                    kotlinx.coroutines.delay(1800L)
+                    lingeringDownloadIds = lingeringDownloadIds - newlyFinished
+                }
             }
         }
         val activeDownloads = remember(downloads, lingeringDownloadIds) {

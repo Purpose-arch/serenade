@@ -186,8 +186,16 @@ fun PrismMorphMenu(
                     if (size.height > 0) sheetHeightPx = size.height.toFloat()
                 }
                 .graphicsLayer {
-                    val hiddenOffset = (sheetHeightPx + extraOffsetPx) * (1f - progress.value)
+                    val p = progress.value
+                    val hiddenOffset = (sheetHeightPx + extraOffsetPx) * (1f - p)
                     translationY = hiddenOffset + dragOffsetY.value
+                    if (motionMode == SereneMotionMode.FULL) {
+                        val s = 0.96f + 0.04f * p.coerceIn(0f, 1.05f)
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+                    }
+                    alpha = p.coerceIn(0f, 1f)
                 }
                 .sereneGlass(
                     shape = FloatingSheetShape,

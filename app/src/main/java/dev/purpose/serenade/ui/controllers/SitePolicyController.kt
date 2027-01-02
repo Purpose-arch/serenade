@@ -29,7 +29,10 @@ class SitePolicyController(
             repository.getAllElementRules()
                 .groupBy { SitePolicy.normalizeHost(it.host) }
                 .forEach { (host, list) ->
-                    elementRulesCache[host] = list.map { it.selector }
+                    val loaded = list.map { it.selector }
+                    elementRulesCache.compute(host) { _, existing ->
+                        if (existing.isNullOrEmpty()) loaded else (existing + loaded).distinct()
+                    }
                 }
         }
     }
@@ -41,8 +44,10 @@ class SitePolicyController(
         val h = SitePolicy.normalizeHost(host)
         val s = selector.trim()
         if (h.isEmpty() || s.isEmpty()) return
-        val cur = elementRulesCache[h].orEmpty()
-        if (s !in cur) elementRulesCache[h] = cur + s
+        elementRulesCache.compute(h) { _, cur ->
+            val list = cur.orEmpty()
+            if (s in list) list else list + s
+        }
         scope.launch(Dispatchers.IO) { repository.addElementRule(h, s) }
         onToast("block hidden for $h")
     }
@@ -51,8 +56,9 @@ class SitePolicyController(
         val h = SitePolicy.normalizeHost(host)
         val s = selector.trim()
         if (h.isEmpty() || s.isEmpty()) return
-        val cur = elementRulesCache[h].orEmpty()
-        elementRulesCache[h] = cur.filterNot { it == s }
+        elementRulesCache.computeIfPresent(h) { _, cur ->
+            cur.filterNot { it == s }
+        }
         scope.launch(Dispatchers.IO) {
             val existing = repository.getElementRulesForHost(h).firstOrNull { it.selector == s }
             if (existing != null) repository.deleteElementRule(existing.id)

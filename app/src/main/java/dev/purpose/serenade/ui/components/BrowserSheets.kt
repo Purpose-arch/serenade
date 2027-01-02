@@ -384,7 +384,7 @@ private fun formatDownloadSubtitle(item: DownloadEntity): String {
 }
 
 private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> String.format("%.1f mb", bytes / (1024f * 1024f))
+    bytes >= 1024L * 1024L -> String.format(java.util.Locale.ROOT, "%.1f mb", bytes / (1024f * 1024f))
     bytes >= 1024L -> "${bytes / 1024L} kb"
     else -> "$bytes b"
 }

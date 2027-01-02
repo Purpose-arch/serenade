@@ -251,10 +251,38 @@ fun BrowserDialogsHost(
     var retainedSsl by remember { mutableStateOf(sslError) }
     var retainedExternalApp by remember { mutableStateOf(externalApp) }
 
-    LaunchedEffect(permission) { if (permission != null) retainedPermission = permission }
-    LaunchedEffect(jsDialog) { if (jsDialog != null) retainedJs = jsDialog }
-    LaunchedEffect(sslError) { if (sslError != null) retainedSsl = sslError }
-    LaunchedEffect(externalApp) { if (externalApp != null) retainedExternalApp = externalApp }
+    LaunchedEffect(permission) {
+        if (permission != null) {
+            retainedPermission = permission
+        } else if (retainedPermission != null) {
+            kotlinx.coroutines.delay(260L)
+            retainedPermission = null
+        }
+    }
+    LaunchedEffect(jsDialog) {
+        if (jsDialog != null) {
+            retainedJs = jsDialog
+        } else if (retainedJs != null) {
+            kotlinx.coroutines.delay(260L)
+            retainedJs = null
+        }
+    }
+    LaunchedEffect(sslError) {
+        if (sslError != null) {
+            retainedSsl = sslError
+        } else if (retainedSsl != null) {
+            kotlinx.coroutines.delay(260L)
+            retainedSsl = null
+        }
+    }
+    LaunchedEffect(externalApp) {
+        if (externalApp != null) {
+            retainedExternalApp = externalApp
+        } else if (retainedExternalApp != null) {
+            kotlinx.coroutines.delay(260L)
+            retainedExternalApp = null
+        }
+    }
 
     val enterFade = fadeIn(SereneMotion.modeAwareFade(motionMode, 180))
     val exitFade = fadeOut(SereneMotion.modeAwareFade(motionMode, 130))

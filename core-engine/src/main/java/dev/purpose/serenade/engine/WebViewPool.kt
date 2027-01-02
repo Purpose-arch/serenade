@@ -138,6 +138,8 @@ class WebViewPool(
             (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
             entry.wrapper.baseContext = appContext
             entry.webView.stopLoading()
+            entry.webView.onPause()
+            (entry.webView.webViewClient as? SerenadeWebViewClient)?.onDestroy(entry.webView)
             if (entry.isPrivate) {
                 entry.webView.clearHistory()
                 entry.webView.clearCache(true)
@@ -147,6 +149,11 @@ class WebViewPool(
             entry.webView.removeJavascriptInterface("SerenadeBlobBridge")
             entry.webView.removeJavascriptInterface("SerenadePageBridge")
             entry.webView.removeJavascriptInterface("SerenadeShieldBridge")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                runCatching {
+                    WebViewCompat.removeWebMessageListener(entry.webView, ContentBridge.BRIDGE_NAME)
+                }
+            }
             entry.webView.webChromeClient = WebChromeClient()
             entry.webView.webViewClient = WebViewClient()
             entry.webView.destroy()
@@ -160,10 +167,17 @@ class WebViewPool(
         runCatching {
             val store = ProfileStore.getInstance()
             val profile = store.getProfile(PRIVATE_PROFILE_NAME) ?: return
-            profile.cookieManager.removeAllCookies(null)
-            profile.cookieManager.flush()
             profile.webStorage.deleteAllData()
-            store.deleteProfile(PRIVATE_PROFILE_NAME)
+            profile.cookieManager.removeAllCookies {
+                runCatching {
+                    profile.cookieManager.flush()
+                    if (pool.values.none { it.isPrivate }) {
+                        store.deleteProfile(PRIVATE_PROFILE_NAME)
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed deleting private profile after wipe: ${err.message}")
+                }
+            }
         }.onFailure { err ->
             Log.w(TAG, "Failed wiping private profile: ${err.message}")
         }

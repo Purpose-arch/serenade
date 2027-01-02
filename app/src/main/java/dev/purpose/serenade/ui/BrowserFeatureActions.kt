@@ -61,7 +61,9 @@ object BrowserFeatureActions {
             return
         }
         webView.post {
+            val expectedUrl = webView.url
             webView.evaluateJavascript(script) { raw ->
+                if (webView.url != expectedUrl) return@evaluateJavascript
                 if (raw.isNullOrBlank() || raw == "null") {
                     android.util.Log.w("serenade.text", "evaluateJavascript returned null/empty")
                 }
@@ -105,7 +107,7 @@ object BrowserFeatureActions {
             }
             else -> {
                 val guessed = URLUtil.guessFileName(imageUrl, null, null).ifBlank { fileName }
-                val mime = when (guessed.substringAfterLast('.', "").lowercase()) {
+                val mime = when (guessed.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) {
                     "png" -> "image/png"
                     "webp" -> "image/webp"
                     "gif" -> "image/gif"

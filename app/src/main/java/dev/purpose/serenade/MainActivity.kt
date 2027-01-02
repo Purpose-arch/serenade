@@ -1,6 +1,5 @@
 package dev.purpose.serenade
 
-import android.app.SearchManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -89,6 +88,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
             isEnabled = false
+            onBackPressedDispatcher.onBackPressed()
         }
     }
 
@@ -171,12 +171,16 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, backCallback)
         lifecycleScope.launch {
+            var lastPrivate: Boolean? = null
             viewModel.uiState.collect { state ->
                 updateBackEnabled()
-                if (state.isPrivateMode) {
-                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-                } else {
-                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                if (lastPrivate != state.isPrivateMode) {
+                    lastPrivate = state.isPrivateMode
+                    if (state.isPrivateMode) {
+                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
                 }
             }
         }
@@ -239,12 +243,7 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_BACKGROUND) {
-            val state = viewModel.uiState.value
-            val protected = state.tabs.filter { it.isAudioPlaying }.map { it.id }.toSet()
-            viewModel.webViewPool.trimUnderMemoryPressure(
-                activeTabId = state.activeTabId,
-                protectTabIds = protected,
-            )
+            viewModel.trimUnderMemoryPressure()
         }
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

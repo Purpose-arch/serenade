@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -253,11 +254,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             viewModelScope.launch { repository.recordVisit(url, title.ifBlank { tab.title }) }
         }
         if (tab != null && !tab.isNewTab && isHttp) {
+            val expectedUrl = url
             webViewPool.getExisting(tabId)?.let { wv ->
-                wv.postDelayed({ if (wv.isAttachedToWindow) thumbnailCache.captureFromWebView(tabId, wv, persistToDisk = !tab.isPrivate) }, 180L)
+                wv.postDelayed({
+                    if (wv.isAttachedToWindow && tabSession.tabs.value.firstOrNull { it.id == tabId }?.url == expectedUrl) {
+                        thumbnailCache.captureFromWebView(tabId, wv, persistToDisk = !tab.isPrivate)
+                    }
+                }, 180L)
             }
         }
-        refreshBookmarkState(); tabSession.persistOpenTabs()
+        if (tabId == tabSession.activeTabId.value) {
+            refreshBookmarkState()
+        }
+        tabSession.persistOpenTabs()
     }
 
     fun onSpaRoute(tabId: String, url: String, colorHex: String) {
@@ -325,6 +334,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         onSaveDataUrl = { n, m, d -> saveBlobDownload(n, m, d) },
     )
 
+    fun trimUnderMemoryPressure() = tabSession.trimUnderMemoryPressure()
+
     fun refreshFiltersNow() {
         if (_uiState.value.isRefreshingFilters) return
         val app = getApplication<Application>()
@@ -332,14 +343,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(isRefreshingFilters = true) }
         showToast("refreshing filters...")
         viewModelScope.launch {
-            WorkManager.getInstance(app).getWorkInfoByIdFlow(workId).collect { info ->
-                if (info == null || !info.state.isFinished) return@collect
-                _uiState.update { it.copy(isRefreshingFilters = false) }
-                if (info.state == WorkInfo.State.SUCCEEDED) {
-                    val (lists, rules, kept) = BrowserFeatureActions.extractFilterResult(info.outputData)
-                    showToast(BrowserFeatureActions.formatFilterSuccessMessage(lists, rules, kept))
-                } else showToast(info.outputData.getString(FilterUpdateWorker.KEY_RESULT_ERROR) ?: "failed to refresh filters")
-            }
+            val info = WorkManager.getInstance(app).getWorkInfoByIdFlow(workId)
+                .first { it != null && it.state.isFinished }
+            _uiState.update { it.copy(isRefreshingFilters = false) }
+            if (info?.state == WorkInfo.State.SUCCEEDED) {
+                val (lists, rules, kept) = BrowserFeatureActions.extractFilterResult(info.outputData)
+                showToast(BrowserFeatureActions.formatFilterSuccessMessage(lists, rules, kept))
+            } else showToast(info?.outputData?.getString(FilterUpdateWorker.KEY_RESULT_ERROR) ?: "failed to refresh filters")
         }
     }
 

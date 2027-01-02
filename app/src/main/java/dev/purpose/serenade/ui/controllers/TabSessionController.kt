@@ -59,14 +59,18 @@ class TabSessionController(
         scope.launch(Dispatchers.IO) {
             val savedTabs = BrowserFeatureActions.restoreBrowserTabs(repository.getOpenTabs()) ?: return@launch
             val (restored, activeId) = savedTabs
-            val cur = _tabs.value
-            if (cur.size == 1 && cur[0].id == initialTab.id && cur[0].isNewTab) {
-                lastNormalTabId = activeId
-                _tabs.value = restored
-                _activeTabId.value = activeId
-                _isPrivateMode.value = false
-                onActiveTabChanged()
+            kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                val cur = _tabs.value
+                if (cur.size == 1 && cur[0].id == initialTab.id && cur[0].isNewTab) {
+                    lastNormalTabId = activeId
+                    _tabs.value = restored
+                    _activeTabId.value = activeId
+                    _isPrivateMode.value = false
+                    onActiveTabChanged()
+                }
             }
+            val keepIds = _tabs.value.map { it.id }.toSet()
+            thumbnailCache.pruneOrphans(keepIds)
         }
     }
 
@@ -241,6 +245,13 @@ class TabSessionController(
     fun trimPool() {
         val protected = _tabs.value.filter { it.isAudioPlaying || it.isPrivate }.map { it.id }.toSet()
         val hibernated = webViewPool.trimToLru(_activeTabId.value, protected)
+        if (hibernated.isEmpty()) return
+        _tabs.update { list -> list.map { t -> hibernated[t.id]?.let { b -> t.copy(isHibernated = true, savedState = b) } ?: t } }
+    }
+
+    fun trimUnderMemoryPressure() {
+        val protected = _tabs.value.filter { it.isAudioPlaying }.map { it.id }.toSet()
+        val hibernated = webViewPool.trimUnderMemoryPressure(_activeTabId.value, protected)
         if (hibernated.isEmpty()) return
         _tabs.update { list -> list.map { t -> hibernated[t.id]?.let { b -> t.copy(isHibernated = true, savedState = b) } ?: t } }
     }

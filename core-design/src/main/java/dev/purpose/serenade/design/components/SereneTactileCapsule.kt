@@ -303,9 +303,17 @@ private class TactileCapsuleNode(
         releaseSxJob?.cancel()
         releaseSyJob?.cancel()
         releaseGlowJob?.cancel()
-        // Reset residual visual state so recycled LazyList nodes never flash stretched/glowing.
-        if (isAttached) return
-        invalidateDraw()
+    }
+
+    override fun onReset() {
+        isPressed = false
+        pointerPosState.value = Offset.Unspecified
+        releaseTxJob?.cancel()
+        releaseTyJob?.cancel()
+        releaseSxJob?.cancel()
+        releaseSyJob?.cancel()
+        releaseGlowJob?.cancel()
+        super.onReset()
     }
 
     fun updateParams(

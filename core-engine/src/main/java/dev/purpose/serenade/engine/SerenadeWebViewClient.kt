@@ -55,7 +55,6 @@ class SerenadeWebViewClient(
     private val allowedInBrowserOnce = mutableSetOf<String>()
     private val cosmeticInstaller = CosmeticScriptInstaller()
     private val httpsUpgradeCache = HttpsUpgradeCache()
-    private val interferenceDetector = WebInterferenceDetector()
 
     private val combinedCoreJs: String by lazy {
         val shield = EngineBootstrap.loadJsAsset(context, "privacy_shield.js")
@@ -362,6 +361,7 @@ class SerenadeWebViewClient(
         view.evaluateJavascript(
             "(function(){window.__serenadeBarEdge='$edge';return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
         ) { raw ->
+            if (currentPageUrl != pageUrl) return@evaluateJavascript
             val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
             if (cleaned.startsWith("#") && cleaned.length == 7) {
                 lastSampledEdgeUrl = pageUrl
@@ -447,10 +447,14 @@ class SerenadeWebViewClient(
         )
     }
 
-    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+    fun onDestroy(view: WebView) {
         pendingSampleRunnable?.let { view.removeCallbacks(it) }
         pendingSampleRunnable = null
         cosmeticInstaller.clear()
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        onDestroy(view)
         val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail.didCrash() else true
         Log.e(TAG, "Render process gone for tab=$tabId crashed=$crashed")
         onRenderCrash(tabId)

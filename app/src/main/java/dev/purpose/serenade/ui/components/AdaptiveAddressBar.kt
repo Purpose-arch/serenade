@@ -350,7 +350,7 @@ fun AdaptiveAddressBar(
                             lastEventMs = 0L
                             currentOnDragRelease(committed)
                             if (releaseX != 0f || dragOffsetX.value != 0f) {
-                                scope.launch {
+                                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                     dragOffsetX.snapTo(releaseX)
                                     if (motionMode == SereneMotionMode.OFF) {
                                         dragOffsetX.snapTo(0f)
@@ -364,7 +364,7 @@ fun AdaptiveAddressBar(
                                 }
                             }
                             if (releaseY != 0f || dragOffsetY.value != 0f) {
-                                scope.launch {
+                                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                     dragOffsetY.snapTo(releaseY)
                                     if (motionMode == SereneMotionMode.OFF) dragOffsetY.snapTo(0f) else dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
                                 }

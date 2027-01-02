@@ -57,7 +57,12 @@ fun InAppUpdateDialogHost(
     val motionMode = rememberMotionMode()
     var retainedState by remember { mutableStateOf(updateState) }
     LaunchedEffect(updateState) {
-        if (updateState != null) retainedState = updateState
+        if (updateState != null) {
+            retainedState = updateState
+        } else if (retainedState != null) {
+            kotlinx.coroutines.delay(260L)
+            retainedState = null
+        }
     }
 
     val cardEnter = when (motionMode) {

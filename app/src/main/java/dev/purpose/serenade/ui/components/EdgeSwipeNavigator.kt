@@ -49,7 +49,7 @@ fun EdgeSwipeNavigator(
     onGoBack: () -> Unit,
     onGoForward: () -> Unit,
     modifier: Modifier = Modifier,
-    content: @Composable (pageTranslationX: Float) -> Unit,
+    content: @Composable (pageTranslationX: () -> Float) -> Unit,
 ) {
     val palette = LocalSerenePalette.current
     val view = LocalView.current
@@ -85,12 +85,16 @@ fun EdgeSwipeNavigator(
 
                     var locked = false
                     var crossed = false
+                    var releasedNormally = false
                     var dx = 0f
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
+                            if (!change.pressed) {
+                                releasedNormally = true
+                                break
+                            }
                             dx = change.position.x - down.position.x
                             val dy = change.position.y - down.position.y
                             if (!locked) {
@@ -116,7 +120,7 @@ fun EdgeSwipeNavigator(
                             }
                         }
                     } finally {
-                        if (crossed) {
+                        if (releasedNormally && crossed) {
                             if (edge == -1) onGoBack() else onGoForward()
                         }
                         scope.launch {
@@ -127,7 +131,7 @@ fun EdgeSwipeNavigator(
                 }
             },
     ) {
-        content(if (motionMode == SereneMotionMode.FULL) dragX.value * 0.18f else 0f)
+        content { if (motionMode == SereneMotionMode.FULL) dragX.value * 0.18f else 0f }
 
         val progress = (abs(dragX.value) / triggerPx).coerceIn(0f, 1f)
         if (activeEdge != 0 && progress > 0.04f && motionMode != SereneMotionMode.OFF) {

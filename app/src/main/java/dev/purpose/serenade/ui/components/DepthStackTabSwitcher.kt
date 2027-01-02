@@ -146,20 +146,18 @@ fun DepthStackTabSwitcher(
     }
 
     LaunchedEffect(Unit) {
-        while (true) {
-            androidx.compose.runtime.snapshotFlow { scrollSpring.isRunning }.collect { running ->
-                if (!running) return@collect
-                var lastNanos = withFrameNanos { it }
-                while (scrollSpring.isRunning) {
-                    val now = withFrameNanos { it }
-                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    lastNanos = now
-                    scrollSpring.step(dt)
-                    val rounded = scrollSpring.value.roundToInt().coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
-                    if (rounded != lastHapticIdx) {
-                        lastHapticIdx = rounded
-                        view.performSereneSegmentTick()
-                    }
+        androidx.compose.runtime.snapshotFlow { scrollSpring.isRunning }.collect { running ->
+            if (!running) return@collect
+            var lastNanos = withFrameNanos { it }
+            while (scrollSpring.isRunning) {
+                val now = withFrameNanos { it }
+                val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                lastNanos = now
+                scrollSpring.step(dt)
+                val rounded = scrollSpring.value.roundToInt().coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+                if (rounded != lastHapticIdx) {
+                    lastHapticIdx = rounded
+                    view.performSereneSegmentTick()
                 }
             }
         }
@@ -259,8 +257,10 @@ fun DepthStackTabSwitcher(
                                     )
                                     onCloseTab(dragId)
                                     kotlinx.coroutines.delay(16L)
-                                    draggingCardId = null
-                                    dragOffsetAnim.snapTo(0f)
+                                    if (draggingCardId == dragId) {
+                                        draggingCardId = null
+                                        dragOffsetAnim.snapTo(0f)
+                                    }
                                 }
                             } else {
                                 scope.launch {
@@ -268,7 +268,7 @@ fun DepthStackTabSwitcher(
                                         targetValue = 0f,
                                         animationSpec = SereneMotion.CardSwipeBack,
                                     )
-                                    draggingCardId = null
+                                    if (draggingCardId == dragId) draggingCardId = null
                                 }
                             }
                         } else {

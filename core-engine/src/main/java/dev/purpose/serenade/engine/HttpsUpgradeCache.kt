@@ -13,13 +13,13 @@ class HttpsUpgradeCache(
     private val httpOnlyHosts = ConcurrentHashMap<String, Long>()
 
     fun markHttpOnly(host: String, nowMs: Long = System.currentTimeMillis()) {
-        val normalized = host.lowercase().trim()
+        val normalized = host.lowercase(java.util.Locale.ROOT).trim()
         if (normalized.isEmpty()) return
         httpOnlyHosts[normalized] = nowMs + ttlMs
     }
 
     fun isHttpOnly(host: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        val normalized = host.lowercase().trim()
+        val normalized = host.lowercase(java.util.Locale.ROOT).trim()
         if (normalized.isEmpty()) return false
         val expiresAt = httpOnlyHosts[normalized] ?: return false
         if (nowMs >= expiresAt) {
@@ -30,7 +30,7 @@ class HttpsUpgradeCache(
     }
 
     fun clearHost(host: String) {
-        httpOnlyHosts.remove(host.lowercase().trim())
+        httpOnlyHosts.remove(host.lowercase(java.util.Locale.ROOT).trim())
     }
 
     fun clear() {

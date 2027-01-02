@@ -115,7 +115,7 @@ fun DownloadProgressPillHost(
     val hasTotal = primary != null && primary.totalBytes > 0L
     val rawProgress = when {
         isDone -> 1f
-        hasTotal -> (primary!!.downloadedBytes.toFloat() / primary.totalBytes.toFloat()).coerceIn(0f, 1f)
+        primary != null && primary.totalBytes > 0L -> (primary.downloadedBytes.toFloat() / primary.totalBytes.toFloat()).coerceIn(0f, 1f)
         else -> 0f
     }
     val smoothProgress by animateFloatAsState(
@@ -428,8 +428,8 @@ private fun IndeterminateDownloadRing(
 }
 
 internal fun formatShortBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024L * 1024L -> String.format("%.2f gb", bytes / (1024f * 1024f * 1024f))
-    bytes >= 1024L * 1024L -> String.format("%.1f mb", bytes / (1024f * 1024f))
+    bytes >= 1024L * 1024L * 1024L -> String.format(java.util.Locale.ROOT, "%.2f gb", bytes / (1024f * 1024f * 1024f))
+    bytes >= 1024L * 1024L -> String.format(java.util.Locale.ROOT, "%.1f mb", bytes / (1024f * 1024f))
     bytes >= 1024L -> "${bytes / 1024L} kb"
     else -> "$bytes b"
 }
