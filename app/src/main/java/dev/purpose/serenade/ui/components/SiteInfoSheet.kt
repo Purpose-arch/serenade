@@ -1,6 +1,10 @@
 package dev.purpose.serenade.ui.components
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -44,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.purpose.serenade.R
 import dev.purpose.serenade.adblock.BlockedEvent
+import dev.purpose.serenade.design.components.SereneDigitCounter
 import dev.purpose.serenade.design.components.SereneGlassSwitch
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
@@ -271,13 +276,44 @@ fun SiteInfoSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = statusSubtitle,
-                        color = if (!isHttps && !isRelaxed) palette.warning else palette.textSecondary,
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    val subtitleColor by animateColorAsState(
+                        targetValue = if (!isHttps && !isRelaxed) palette.warning else palette.textSecondary,
+                        animationSpec = SereneMotion.modeAwareFade(motionMode, 160),
+                        label = "siteInfoSubtitleColor",
                     )
+                    AnimatedContent(
+                        targetState = Triple(isRelaxed, blockedCount > 0, isHttps),
+                        transitionSpec = {
+                            fadeIn(SereneMotion.modeAwareFade(motionMode, 160)) togetherWith
+                                fadeOut(SereneMotion.modeAwareFade(motionMode, 120))
+                        },
+                        label = "siteInfoSubtitleTransition",
+                    ) { (relaxed, hasBlocked, _) ->
+                        if (!relaxed && hasBlocked) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SereneDigitCounter(
+                                    count = blockedCount,
+                                    color = subtitleColor,
+                                    style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 11.5.sp),
+                                )
+                                Text(
+                                    text = " trackers hidden",
+                                    color = subtitleColor,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = statusSubtitle,
+                                color = subtitleColor,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
 
                 SereneGlassSwitch(

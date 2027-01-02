@@ -55,13 +55,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -109,7 +106,6 @@ fun AdaptiveAddressBar(
     onSwipeTab: (delta: Int, fast: Boolean) -> Unit,
     onSwipeToTabs: () -> Unit,
     onMenuClick: () -> Unit,
-    onMenuAnchorPositioned: (Rect) -> Unit,
     modifier: Modifier = Modifier,
     onDragPreview: (dxFraction: Float, dyFraction: Float) -> Unit = { _, _ -> },
     onDragRelease: (committed: Boolean) -> Unit = {},
@@ -531,9 +527,6 @@ fun AdaptiveAddressBar(
             Box(
                 modifier = Modifier
                     .size(SereneTokens.MenuCircleSize)
-                    .onGloballyPositioned { coords ->
-                        onMenuAnchorPositioned(coords.boundsInRoot())
-                    }
                     .sereneTactileCapsule(
                         shape = SereneShapes.Capsule,
                         pressScale = 1.12f,

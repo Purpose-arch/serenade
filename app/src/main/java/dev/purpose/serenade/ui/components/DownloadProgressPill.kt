@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.data.db.DownloadEntity
+import dev.purpose.serenade.design.components.SereneDigitCounter
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.theme.LocalSerenePalette
 import dev.purpose.serenade.design.theme.SereneDockPhysics
@@ -315,22 +316,49 @@ fun DownloadProgressPillHost(
                                         )
                                     }
                                 }
-                                "failed" -> Canvas(modifier = Modifier.size(22.dp)) {
-                                    val strokeW = 2.4.dp.toPx()
-                                    drawLine(
-                                        color = ringColor,
-                                        start = Offset(size.width * 0.28f, size.height * 0.28f),
-                                        end = Offset(size.width * 0.72f, size.height * 0.72f),
-                                        strokeWidth = strokeW,
-                                        cap = StrokeCap.Round,
-                                    )
-                                    drawLine(
-                                        color = ringColor,
-                                        start = Offset(size.width * 0.72f, size.height * 0.28f),
-                                        end = Offset(size.width * 0.28f, size.height * 0.72f),
-                                        strokeWidth = strokeW,
-                                        cap = StrokeCap.Round,
-                                    )
+                                "failed" -> {
+                                    val crossDraw = remember { Animatable(if (motionMode == SereneMotionMode.FULL) 0f else 1f) }
+                                    LaunchedEffect(Unit) {
+                                        if (motionMode == SereneMotionMode.FULL) {
+                                            crossDraw.animateTo(1f, SereneMotion.MorphSpring)
+                                        }
+                                    }
+                                    val stroke1 = remember { Path() }
+                                    val stroke2 = remember { Path() }
+                                    val seg = remember { Path() }
+                                    val measure = remember { androidx.compose.ui.graphics.PathMeasure() }
+                                    Canvas(modifier = Modifier.size(22.dp)) {
+                                        val strokeW = 2.4.dp.toPx()
+                                        val t = crossDraw.value.coerceIn(0f, 1f)
+                                        val t1 = (t * 2f).coerceIn(0f, 1f)
+                                        val t2 = ((t - 0.5f) * 2f).coerceIn(0f, 1f)
+                                        if (t1 > 0f) {
+                                            stroke1.reset()
+                                            stroke1.moveTo(size.width * 0.28f, size.height * 0.28f)
+                                            stroke1.lineTo(size.width * 0.72f, size.height * 0.72f)
+                                            measure.setPath(stroke1, false)
+                                            seg.reset()
+                                            measure.getSegment(0f, measure.length * t1, seg, true)
+                                            drawPath(
+                                                path = seg,
+                                                color = ringColor,
+                                                style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                                            )
+                                        }
+                                        if (t2 > 0f) {
+                                            stroke2.reset()
+                                            stroke2.moveTo(size.width * 0.72f, size.height * 0.28f)
+                                            stroke2.lineTo(size.width * 0.28f, size.height * 0.72f)
+                                            measure.setPath(stroke2, false)
+                                            seg.reset()
+                                            measure.getSegment(0f, measure.length * t2, seg, true)
+                                            drawPath(
+                                                path = seg,
+                                                color = ringColor,
+                                                style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                                            )
+                                        }
+                                    }
                                 }
                                 "progress" -> Canvas(modifier = Modifier.size(26.dp)) {
                                     val strokeW = 2.6.dp.toPx()
@@ -398,11 +426,20 @@ fun DownloadProgressPillHost(
                                 )
                             }
                         }
-                        Text(
-                            text = percentText,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = ringColor,
-                        )
+                        if (!isDone && !isFailed && hasTotal) {
+                            SereneDigitCounter(
+                                count = (smoothProgress * 100f).roundToInt().coerceIn(0, 100),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = ringColor,
+                                formatter = { "$it%" },
+                            )
+                        } else {
+                            Text(
+                                text = percentText,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = ringColor,
+                            )
+                        }
                     }
                 }
             }

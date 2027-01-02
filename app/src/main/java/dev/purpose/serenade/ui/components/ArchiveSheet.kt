@@ -1,6 +1,5 @@
 package dev.purpose.serenade.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -82,7 +81,6 @@ fun ArchiveSheet(
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
     }
     val restoreThresholdPx = with(density) { 84.dp.toPx() }
-    BackHandler(enabled = true) { onClose() }
 
     Column(
         modifier = Modifier

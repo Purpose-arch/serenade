@@ -14,7 +14,7 @@ import dev.purpose.serenade.design.theme.SereneMotionMode
  * sheets, menus, tab switcher, and WebView history navigation (TODO.md §7).
  */
 @Stable
-class PredictiveBackCoordinator {
+class PredictiveBackState {
     /** Normalized gesture progress in `0f..1f`. */
     var progress: Float by mutableFloatStateOf(0f)
         private set

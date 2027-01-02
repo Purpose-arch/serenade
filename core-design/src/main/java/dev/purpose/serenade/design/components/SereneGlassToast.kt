@@ -1,6 +1,7 @@
 package dev.purpose.serenade.design.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.clickable
@@ -73,11 +74,38 @@ fun SereneGlassToastHost(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SereneGlassToastStackHost(
-        toasts = remember(toast) { if (toast != null) listOf(toast) else emptyList() },
-        onDismiss = { onDismiss() },
-        modifier = modifier,
-    )
+    val motionMode = rememberMotionMode()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        androidx.compose.animation.AnimatedContent(
+            targetState = toast,
+            transitionSpec = {
+                androidx.compose.animation.fadeIn(SereneMotion.modeAwareFade(motionMode, 160)) togetherWith
+                    androidx.compose.animation.fadeOut(SereneMotion.modeAwareFade(motionMode, 120))
+            },
+            contentKey = { it?.id },
+            label = "singleToastTransition",
+        ) { current ->
+            if (current != null) {
+                SereneToastPill(
+                    toast = current,
+                    isFront = true,
+                    motionMode = motionMode,
+                    stackScale = 1f,
+                    stackOffsetY = 0f,
+                    stackAlpha = 1f,
+                    canExpandStack = false,
+                    onExpandStack = {},
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+    }
 }
 
 @Composable

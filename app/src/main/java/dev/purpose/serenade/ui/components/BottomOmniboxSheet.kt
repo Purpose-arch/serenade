@@ -2,7 +2,6 @@ package dev.purpose.serenade.ui.components
 
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -307,7 +306,19 @@ fun BottomOmniboxSheet(
                 ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (suggestionsEnabled && suggestions.isNotEmpty()) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = suggestionsEnabled && suggestions.isNotEmpty(),
+                enter = androidx.compose.animation.fadeIn(SereneMotion.modeAwareFade(motionMode, 160)) +
+                    androidx.compose.animation.expandVertically(
+                        expandFrom = Alignment.Bottom,
+                        animationSpec = if (motionMode == SereneMotionMode.FULL) SereneMotion.SpatialSizeSpring else SereneMotion.modeAwareFade(motionMode),
+                    ),
+                exit = androidx.compose.animation.fadeOut(SereneMotion.modeAwareFade(motionMode, 120)) +
+                    androidx.compose.animation.shrinkVertically(
+                        shrinkTowards = Alignment.Bottom,
+                        animationSpec = if (motionMode == SereneMotionMode.FULL) SereneMotion.SpatialSizeSpring else SereneMotion.modeAwareFade(motionMode),
+                    ),
+            ) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -432,7 +443,11 @@ fun BottomOmniboxSheet(
                 )
                 Spacer(Modifier.width(12.dp))
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (field.text.isEmpty()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = field.text.isEmpty(),
+                        enter = androidx.compose.animation.fadeIn(SereneMotion.modeAwareFade(motionMode, 120)),
+                        exit = androidx.compose.animation.fadeOut(SereneMotion.modeAwareFade(motionMode, 90)),
+                    ) {
                         Text(
                             text = stringResource(R.string.search_or_url),
                             style = MaterialTheme.typography.bodyMedium,

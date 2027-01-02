@@ -1,6 +1,5 @@
 package dev.purpose.serenade.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -57,6 +56,8 @@ import dev.purpose.serenade.design.components.SereneInsetRow
 import dev.purpose.serenade.design.components.SereneLiquidSegmentedControl
 import dev.purpose.serenade.design.components.SereneSectionFooter
 import dev.purpose.serenade.design.components.SereneSectionHeader
+import dev.purpose.serenade.design.components.rememberErrorShakeOffsetPx
+import dev.purpose.serenade.design.components.sereneErrorShake
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
@@ -98,6 +99,8 @@ fun SettingsScreen(
         }
     }
     var customFilterUrl by remember { mutableStateOf("") }
+    var filterErrorShakeKey by remember { mutableStateOf(0) }
+    val filterErrorShakePx = rememberErrorShakeOffsetPx(filterErrorShakeKey)
 
     val groupedBg = if (palette.isDark) palette.background else Color(0xFFF2F2F7)
     val navDividerColor by animateColorAsState(
@@ -115,7 +118,6 @@ fun SettingsScreen(
         label = "settingsNavBg",
     )
 
-    BackHandler(enabled = true) { onClose() }
 
     Column(
         modifier = Modifier
@@ -188,8 +190,8 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             // 1. Appearance (strictly 2 themes + address bar position)
-            item {
-                Column {
+            item(key = "appearance") {
+                Column(modifier = Modifier.animateItem()) {
                     SereneSectionHeader("appearance")
                     SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         Column(
@@ -242,8 +244,8 @@ fun SettingsScreen(
             }
 
             // 2. Privacy (minimal, essential only)
-            item {
-                Column {
+            item(key = "privacy") {
+                Column(modifier = Modifier.animateItem()) {
                     SereneSectionHeader("privacy")
                     SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(
@@ -282,8 +284,8 @@ fun SettingsScreen(
             }
 
             // 3. Adblock & Filter Lists
-            item {
-                Column {
+            item(key = "filters") {
+                Column(modifier = Modifier.animateItem()) {
                     SereneSectionHeader("filters")
                     SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(
@@ -347,6 +349,7 @@ fun SettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .sereneErrorShake(filterErrorShakePx)
                                     .height(36.dp)
                                     .clip(RoundedCornerShape(9.dp))
                                     .background(palette.surfaceSubtle.copy(alpha = 0.7f))
@@ -371,14 +374,14 @@ fun SettingsScreen(
                             }
                             SereneGlassPrimaryButton(
                                 text = "add",
-                                enabled = customFilterUrl.trim().let {
-                                    it.startsWith("https://") || it.startsWith("http://")
-                                },
+                                enabled = customFilterUrl.isNotBlank(),
                                 onClick = {
                                     val normalized = customFilterUrl.trim()
                                     if (normalized.startsWith("https://") || normalized.startsWith("http://")) {
                                         onAddCustomFilterList(normalized)
                                         customFilterUrl = ""
+                                    } else {
+                                        filterErrorShakeKey++
                                     }
                                 },
                             )
@@ -420,8 +423,8 @@ fun SettingsScreen(
 
             // 4. Userscripts (only if present)
             if (userscripts.isNotEmpty()) {
-                item {
-                    Column {
+                item(key = "userscripts") {
+                    Column(modifier = Modifier.animateItem()) {
                         SereneSectionHeader("userscripts")
                         SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                             userscripts.forEachIndexed { idx, script ->
@@ -469,8 +472,8 @@ fun SettingsScreen(
             }
 
             // 5. About
-            item {
-                Column {
+            item(key = "about") {
+                Column(modifier = Modifier.animateItem()) {
                     SereneSectionHeader("about")
                     SereneInsetGroupCard(modifier = Modifier.animateContentSize(SereneMotion.SpatialSizeSpring)) {
                         SereneInsetRow(

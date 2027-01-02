@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val predictiveBack = dev.purpose.serenade.ui.controllers.PredictiveBackCoordinator()
+    private val predictiveBack = dev.purpose.serenade.ui.controllers.PredictiveBackState()
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) {

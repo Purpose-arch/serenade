@@ -1,6 +1,5 @@
 package dev.purpose.serenade.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.ui.platform.LocalView
@@ -62,8 +61,6 @@ fun FlagsDebugScreen(
     val currentSpeedIndex = speedScales.indexOfFirst {
         kotlin.math.abs(it - SereneMotionState.debugSpeedScale) < 0.01f
     }.coerceAtLeast(0)
-
-    BackHandler(enabled = true) { onClose() }
 
     Column(
         modifier = Modifier

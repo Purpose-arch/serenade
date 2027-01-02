@@ -1,6 +1,5 @@
 package dev.purpose.serenade.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,7 +68,6 @@ private fun IosSheetScaffold(
     val palette = LocalSerenePalette.current
     val view = LocalView.current
     val groupedBg = if (palette.isDark) palette.background else Color(0xFFF2F2F7)
-    BackHandler(enabled = true) { onClose() }
 
     Column(
         modifier = Modifier

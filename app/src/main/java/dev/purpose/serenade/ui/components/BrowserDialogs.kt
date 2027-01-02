@@ -1,6 +1,5 @@
 package dev.purpose.serenade.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -61,6 +60,7 @@ import dev.purpose.serenade.engine.PendingJsDialog
 import dev.purpose.serenade.engine.PendingPermissionPrompt
 import dev.purpose.serenade.engine.PendingSslError
 import dev.purpose.serenade.ui.PendingExternalAppPrompt
+import kotlinx.coroutines.launch
 
 private val IosAlertShape = RoundedCornerShape(24.dp)
 
@@ -141,7 +141,21 @@ fun MonochromeDialogFrame(
     val palette = LocalSerenePalette.current
     val dividerColor = if (palette.isDark) Color(0xFF38383A) else Color(0xFFC6C6C8).copy(alpha = 0.8f)
     val surfaceColor = palette.surfaceElevated.copy(alpha = if (palette.isDark) 0.96f else 0.97f)
-    BackHandler(enabled = true) { onDismiss() }
+    val motionMode = rememberMotionMode()
+    val backScale = remember { androidx.compose.animation.core.Animatable(1f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.activity.compose.PredictiveBackHandler(enabled = true) { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                val p = if (motionMode == SereneMotionMode.OFF) 0f else event.progress.coerceIn(0f, 1f)
+                backScale.snapTo(1f - 0.08f * p)
+            }
+            backScale.snapTo(1f)
+            onDismiss()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            scope.launch { backScale.animateTo(1f, SereneMotion.SettleSpring) }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -157,6 +171,11 @@ fun MonochromeDialogFrame(
     ) {
         Column(
             modifier = cardModifier
+                .graphicsLayer {
+                    val s = backScale.value
+                    scaleX = s
+                    scaleY = s
+                }
                 .widthIn(min = 264.dp, max = 296.dp)
                 .clip(IosAlertShape)
                 .background(surfaceColor, IosAlertShape)

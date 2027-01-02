@@ -1,6 +1,5 @@
 package dev.purpose.serenade.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -60,6 +59,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.purpose.serenade.R
+import dev.purpose.serenade.design.components.SereneDigitCounter
 import dev.purpose.serenade.design.components.SereneIosNavBar
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
@@ -119,7 +119,6 @@ fun PageTextExtractorSheet(
         }
     }
 
-    BackHandler(enabled = true) { onClose() }
 
     Box(
         modifier = Modifier
@@ -210,7 +209,13 @@ fun PageTextExtractorSheet(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        if (searchQuery.isNotEmpty()) {
+                        AnimatedVisibility(
+                            visible = searchQuery.isNotEmpty(),
+                            enter = fadeIn(SereneMotion.modeAwareFade(motionMode, 120)) +
+                                androidx.compose.animation.scaleIn(initialScale = 0.75f, animationSpec = SereneMotion.TouchSpring),
+                            exit = fadeOut(SereneMotion.modeAwareFade(motionMode, 100)) +
+                                androidx.compose.animation.scaleOut(targetScale = 0.75f, animationSpec = SereneMotion.SettleSpring),
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(28.dp)
@@ -238,11 +243,18 @@ fun PageTextExtractorSheet(
                             }
                         }
                     }
-                    Text(
-                        text = "${selectedIds.size}/${blocks.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.textSecondary,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SereneDigitCounter(
+                            count = selectedIds.size,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textSecondary,
+                        )
+                        Text(
+                            text = "/${blocks.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textSecondary,
+                        )
+                    }
                 }
             }
 
@@ -385,7 +397,13 @@ fun PageTextExtractorSheet(
                                         ),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (isSelected) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = isSelected,
+                                        enter = fadeIn(SereneMotion.modeAwareFade(motionMode, 120)) +
+                                            androidx.compose.animation.scaleIn(initialScale = 0.6f, animationSpec = SereneMotion.TouchSpring),
+                                        exit = fadeOut(SereneMotion.modeAwareFade(motionMode, 100)) +
+                                            androidx.compose.animation.scaleOut(targetScale = 0.6f, animationSpec = SereneMotion.SettleSpring),
+                                    ) {
                                         Icon(
                                             imageVector = SerenadeIcons.Check,
                                             contentDescription = null,

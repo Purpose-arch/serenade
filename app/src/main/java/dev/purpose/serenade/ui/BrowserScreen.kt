@@ -40,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -93,8 +92,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun BrowserScreen(
     viewModel: BrowserViewModel,
-    predictiveBack: dev.purpose.serenade.ui.controllers.PredictiveBackCoordinator = remember {
-        dev.purpose.serenade.ui.controllers.PredictiveBackCoordinator()
+    predictiveBack: dev.purpose.serenade.ui.controllers.PredictiveBackState = remember {
+        dev.purpose.serenade.ui.controllers.PredictiveBackState()
     },
     onShowCustomView: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onHideCustomView: () -> Unit,
@@ -120,7 +119,6 @@ fun BrowserScreen(
     val screenWidthPx = with(density) {
         LocalConfiguration.current.screenWidthDp.dp.toPx().coerceAtLeast(1f)
     }
-    var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     val tabSlideOffsetX = remember { Animatable(0f) }
     val heroZoomProgress = remember { Animatable(1f) }
     val sheetParallaxProgress = remember { Animatable(0f) }
@@ -410,7 +408,6 @@ fun BrowserScreen(
                         viewModel.setOverlay(ActiveOverlay.TABS)
                     },
                     onMenuClick = { viewModel.setOverlay(ActiveOverlay.PRISM_MENU) },
-                    onMenuAnchorPositioned = { rect -> menuAnchor = rect },
                     onDragPreview = onBarDragPreview,
                     onDragRelease = onBarDragRelease,
                     onLockClick = { viewModel.setOverlay(ActiveOverlay.SITE_INFO) },
@@ -516,9 +513,15 @@ fun BrowserScreen(
                                 onRemoveFavorite = { url -> viewModel.removeBookmark(url, showFeedback = true) },
                             )
                         } else if (activeTab.isCrashed) {
-                            CrashRecoveryOverlay(
-                                onReload = { viewModel.navigateActive(activeTab.url) },
-                            )
+                            AnimatedVisibility(
+                                visible = true,
+                                enter = fadeIn(SereneMotion.modeAwareFade(motionMode, 200)),
+                                exit = fadeOut(SereneMotion.modeAwareFade(motionMode, 140)),
+                            ) {
+                                CrashRecoveryOverlay(
+                                    onReload = { viewModel.navigateActive(activeTab.url) },
+                                )
+                            }
                         } else {
                             // Backing thumbnail prevents a 1-3 frame blank flash while a pooled WebView
                             // resumes and paints its first surface frame during the slide animation.
@@ -632,7 +635,6 @@ fun BrowserScreen(
         // Animated iOS 15 context menu (`⋯`)
         PrismMorphMenu(
             visible = state.overlay == ActiveOverlay.PRISM_MENU,
-            anchorRect = menuAnchor,
             canGoBack = activeTab.canGoBack,
             canGoForward = activeTab.canGoForward,
             isBookmarked = state.isCurrentBookmarked,
