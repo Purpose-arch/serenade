@@ -56,8 +56,9 @@ class CosmeticScriptInstaller(
                 append("for(var j=0;j<ch.length;j++){try{sh.insertRule(ch[j]+'{display:none!important;}',sh.cssRules.length);}catch(__){}}}}")
                 append("return true;}ensure();")
                 append("if(typeof MutationObserver==='function'){")
-                append("var t=0;new MutationObserver(function(){if(t)return;t=setTimeout(function(){t=0;if(!document.getElementById(__k))ensure();},100);})")
-                append(".observe(document.documentElement||document,{childList:true,subtree:true});}")
+                append("var obsRoot=document.head||document.documentElement;")
+                append("if(obsRoot){var t=0;new MutationObserver(function(){if(t)return;t=setTimeout(function(){t=0;if(!document.getElementById(__k))ensure();},120);})")
+                append(".observe(obsRoot,{childList:true,subtree:false});}}")
                 append("}catch(_){}})($qKey);\n")
             }
             if (resources.injectedScript.isNotBlank()) {

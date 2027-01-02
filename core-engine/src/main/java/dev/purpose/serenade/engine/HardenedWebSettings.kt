@@ -73,7 +73,7 @@ object HardenedWebSettings {
         settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            settings.offscreenPreRaster = true
+            settings.offscreenPreRaster = false
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

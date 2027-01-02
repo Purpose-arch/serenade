@@ -72,7 +72,7 @@ fun SheetNavigationHost(
                     slideOutHorizontally(
                         animationSpec = SereneMotion.IosSheetExitSpring,
                         targetOffsetX = { -(it * 0.28f).toInt() },
-                    ) + fadeOut(animationSpec = tween(220, easing = SereneMotion.EaseOutCubic), targetAlpha = 0.78f)
+                    ) + fadeOut(animationSpec = SereneMotion.SettleSpring, targetAlpha = 0.78f)
                     )).apply {
                     targetContentZIndex = 1f
                 }
@@ -80,7 +80,7 @@ fun SheetNavigationHost(
                 ((slideInHorizontally(
                     animationSpec = SereneMotion.IosSheetEnterSpring,
                     initialOffsetX = { -(it * 0.28f).toInt() },
-                ) + fadeIn(animationSpec = tween(220, easing = SereneMotion.EaseOutCubic), initialAlpha = 0.78f)) togetherWith
+                ) + fadeIn(animationSpec = SereneMotion.SpatialSpring, initialAlpha = 0.78f)) togetherWith
                     slideOutHorizontally(
                         animationSpec = SereneMotion.IosSheetExitSpring,
                         targetOffsetX = { it },
@@ -113,6 +113,11 @@ fun SheetNavigationHost(
                         onDragStart = { start ->
                             startedAtEdge = start.x <= edgeWidthPx
                             velocityTracker.resetTracking()
+                            if (startedAtEdge) {
+                                scopeSwipe.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    dragX.stop()
+                                }
+                            }
                         },
                         onDragCancel = {
                             if (!startedAtEdge) return@detectHorizontalDragGestures

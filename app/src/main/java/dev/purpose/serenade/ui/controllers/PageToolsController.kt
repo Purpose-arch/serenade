@@ -82,18 +82,38 @@ class PageToolsController(
     }
 
     fun startElementZapper(webView: WebView) {
-        webView.evaluateJavascript(
-            "if(window.__serenadeStartElementZapper){window.__serenadeStartElementZapper();}",
-            null,
-        )
+        val script = dev.purpose.serenade.engine.EngineBootstrap.loadJsAsset(app, "element_picker.js")
+        webView.post {
+            if (script.isNotBlank()) {
+                webView.evaluateJavascript(
+                    "if(typeof window.__serenadeStartElementZapper!=='function'){$script};if(typeof window.__serenadeStartElementZapper==='function'){window.__serenadeStartElementZapper();}",
+                    null,
+                )
+            } else {
+                webView.evaluateJavascript(
+                    "if(typeof window.__serenadeStartElementZapper==='function'){window.__serenadeStartElementZapper();}",
+                    null,
+                )
+            }
+        }
     }
 
     fun startElementUnpicker(webView: WebView, host: String, selectors: List<String>) {
+        val script = dev.purpose.serenade.engine.EngineBootstrap.loadJsAsset(app, "unpicker.js")
         val arr = org.json.JSONArray(selectors).toString()
         val qHost = org.json.JSONObject.quote(host)
-        webView.evaluateJavascript(
-            "if(window.__serenadeStartElementUnpicker){window.__serenadeStartElementUnpicker($qHost,$arr);}",
-            null,
-        )
+        webView.post {
+            if (script.isNotBlank()) {
+                webView.evaluateJavascript(
+                    "if(typeof window.__serenadeStartElementUnpicker!=='function'){$script};if(typeof window.__serenadeStartElementUnpicker==='function'){window.__serenadeStartElementUnpicker($qHost,$arr);}",
+                    null,
+                )
+            } else {
+                webView.evaluateJavascript(
+                    "if(typeof window.__serenadeStartElementUnpicker==='function'){window.__serenadeStartElementUnpicker($qHost,$arr);}",
+                    null,
+                )
+            }
+        }
     }
 }

@@ -117,7 +117,6 @@ fun BrowserScreen(
         LocalConfiguration.current.screenWidthDp.dp.toPx().coerceAtLeast(1f)
     }
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
-    var isBarDissolved by remember { mutableStateOf(false) }
     val tabSlideOffsetX = remember { Animatable(0f) }
     val heroZoomProgress = remember { Animatable(1f) }
     val sheetParallaxProgress = remember { Animatable(0f) }
@@ -326,21 +325,6 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(isBarDissolved, activeTab.id, activeTab.isNewTab, settings.addressBarPosition) {
-        if (activeTab.isNewTab) return@LaunchedEffect
-        val wv = viewModel.webViewPool.getExisting(activeTab.id) ?: return@LaunchedEffect
-        val isBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
-        val edge = if (isBottom) "bottom" else "top"
-        val barH = if (isBottom) 0 else 56
-        wv.evaluateJavascript(
-            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance($barH,$isBarDissolved);return typeof window.__serenadeSampleEdgeColor==='function'?window.__serenadeSampleEdgeColor('$edge'):'';})()",
-        ) { raw ->
-            val cleaned = raw?.trim()?.trim('"')?.lowercase().orEmpty()
-            if (cleaned.startsWith("#") && cleaned.length == 7) {
-                viewModel.onDominantColor(activeTab.id, cleaned)
-            }
-        }
-    }
 
     // Apply theme-linked site darkening only when theme or active tab changes (avoids recomposition churn).
     LaunchedEffect(darkeningActive, activeTab.id, activeTab.isNewTab) {
@@ -385,11 +369,6 @@ fun BrowserScreen(
                 },
         ) {
             val isBarBottom = settings.addressBarPosition == AddressBarPosition.BOTTOM
-            LaunchedEffect(activeTab.id, activeTab.isNewTab, state.overlay, settings.addressBarPosition) {
-                if (activeTab.isNewTab || state.overlay != ActiveOverlay.NONE || settings.addressBarPosition != AddressBarPosition.TOP) {
-                    isBarDissolved = false
-                }
-            }
             val addressBarContent: @Composable () -> Unit = {
                 AdaptiveAddressBar(
                     domain = activeTab.displayDomain,
@@ -400,7 +379,6 @@ fun BrowserScreen(
                     position = settings.addressBarPosition,
                     isNewTab = activeTab.isNewTab,
                     isPrivate = activeTab.isPrivate,
-                    isDissolved = isBarDissolved && settings.addressBarPosition == AddressBarPosition.TOP,
                     onBarClick = { viewModel.setOverlay(ActiveOverlay.OMNIBOX) },
                     onBarLongClick = {
                         if (!activeTab.isNewTab) {
@@ -423,11 +401,8 @@ fun BrowserScreen(
                 )
             }
 
-            // Keep WebView height constant below the status bar so bar↔pill transitions never
-            // resize the WebView by ±56dp (prevents 100vh / fixed-bottom layout thrashing and
-            // flickering). AdaptiveAddressBar floats above the page and fades its background
-            // completely to transparent when collapsed into a pill, revealing the website cleanly.
-            val topBarInset = 0.dp
+            // Honest WebView bounds: never overlap the address bar (eliminates CSS hacks,
+            // clipped headers, blank screens, and stray selection handles over the toolbar).
             val webViewContent: @Composable (Modifier) -> Unit = { layerMod ->
                 Box(
                     modifier = layerMod
@@ -438,10 +413,7 @@ fun BrowserScreen(
                             } else if (isBarBottom) {
                                 Modifier.statusBarsPadding()
                             } else {
-                                Modifier
-                                    .statusBarsPadding()
-                                    .padding(top = topBarInset)
-                                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                                Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                             },
                         )
                         .clipToBounds(),
@@ -556,8 +528,6 @@ fun BrowserScreen(
                                 onShowCustomView = onShowCustomView,
                                 onHideCustomView = onHideCustomView,
                                 onRequestFileChooser = onRequestFileChooser,
-                                isBarDissolved = isBarDissolved,
-                                onScrollDirectionChanged = { scrolledDown -> isBarDissolved = scrolledDown },
                             )
                         }
                     }
@@ -567,7 +537,13 @@ fun BrowserScreen(
             // Single unified Box keeps webViewContent in the exact same Compose slot when
             // toggling TOP ↔ BOTTOM so AndroidView is never disposed/re-attached (fixes the
             // permanent gray WebView surface bug on bar position change).
+            var topBarHeightPx by remember { mutableIntStateOf(0) }
             var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+            val topBarInsetDp = if (!isBarBottom && !state.isInPipMode) {
+                with(density) { topBarHeightPx.toDp() }
+            } else {
+                0.dp
+            }
             val bottomBarInsetDp = if (isBarBottom && !state.isInPipMode) {
                 with(density) { bottomBarHeightPx.toDp() }
             } else {
@@ -577,15 +553,16 @@ fun BrowserScreen(
                 webViewContent(
                     Modifier
                         .fillMaxSize()
-                        .padding(bottom = bottomBarInsetDp),
+                        .padding(top = topBarInsetDp, bottom = bottomBarInsetDp),
                 )
                 if (!state.isInPipMode) {
                     Box(
                         modifier = Modifier
                             .align(if (isBarBottom) Alignment.BottomCenter else Alignment.TopCenter)
                             .onSizeChanged { size ->
-                                if (isBarBottom && size.height > 0) {
-                                    bottomBarHeightPx = size.height
+                                if (size.height > 0) {
+                                    if (isBarBottom) bottomBarHeightPx = size.height
+                                    else topBarHeightPx = size.height
                                 }
                             },
                     ) {

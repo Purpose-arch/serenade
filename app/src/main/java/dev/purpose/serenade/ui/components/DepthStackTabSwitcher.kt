@@ -205,6 +205,9 @@ fun DepthStackTabSwitcher(
                         lastMs = 0L
                         velX = 0f
                         velY = 0f
+                        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                            dragOffsetAnim.stop()
+                        }
                         val idx = scrollSpring.value.roundToInt().coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
                         activeDragTabId = tabs.getOrNull(idx)?.id
                     },
@@ -251,7 +254,8 @@ fun DepthStackTabSwitcher(
                                 scope.launch {
                                     dragOffsetAnim.animateTo(
                                         targetValue = targetX,
-                                        animationSpec = SereneMotion.exitSpec(if (fastDismiss) 190 else 250),
+                                        animationSpec = SereneMotion.SettleSpring,
+                                        initialVelocity = velX,
                                     )
                                     onCloseTab(dragId)
                                     kotlinx.coroutines.delay(16L)

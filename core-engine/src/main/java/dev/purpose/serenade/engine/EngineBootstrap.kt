@@ -29,17 +29,12 @@ object EngineBootstrap {
 
     fun warmUp(context: Context) {
         val appContext = context.applicationContext
-        // Pre-warm only always-on core JS assets; rarely used tools (picker, devtools, reader, pdf)
-        // load lazily via loadJsAsset()'s ConcurrentHashMap cache on first use.
+        // Pre-warm only always-on core JS assets; on-demand tools (pip, picker, unpicker,
+        // find, devtools, reader, pdf) load lazily via loadJsAsset()'s cache on button tap.
         loadJsAsset(appContext, "privacy_shield.js")
         loadJsAsset(appContext, "dominant_color.js")
         loadJsAsset(appContext, "spa_observer.js")
         loadJsAsset(appContext, "blob_download_hook.js")
-        loadJsAsset(appContext, "pip_hook.js")
-        loadJsAsset(appContext, "fullscreen_popup_guard.js")
-        loadJsAsset(appContext, "background_playback.js")
-        loadJsAsset(appContext, "floating_anchor.js")
-        loadJsAsset(appContext, "top_bar_clearance.js")
 
         val startupSupported = runCatching {
             WebViewFeature.isStartupFeatureSupported(

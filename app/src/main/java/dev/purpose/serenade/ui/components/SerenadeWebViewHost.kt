@@ -72,8 +72,6 @@ fun SerenadeWebViewHost(
     onShowCustomView: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onHideCustomView: () -> Unit,
     onRequestFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean,
-    isBarDissolved: Boolean = false,
-    onScrollDirectionChanged: (scrolledDown: Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -81,8 +79,6 @@ fun SerenadeWebViewHost(
     val palette = LocalSerenePalette.current
     val density = LocalDensity.current
     val motionMode = rememberMotionMode()
-    val currentBarDissolved by androidx.compose.runtime.rememberUpdatedState(isBarDissolved)
-    val currentOnScrollDirectionChanged by androidx.compose.runtime.rememberUpdatedState(onScrollDirectionChanged)
     val effectiveDarkening = activeTab.darkModeOverride ?: darkeningActive
     var pullFraction by remember(activeTab.id) { mutableFloatStateOf(0f) }
     var isPullReloading by remember(activeTab.id) { mutableStateOf(false) }
@@ -155,12 +151,7 @@ fun SerenadeWebViewHost(
                                         }
                                     }
                                 }
-                                "ptr_state" -> {
-                                    PullToReloadContainer.setPageAllowsPull(
-                                        webView = webView,
-                                        allowed = obj.optBoolean("allowed", true),
-                                    )
-                                }
+
                                 "media_state" -> {
                                     val playing = obj.optBoolean("playing", false)
                                     webView.post {
@@ -265,7 +256,6 @@ fun SerenadeWebViewHost(
                             isBarAtBottom = {
                                 viewModel.settings.value.addressBarPosition == AddressBarPosition.BOTTOM
                             },
-                            isBarDissolved = { currentBarDissolved },
                             isDarkeningEnabled = {
                                 viewModel.uiState.value.tabs
                                     .firstOrNull { it.id == activeTab.id }
@@ -352,54 +342,6 @@ fun SerenadeWebViewHost(
                         }
                     }
 
-                    val d = density.density
-                    val topBarInsetPx = with(density) {
-                        (dev.purpose.serenade.design.theme.SereneTokens.AddressCapsuleHeight + 12.dp).roundToPx()
-                    }
-                    val topShowZonePx = (12f * d).toInt()
-                    val collapseMinScrollPx = topBarInsetPx + topShowZonePx + (12f * d).toInt()
-                    val collapseDeltaPx = (36f * d).toInt()
-                    val expandDeltaPx = (48f * d).toInt()
-                    var lastScrollY = wv.scrollY
-                    var accumDy = 0
-                    var lastToggleMs = 0L
-                    wv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                        val dy = scrollY - lastScrollY
-                        lastScrollY = scrollY
-                        val now = android.os.SystemClock.uptimeMillis()
-                        val barHidden = currentBarDissolved
-                        // Ignore layout-resize/clamp scroll events during the bar morph animation.
-                        if (now - lastToggleMs < 450L) {
-                            accumDy = 0
-                            return@setOnScrollChangeListener
-                        }
-                        if (scrollY <= topShowZonePx) {
-                            accumDy = 0
-                            if (barHidden) {
-                                lastToggleMs = now
-                                currentOnScrollDirectionChanged(false)
-                            }
-                            return@setOnScrollChangeListener
-                        }
-                        if ((dy > 0 && accumDy < 0) || (dy < 0 && accumDy > 0)) {
-                            accumDy = 0
-                        }
-                        // Ignore small downward-to-bottom overscroll rebound / resize clamp ticks.
-                        if (barHidden && dy < 0 && !wv.canScrollVertically(1) && accumDy == 0) {
-                            return@setOnScrollChangeListener
-                        }
-                        accumDy += dy
-                        val nextHidden = when {
-                            !barHidden && accumDy > collapseDeltaPx && scrollY > collapseMinScrollPx -> true
-                            barHidden && accumDy < -expandDeltaPx -> false
-                            else -> barHidden
-                        }
-                        if (nextHidden != barHidden) {
-                            accumDy = 0
-                            lastToggleMs = now
-                            currentOnScrollDirectionChanged(nextHidden)
-                        }
-                    }
 
                     // Long-press on any image -> Share, Copy, Download sheet
                     wv.setOnLongClickListener { view ->
@@ -523,29 +465,11 @@ private fun installCoreDocumentStartScripts(
     val color = EngineBootstrap.loadJsAsset(context, "dominant_color.js")
     val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
     val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
-    val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
-    val fsGuard = EngineBootstrap.loadJsAsset(context, "fullscreen_popup_guard.js")
-    val unpicker = EngineBootstrap.loadJsAsset(context, "unpicker.js")
-    val findScan = EngineBootstrap.loadJsAsset(context, "find_scan.js")
-    val bgPlayback = EngineBootstrap.loadJsAsset(context, "background_playback.js")
-    val floatingAnchor = EngineBootstrap.loadJsAsset(context, "floating_anchor.js")
-    val topClearance = EngineBootstrap.loadJsAsset(context, "top_bar_clearance.js")
-    val combined = buildString(
-        shield.length + color.length + spa.length + blob.length + pip.length +
-            fsGuard.length + unpicker.length + findScan.length +
-            bgPlayback.length + floatingAnchor.length + topClearance.length + 96,
-    ) {
+    val combined = buildString(shield.length + color.length + spa.length + blob.length + 16) {
         if (shield.isNotBlank()) { append(shield); append('\n') }
         if (color.isNotBlank()) { append(color); append('\n') }
         if (spa.isNotBlank()) { append(spa); append('\n') }
         if (blob.isNotBlank()) { append(blob); append('\n') }
-        if (pip.isNotBlank()) { append(pip); append('\n') }
-        if (fsGuard.isNotBlank()) { append(fsGuard); append('\n') }
-        if (unpicker.isNotBlank()) { append(unpicker); append('\n') }
-        if (findScan.isNotBlank()) { append(findScan); append('\n') }
-        if (bgPlayback.isNotBlank()) { append(bgPlayback); append('\n') }
-        if (floatingAnchor.isNotBlank()) { append(floatingAnchor); append('\n') }
-        if (topClearance.isNotBlank()) { append(topClearance); append('\n') }
     }
     if (combined.isBlank()) return false
     return runCatching {

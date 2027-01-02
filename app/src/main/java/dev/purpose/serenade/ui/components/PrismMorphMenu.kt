@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -197,26 +198,42 @@ fun PrismMorphMenu(
                     specularTopAlpha = 0.07f,
                 )
                 .pointerInput(sheetHeightPx, minDismissThresholdPx) {
+                    val vt = VelocityTracker()
                     detectVerticalDragGestures(
+                        onDragStart = {
+                            vt.resetTracking()
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.stop() }
+                        },
                         onDragCancel = {
                             scope.launch {
                                 dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
                             }
                         },
                         onDragEnd = {
+                            val vy = vt.calculateVelocity().y
                             val threshold = (sheetHeightPx * 0.28f).coerceAtLeast(minDismissThresholdPx)
-                            if (dragOffsetY.value > threshold) {
+                            val projected = dragOffsetY.value + vy * 0.12f
+                            if (projected > threshold) {
                                 view.performSereneSegmentTick()
                                 onDismiss()
                             } else {
                                 scope.launch {
-                                    dragOffsetY.animateTo(0f, SereneMotion.SettleSpring)
+                                    dragOffsetY.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = SereneMotion.SettleSpring,
+                                        initialVelocity = vy,
+                                    )
                                 }
                             }
                         },
                         onVerticalDrag = { change, dragAmount ->
-                            val next = (dragOffsetY.value + dragAmount).coerceAtLeast(-20f)
-                            val damped = if (next < 0f) next * 0.22f else next
+                            vt.addPosition(change.uptimeMillis, change.position)
+                            val raw = dragOffsetY.value + dragAmount
+                            val damped = if (raw < 0f) {
+                                -dev.purpose.serenade.design.theme.SereneDockPhysics.rubberBand(-raw, 28f * density.density)
+                            } else {
+                                raw
+                            }
                             change.consume()
                             scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
                         },

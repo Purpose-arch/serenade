@@ -26,7 +26,6 @@ class SerenadeWebViewClient(
     private val adblockManager: AdblockManager,
     private val isHttpsOnlyEnabled: () -> Boolean,
     private val isBarAtBottom: () -> Boolean = { false },
-    private val isBarDissolved: () -> Boolean = { false },
     private val isDarkeningEnabled: () -> Boolean = { false },
     private val getUserRulesForHost: (host: String) -> List<String> = { emptyList() },
     private val isSiteRelaxed: (host: String) -> Boolean = { false },
@@ -63,33 +62,11 @@ class SerenadeWebViewClient(
         val color = EngineBootstrap.loadJsAsset(context, "dominant_color.js")
         val spa = EngineBootstrap.loadJsAsset(context, "spa_observer.js")
         val blob = EngineBootstrap.loadJsAsset(context, "blob_download_hook.js")
-        val pip = EngineBootstrap.loadJsAsset(context, "pip_hook.js")
-        val topClearance = EngineBootstrap.loadJsAsset(context, "top_bar_clearance.js")
-        buildString(shield.length + color.length + spa.length + blob.length + pip.length + topClearance.length + 40) {
-            if (shield.isNotBlank()) {
-                append(shield)
-                append('\n')
-            }
-            if (color.isNotBlank()) {
-                append(color)
-                append('\n')
-            }
-            if (spa.isNotBlank()) {
-                append(spa)
-                append('\n')
-            }
-            if (blob.isNotBlank()) {
-                append(blob)
-                append('\n')
-            }
-            if (pip.isNotBlank()) {
-                append(pip)
-                append('\n')
-            }
-            if (topClearance.isNotBlank()) {
-                append(topClearance)
-                append('\n')
-            }
+        buildString(shield.length + color.length + spa.length + blob.length + 16) {
+            if (shield.isNotBlank()) { append(shield); append('\n') }
+            if (color.isNotBlank()) { append(color); append('\n') }
+            if (spa.isNotBlank()) { append(spa); append('\n') }
+            if (blob.isNotBlank()) { append(blob); append('\n') }
         }
     }
 
@@ -269,13 +246,16 @@ class SerenadeWebViewClient(
     }
 
     private fun queryGenericBrowserPackages(pm: PackageManager): Set<String> {
+        cachedGenericBrowsers?.let { return it }
         val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid"))
             .addCategory(Intent.CATEGORY_BROWSABLE)
         return runCatching {
             pm.queryIntentActivities(probe, PackageManager.MATCH_ALL)
                 .mapNotNull { it.activityInfo?.packageName }
                 .toSet()
-        }.getOrDefault(emptySet())
+        }.getOrDefault(emptySet()).also {
+            if (it.isNotEmpty()) cachedGenericBrowsers = it
+        }
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -355,12 +335,7 @@ class SerenadeWebViewClient(
             }
         }
         val edge = if (isBarAtBottom()) "bottom" else "top"
-        val barH = if (isBarAtBottom()) 0 else 56
-        val dissolved = !isBarAtBottom() && isBarDissolved()
-        view.evaluateJavascript(
-            "(function(){window.__serenadeBarEdge='$edge';if(typeof window.__serenadeApplyTopBarClearance==='function')window.__serenadeApplyTopBarClearance($barH,$dissolved);})()",
-            null,
-        )
+        view.evaluateJavascript("(function(){window.__serenadeBarEdge='$edge';})()", null)
         val host = SearchResolver.extractHost(url).orEmpty()
         val relaxed = host.isNotEmpty() && isSiteRelaxed(host)
         val userRules = if (host.isNotEmpty() && !relaxed) getUserRulesForHost(host) else emptyList()
@@ -488,5 +463,8 @@ class SerenadeWebViewClient(
     companion object {
         private const val TAG = "serenade.wvc"
         private val ALLOWED_INTERNAL_SCHEMES = setOf("http", "https", "about", "data", "blob", "serenade")
+
+        @Volatile
+        private var cachedGenericBrowsers: Set<String>? = null
     }
 }

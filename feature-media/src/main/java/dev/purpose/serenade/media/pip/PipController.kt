@@ -16,6 +16,7 @@ import android.os.Build
 import android.util.Log
 import android.webkit.WebView
 import androidx.annotation.RequiresApi
+import dev.purpose.serenade.engine.EngineBootstrap
 import dev.purpose.serenade.engine.PipAspectRatio
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -96,6 +97,19 @@ object PipController {
         }.getOrDefault("")
     }
 
+    private fun ensurePipHookInjected(activity: Activity, webView: WebView, then: () -> Unit) {
+        val hookJs = EngineBootstrap.loadJsAsset(activity, "pip_hook.js")
+        if (hookJs.isBlank()) {
+            then()
+            return
+        }
+        webView.evaluateJavascript(
+            "if(typeof window.__serenadePreparePip!=='function'){$hookJs}",
+        ) {
+            then()
+        }
+    }
+
     fun enterPip(
         activity: Activity,
         webView: WebView,
@@ -105,27 +119,29 @@ object PipController {
             onNoVideo()
             return
         }
-        webView.evaluateJavascript(
-            "typeof window.__serenadePreparePip==='function'?window.__serenadePreparePip():'{\"ok\":false,\"reason\":\"hook_missing\"}'",
-        ) { raw ->
-            if (activity.isFinishing || activity.isDestroyed) return@evaluateJavascript
-            val decoded = decodeEvaluateJson(raw)
-            val result = runCatching { json.decodeFromString<PipPrepareResult>(decoded) }
-                .getOrDefault(PipPrepareResult(ok = false, reason = "parse_error"))
+        ensurePipHookInjected(activity, webView) {
+            webView.evaluateJavascript(
+                "typeof window.__serenadePreparePip==='function'?window.__serenadePreparePip():'{\"ok\":false,\"reason\":\"hook_missing\"}'",
+            ) { raw ->
+                if (activity.isFinishing || activity.isDestroyed) return@evaluateJavascript
+                val decoded = decodeEvaluateJson(raw)
+                val result = runCatching { json.decodeFromString<PipPrepareResult>(decoded) }
+                    .getOrDefault(PipPrepareResult(ok = false, reason = "parse_error"))
 
-            if (!result.ok) {
-                Log.i(TAG, "PiP aborted: ${result.reason}")
-                onNoVideo()
-                return@evaluateJavascript
+                if (!result.ok) {
+                    Log.i(TAG, "PiP aborted: ${result.reason}")
+                    onNoVideo()
+                    return@evaluateJavascript
+                }
+
+                lastWidth = result.width.coerceAtLeast(1)
+                lastHeight = result.height.coerceAtLeast(1)
+                lastPlaying = result.playing
+                lastRate = result.rate
+                val hint = resolveSourceRectHint(webView, result.sourceRect)
+                webView.requestLayout()
+                enterPipWithAspect(activity, lastWidth, lastHeight, lastPlaying, lastRate, hint, webView)
             }
-
-            lastWidth = result.width.coerceAtLeast(1)
-            lastHeight = result.height.coerceAtLeast(1)
-            lastPlaying = result.playing
-            lastRate = result.rate
-            val hint = resolveSourceRectHint(webView, result.sourceRect)
-            webView.requestLayout()
-            enterPipWithAspect(activity, lastWidth, lastHeight, lastPlaying, lastRate, hint, webView)
         }
     }
 
