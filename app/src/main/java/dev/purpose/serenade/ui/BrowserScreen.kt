@@ -74,6 +74,7 @@ import dev.purpose.serenade.ui.components.CrashRecoveryOverlay
 import dev.purpose.serenade.ui.components.DepthStackTabSwitcher
 import dev.purpose.serenade.ui.components.DownloadProgressPillHost
 import dev.purpose.serenade.ui.components.DownloadsSheet
+import dev.purpose.serenade.ui.components.EdgeSwipeNavigator
 import dev.purpose.serenade.ui.components.FlagsDebugScreen
 import dev.purpose.serenade.ui.components.HistorySheet
 import dev.purpose.serenade.ui.components.ImageContextMenu
@@ -519,16 +520,29 @@ fun BrowserScreen(
                                     )
                                 }
                             }
-                            SerenadeWebViewHost(
-                                viewModel = viewModel,
-                                activeTab = activeTab,
-                                darkeningActive = darkeningActive,
-                                blockThirdPartyCookies = settings.blockThirdPartyCookies,
-                                bfCacheEnabled = settings.bfCacheEnabled,
-                                onShowCustomView = onShowCustomView,
-                                onHideCustomView = onHideCustomView,
-                                onRequestFileChooser = onRequestFileChooser,
-                            )
+                            EdgeSwipeNavigator(
+                                canGoBack = activeTab.canGoBack,
+                                canGoForward = activeTab.canGoForward,
+                                onGoBack = { viewModel.webViewPool.getExisting(activeTab.id)?.goBack() },
+                                onGoForward = { viewModel.webViewPool.getExisting(activeTab.id)?.goForward() },
+                            ) { edgeTranslationX ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { translationX = edgeTranslationX },
+                                ) {
+                                    SerenadeWebViewHost(
+                                        viewModel = viewModel,
+                                        activeTab = activeTab,
+                                        darkeningActive = darkeningActive,
+                                        blockThirdPartyCookies = settings.blockThirdPartyCookies,
+                                        bfCacheEnabled = settings.bfCacheEnabled,
+                                        onShowCustomView = onShowCustomView,
+                                        onHideCustomView = onHideCustomView,
+                                        onRequestFileChooser = onRequestFileChooser,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

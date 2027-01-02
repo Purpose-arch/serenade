@@ -79,6 +79,9 @@ fun EdgeSwipeNavigator(
                     }
                     if (edge == 0) return@awaitEachGesture
                     activeEdge = edge
+                    scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                        dragX.stop()
+                    }
 
                     var locked = false
                     var crossed = false

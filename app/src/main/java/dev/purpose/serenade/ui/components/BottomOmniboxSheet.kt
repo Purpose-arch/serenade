@@ -1,5 +1,7 @@
 package dev.purpose.serenade.ui.components
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -7,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -45,11 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import android.content.ClipboardManager
-import android.content.Context
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -66,19 +70,23 @@ import dev.purpose.serenade.data.repository.OmniboxSuggestion
 import dev.purpose.serenade.design.components.sereneTactileCapsule
 import dev.purpose.serenade.design.icons.SerenadeIcons
 import dev.purpose.serenade.design.theme.LocalSerenePalette
+import dev.purpose.serenade.design.theme.SereneDockPhysics
 import dev.purpose.serenade.design.theme.SereneMotion
-import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.SereneMotionMode
+import dev.purpose.serenade.design.theme.SereneShapes
 import dev.purpose.serenade.design.theme.performSereneSegmentTick
 import dev.purpose.serenade.design.theme.rememberMotionMode
 import dev.purpose.serenade.design.theme.sereneGlass
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Keyboard-anchored omnibox with smooth vertical glide, gentle scale settle, and
- * symmetrical grow-on-press clear / paste-and-go circular buttons.
+ * Keyboard-anchored omnibox with smooth vertical glide, swipe-down-to-dismiss,
+ * off-main-thread clipboard filtering, and gentle scale settle.
  */
 @Composable
 fun BottomOmniboxSheet(
@@ -100,9 +108,11 @@ fun BottomOmniboxSheet(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
 
     val progress = remember { Animatable(0f) }
     val cornerProgress = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
     var isRendered by remember { mutableStateOf(visible) }
     var imeWasVisible by remember { mutableStateOf(false) }
 
@@ -122,13 +132,22 @@ fun BottomOmniboxSheet(
             ),
         )
     }
-    val clipText = remember(visible) {
+
+    // Read & filter clipboard off the main thread; ignore giant or multi-line dumps.
+    var clipText by remember { mutableStateOf("") }
+    LaunchedEffect(visible) {
         if (!visible) {
-            ""
-        } else {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+            clipText = ""
+            return@LaunchedEffect
         }
+        val candidate = withContext(Dispatchers.IO) {
+            runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                if (raw.isNotEmpty() && raw.length <= 200 && '\n' !in raw && '\r' !in raw) raw else ""
+            }.getOrDefault("")
+        }
+        clipText = candidate
     }
 
     val dismissNow = {
@@ -158,6 +177,7 @@ fun BottomOmniboxSheet(
         if (visible) {
             isRendered = true
             imeWasVisible = false
+            dragOffsetY.snapTo(0f)
             withFrameNanos { }
             runCatching {
                 focusRequester.requestFocus()
@@ -205,6 +225,7 @@ fun BottomOmniboxSheet(
                     }
                 }
             }
+            dragOffsetY.snapTo(0f)
             isRendered = false
         }
     }
@@ -212,11 +233,15 @@ fun BottomOmniboxSheet(
     if (!isRendered) return
 
     val p = progress.value
+    val dismissThresholdPx = 56f * density
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = p.coerceIn(0f, 1f) }
+            .graphicsLayer {
+                val dragFade = (1f - (dragOffsetY.value / (180f * density))).coerceIn(0f, 1f)
+                alpha = (p * dragFade).coerceIn(0f, 1f)
+            }
             .background(Color.Black.copy(alpha = if (palette.isDark) 0.44f else 0.20f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -234,13 +259,52 @@ fun BottomOmniboxSheet(
                 .graphicsLayer {
                     val inv = 1f - p
                     val cp = cornerProgress.value.coerceIn(0f, 1f)
-                    translationY = if (reducedMotion) 0f else inv * 52f * density
+                    translationY = (if (reducedMotion) 0f else inv * 52f * density) + dragOffsetY.value
                     val s = if (reducedMotion) 1f else 0.965f + 0.035f * p
                     scaleX = s
                     scaleY = s
                     alpha = p.coerceIn(0f, 1f)
                     shape = RoundedCornerShape((28f - 4f * cp).dp)
                     clip = false
+                }
+                .pointerInput(dismissThresholdPx) {
+                    val vt = VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            vt.resetTracking()
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.stop() }
+                        },
+                        onDragCancel = {
+                            scope.launch { dragOffsetY.animateTo(0f, SereneMotion.SettleSpring) }
+                        },
+                        onDragEnd = {
+                            val vy = vt.calculateVelocity().y
+                            val projected = dragOffsetY.value + vy * 0.12f
+                            if (projected > dismissThresholdPx) {
+                                view.performSereneSegmentTick()
+                                dismissNow()
+                            } else {
+                                scope.launch {
+                                    dragOffsetY.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = SereneMotion.SettleSpring,
+                                        initialVelocity = vy,
+                                    )
+                                }
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            vt.addPosition(change.uptimeMillis, change.position)
+                            val raw = dragOffsetY.value + dragAmount
+                            val damped = if (raw < 0f) {
+                                -SereneDockPhysics.rubberBand(-raw, 24f * density)
+                            } else {
+                                raw
+                            }
+                            change.consume()
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(damped) }
+                        },
+                    )
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
